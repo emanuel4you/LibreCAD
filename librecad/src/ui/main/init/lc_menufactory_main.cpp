@@ -72,6 +72,9 @@ void LC_MenuFactoryMain::doCreateMenus(QMenuBar* menuBar, const bool firstCreati
         createEditMenu(menuBar, topMenuMenus);
         createViewMenu(menuBar, topMenuMenus);
         createPluginsMenu(menuBar, topMenuMenus);
+#ifdef DEVELOPER
+        createDeveloperMenu(menuBar, topMenuMenus);
+#endif
         if (m_menuOptions.expandToolsMenu) {
             const auto select = menu(tr("&Select"), "select", menuBar);
             select->addActions(m_actionFactory->selectActions);
@@ -91,6 +94,9 @@ void LC_MenuFactoryMain::doCreateMenus(QMenuBar* menuBar, const bool firstCreati
         topMenuMenus << m_menusHolder->m_menuEdit;
         topMenuMenus << m_menusHolder->m_menuView;
         topMenuMenus << m_menusHolder->m_menuPlugins;
+#ifdef DEVELOPER
+        topMenuMenus << m_menusHolder->m_menuDeveloper;
+#endif
         if (m_menuOptions.expandToolsMenu) {
             const auto select = menu(tr("&Select"), "select", menuBar);
             select->addActions(m_actionFactory->selectActions);
@@ -407,6 +413,20 @@ void LC_MenuFactoryMain::createPluginsMenu(QMenuBar* menuBar, QList<QMenu*>& top
     m_menusHolder->m_menuPlugins ->setToolTipsVisible(true);
     topMenuMenus << m_menusHolder->m_menuPlugins;
 }
+
+#ifdef DEVELOPER
+void LC_MenuFactoryMain::createDeveloperMenu(QMenuBar* menuBar, QList<QMenu*>& topMenuMenus) const {
+    m_menusHolder->m_menuDeveloper = menu(tr("Deve&loper"), "developer", menuBar, {
+        "",
+        "LoadLisp",
+        "LibreLisp",
+        "",
+        "LoadPython",
+        "LibrePython",
+    });
+    topMenuMenus << m_menusHolder->m_menuDeveloper;
+}
+#endif
 
 void LC_MenuFactoryMain::createWorkspaceMenu(QMenuBar* menuBar, QList<QMenu*>& topMenuMenus) {
     m_menusHolder->m_menuWorkspace = menu(tr("&Workspace"), "workspaces", menuBar, {

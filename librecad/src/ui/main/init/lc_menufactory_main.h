@@ -69,6 +69,9 @@ protected:
     void createEditMenu(QMenuBar *menuBar, QList<QMenu *> &topMenuMenus) const;
     void createViewMenu(QMenuBar *menuBar, QList<QMenu *> &topMenuMenus) const;
     void createPluginsMenu(QMenuBar *menuBar, QList<QMenu *> &topMenuMenus) const;
+#ifdef DEVELOPER
+    void createDeveloperMenu(QMenuBar *menuBar, QList<QMenu *> &topMenuMenus) const;
+#endif
     void createWorkspaceMenu(QMenuBar *menuBar, QList<QMenu *> &topMenuMenus);
 
     void doCreateMenus(QMenuBar *menuBar, bool firstCreation);

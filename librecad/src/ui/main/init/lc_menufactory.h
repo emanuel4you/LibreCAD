@@ -50,6 +50,9 @@ struct LC_MenusHolder {
     QMenu* m_menuEdit {nullptr};
     QMenu* m_menuView {nullptr};
     QMenu* m_menuPlugins {nullptr};
+#ifdef DEVELOPER
+    QMenu* m_menuDeveloper {nullptr};
+#endif
     QMenu* m_menuWorkspace {nullptr};
     QMenu* m_menuHelp {nullptr};
     QMenu* m_menuToolsCombined {nullptr};
