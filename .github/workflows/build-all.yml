@@ -85,7 +85,7 @@ jobs:
         run: |
           sudo apt-get -y update
           sudo apt-get -qq install qmake6 qt6-base-dev qt6-declarative-dev qt6-image-formats-plugin-pdf qt6-image-formats-plugins qt6-pdf-dev linguist-qt6
-          if grep -q bookworm /etc/os-release; then sudo apt-get -qq install -y libqt6svg6-dev ca-certificates wget git; else sudo apt-get -qq install qt6-svg-dev libqt6svgwidgets6; fi; sudo apt-get -qq install -y qt6-l10n-tools qtchooser qt6-wayland qt6-wayland-dev qt6-tools-dev
+          if grep -q bookworm /etc/os-release; then sudo apt-get -qq install -y libqt6svg6-dev g++ make file ca-certificates wget git; else sudo apt-get -qq install qt6-svg-dev libqt6svgwidgets6; fi; sudo apt-get -qq install -y qt6-l10n-tools qtchooser qt6-wayland qt6-wayland-dev qt6-tools-dev
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
           sudo apt-get -qq install cmake
@@ -162,6 +162,7 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then sudo apt-get -qq install swig libpython3-all-dev; fi
 
       - name: Install Clang
+        if: github.ref != 'refs/heads/developer'
         run: |
           sudo apt-get -qq install -y clang-18 clang-tools-18
 
@@ -178,8 +179,13 @@ jobs:
 
       - name: Build and analyze
         run: |
-          export CC=clang
-          export CXX=clang++
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
+            export CC=gcc
+            export CXX=g++
+          else
+            export CC=clang
+            export CXX=clang++
+          fi
           export ANALYZE="scan-build-18 -o out --use-cc=/usr/bin/clang++ --use-analyzer=/usr/bin/clang++ "
           #${ANALYZE}qmake6 -r librecad.pro CONFIG+=debug_and_release PREFIX=/usr
           #${ANALYZE}make release -j$(nproc)
