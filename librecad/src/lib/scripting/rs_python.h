@@ -22,15 +22,16 @@
  * ********************************************************************************
  */
 
-#define PYBIND11_NO_KEYWORDS
-#define PY_SSIZE_T_CLEAN
-#include <Python.h>
 #ifndef RS_PYTHON_H
 #define RS_PYTHON_H
 
-#include "qg_py_commandedit.h"
 
-#ifdef RS_OPT_PYTHON
+#if defined(DEVELOPER) && defined(RS_OPT_PYTHON)
+
+#define PYBIND11_NO_KEYWORDS
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+#include "qg_py_commandedit.h"
 
 #include <QString>
 

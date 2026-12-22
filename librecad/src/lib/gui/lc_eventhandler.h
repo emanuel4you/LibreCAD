@@ -67,7 +67,7 @@ public:
 
     bool setCurrentAction(std::shared_ptr<RS_ActionInterface> action);
     void resumeAction(const std::shared_ptr<RS_ActionInterface>& action);
-RS_ActionInterface* getCurrentAction() const;
+    RS_ActionInterface* getCurrentAction() const;
     bool isValid(const RS_ActionInterface* action) const;
     bool killAllActions();
 #ifdef DEVELOPER
@@ -75,8 +75,8 @@ RS_ActionInterface* getCurrentAction() const;
 #endif
     void quiesceForClose();
     bool hasAction() const;
-    void setSnapMode(RS_SnapMode sm);
-    void setSnapRestriction(RS2::SnapRestriction sr);
+    void setSnapMode(RS_SnapMode sm) const;
+    void setSnapRestriction(RS2::SnapRestriction sr) const;
     void notifyLastActionFinished();
 private:
     std::unique_ptr<LC_CoordinatesParser> m_coordinatesParser;

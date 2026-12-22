@@ -31,7 +31,7 @@
   * - Support for user interactions
   * - Support for more than one document
   */
-#ifdef RS_OPT_PYTHON
+#if defined(DEVELOPER) && defined(RS_OPT_PYTHON)
 #if 0
 #include <boost/python.hpp>
 using namespace boost::python;
