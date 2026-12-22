@@ -12,7 +12,9 @@ SUBDIRS     = \
         lciconengine \
         libdxfrw \
         libslide \
-        jwwlib
+        jwwlib \
+        shapelib \
+        qtbidi
 
 macx|win32|equals(build_muparser, "true")|!packagesExist(muparser){
         message("Using bundled muparser lib")

@@ -2348,12 +2348,6 @@ SOURCES +=  ui/action_options/circle/lc_circle_by_arc_options_widget.cpp \
     ui/components/toolbars/qg_snaptoolbar.cpp \
     ui/components/commandedit.cpp \
     ui/components/commandhistory.cpp \
-    ui/dialogs/actions/modify/qg_dlgmirror.cpp \
-    ui/dialogs/actions/modify/qg_dlgmove.cpp \
-    ui/dialogs/actions/modify/qg_dlgmoverotate.cpp \
-    ui/dialogs/actions/modify/qg_dlgrotate.cpp \
-    ui/dialogs/actions/modify/qg_dlgrotate2.cpp \
-    ui/dialogs/actions/modify/qg_dlgscale.cpp \
     ui/dialogs/actions/qg_layerdialog.cpp \
     # ui/dialogs/entity/LC_DlgParabola.cpp \
     #ui/dialogs/entity/lc_dlgsplinepoints.cpp \
