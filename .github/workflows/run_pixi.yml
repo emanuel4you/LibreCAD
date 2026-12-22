@@ -22,7 +22,7 @@ jobs:
     steps:
     - name: Install git in Debian container
       if: matrix.os == 'ubuntu-24.04-arm' && github.ref == 'refs/heads/developer'
-      run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl tar bzip2
 
     - uses: actions/checkout@v6.1.0
       name: Checkout
