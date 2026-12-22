@@ -2704,9 +2704,6 @@ qt_add_executable (librecad
 )
 if(DEVELOPER)
     target_sources(librecad PRIVATE librecad/src/main/console_dxf2sld.cpp)
-    if(TARGET librecad_offset_worker)
-        target_link_libraries(librecad_offset_worker PRIVATE librecad_swig Python3::Python)
-    endif()
 endif()
 
 # On macOS, produce a proper bundle: the capitalized name (LibreCAD.app with
@@ -5240,7 +5237,6 @@ target_link_libraries(libdxfrw_json_dump PRIVATE
     Qt6::PrintSupport
     Qt6::Svg
     Qt6::Widgets
-    Python3::Python
 )
 
 target_compile_features(libdxfrw_json_dump PRIVATE cxx_std_17)
