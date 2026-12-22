@@ -36,7 +36,7 @@ fi
 mkdir -p appdir/usr/bin
 mkdir -p appdir/usr/lib/librecad
 mkdir -p appdir/usr/share/applications
-mkdir -p appdir/usr/share/librecad
+mkdir -p appdir/usr/share/librecad/qm
 mkdir -p appdir/usr/share/metainfo
 mkdir -p appdir/usr/share/doc/librecad
 mkdir -p appdir/usr/share/icons/hicolor/256x256/apps
@@ -89,13 +89,13 @@ find /usr/lib -name "libxcb-cursor.so*" -exec cp -L {} appdir/usr/lib/ \;
 # strip binaries
 strip unix/librecad
 strip unix/LibreCADOffsetWorker
-strip unix/resources/plugins/*.so
+strip unix/resources/plugins/*/*.so
 
 # copy executables and binary resources
 cp unix/librecad unix/LibreCADOffsetWorker appdir/usr/bin/
 [ -f unix/librecad.py ] && cp unix/librecad.py appdir/usr/bin/
-cp unix/resources/plugins/*.so appdir/usr/lib/librecad/
-cp -r unix/resources/qm appdir/usr/share/librecad/
+cp unix/resources/plugins/*/*.so appdir/usr/lib/librecad/
+cp -r unix/*.qm appdir/usr/share/librecad/qm/
 
 cp desktop/librecad.desktop appdir/usr/share/applications/
 cp desktop/org.librecad.librecad.appdata.xml appdir/usr/share/metainfo/
