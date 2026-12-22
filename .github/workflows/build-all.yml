@@ -160,7 +160,7 @@ jobs:
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
             sudo apt-get -qq install -y swig libpython3-all-dev curl
-            curl -fsSL "https://github.com" | sudo tar -xz -C /usr/local --strip-components=1
+            curl -fsSL "https://github.comKitware/CMake/releases/download/v3.31.4/cmake-3.31.4-linux-aarch64.tar.gz" | sudo tar -xz -C /usr/local --strip-components=1
           else
             sudo apt-get -qq install cmake
           fi
