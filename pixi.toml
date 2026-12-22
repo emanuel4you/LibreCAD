@@ -17,6 +17,17 @@ check-plugin-install = {cmd = ["cmake", "-D", "LIBRECAD_BUILD_DIR=build",
 check-resource-install = {cmd = ["cmake", "-D", "LIBRECAD_BUILD_DIR=build",
                                 "-P", "scripts/check-resource-install.cmake"], depends-on=["check-plugin-install"]}
 
+configure-dev = { cmd = [ "cmake", "-G", "Ninja", "-B", "build",
+                          "-D", "CMAKE_BUILD_TYPE='Release'",
+                          "-D", "DEVELOPER=ON",
+                          "-D", "CMAKE_INSTALL_PREFIX:FILEPATH=$CONDA_PREFIX",
+                          "-D", "QT_HOST_PATH=$CONDA_PREFIX"]}
+build-dev = {cmd = ["ninja", "-C", "build", "install"], depends-on=["configure-dev"]}
+check-plugin-install-dev = {cmd = ["cmake", "-D", "LIBRECAD_BUILD_DIR=build",
+                                  "-P", "scripts/check-plugin-install.cmake"], depends-on=["build-dev"]}
+check-resource-install-dev = {cmd = ["cmake", "-D", "LIBRECAD_BUILD_DIR=build",
+                                    "-P", "scripts/check-resource-install.cmake"], depends-on=["check-plugin-install-dev"]}
+
 [dependencies]
 qt6-main = ">=6.8.1,<7"
 libboost-devel = ">=1.87.0,<2"
