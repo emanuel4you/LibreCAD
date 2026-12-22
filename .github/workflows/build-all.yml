@@ -162,7 +162,7 @@ jobs:
             echo "deb http://deb.debian.org/debian bookworm-backports main" | sudo tee /etc/apt/sources.list.d/backports.list
             sudo apt-get -y update
             sudo apt-get -qq install -y -t bookworm-backports cmake
-            sudo apt-get -qq install -y g++ make file swig libpython3-all-dev
+            sudo apt-get -qq install -y g++ make file swig libpython3-all-dev libqt6pdf6
           else
             sudo apt-get -qq install cmake
           fi
