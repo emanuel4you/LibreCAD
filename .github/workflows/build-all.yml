@@ -143,6 +143,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Install Qt and dependencies
         run: |

@@ -2665,7 +2665,7 @@ if(DEVELOPER)
         SWIG_FLAGS "-DDEVELOPER;-w302,314,325,503,520,350,351,383,389,394,395,401,402,404,412,476,509,512,504"
     )
     swig_add_library(librecad_swig
-        TYPE OBJECT
+        TYPE STATIC
         LANGUAGE python
         OUTPUT_DIR "${CMAKE_BINARY_DIR}"
         OUTFILE_DIR "${CMAKE_BINARY_DIR}"
