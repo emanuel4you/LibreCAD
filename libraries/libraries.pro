@@ -11,7 +11,6 @@ TARGET = libraries
 SUBDIRS     = \
         lciconengine \
         libdxfrw \
-        libslide \
         jwwlib \
         shapelib \
         qtbidi
@@ -23,4 +22,6 @@ macx|win32|equals(build_muparser, "true")|!packagesExist(muparser){
         message("Using external muparser lib")
 }
 
-
+contains(DEFINES, DEVELOPER) {
+    SUBDIRS += libslide
+}

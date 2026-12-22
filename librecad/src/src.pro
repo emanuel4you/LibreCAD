@@ -9,8 +9,6 @@ DISABLE_POSTSCRIPT = false
 
 DEFINES += DWGSUPPORT
 DEFINES -= JWW_WRITE_SUPPORT
-DEFINES += DEVELOPER
-DEFINES += RS_OPT_PYTHON
 
 LC_VERSION="2.2.2.6-alpha"
 LC_PRERELEASE = "true";
@@ -23,7 +21,6 @@ GENERATED_DIR = ../../generated/librecad
 include(../../common.pri)
 include(./boost.pri)
 include(./muparser.pri)
-include(./python.pri)
 
 CONFIG += qt \
     warn_on \
@@ -71,13 +68,11 @@ GEN_LIB_DIR = ../../generated/lib
 msvc {
     PRE_TARGETDEPS += $$GEN_LIB_DIR/dxfrw.lib \
             $$GEN_LIB_DIR/jwwlib.lib \
-            $$GEN_LIB_DIR/slide.lib \
             $$GEN_LIB_DIR/shapelib.lib \
             $$GEN_LIB_DIR/lcqtbidi.lib
 } else {
     PRE_TARGETDEPS += $$GEN_LIB_DIR/libdxfrw.a \
             $$GEN_LIB_DIR/libjwwlib.a \
-            $$GEN_LIB_DIR/libslide.a \
             $$GEN_LIB_DIR/libshapelib.a \
             $$GEN_LIB_DIR/liblcqtbidi.a
 }
@@ -165,8 +160,6 @@ equals(NO_TIMESTAMP, true): DEFINES += NO_TIMESTAMP
 # Additional libraries to load
 LIBS += -L../../generated/lib  \
     -ldxfrw \
-    -lslide \
-    -ljwwlib \
     -ljwwlib \
     -lshapelib \
     -llcqtbidi
@@ -174,7 +167,6 @@ LIBS += -L../../generated/lib  \
 INCLUDEPATH += \
     ../../libraries/lciconengine \
     ../../libraries/libdxfrw/src \
-    ../../libraries/libslide/src \
     ../../libraries/libdxfrw/src/intern \
     ../../libraries/jwwlib/src \
     ../../libraries/shapelib/src \
@@ -211,8 +203,6 @@ INCLUDEPATH += \
     lib/engine/overlays/crosshair \
     lib/engine/overlays/info_cursor \
     lib/engine/overlays/overlay_box \
-    lib/engine/overlays/grdraw \
-    lib/engine/overlays/slide \
     lib/engine/overlays/ucs_mark \
     lib/engine/undo \
     lib/engine/utils \
@@ -235,9 +225,6 @@ INCLUDEPATH += \
     lib/selection/metaentity \
     lib/selection/metaentity/entities \
     lib/printing \
-    lib/scripting \
-    lib/scripting/lisp \
-    lib/scripting/python \
     lib/properties \
     actions \
     actions/dock_widgets \
@@ -316,7 +303,6 @@ INCLUDEPATH += \
     ui/dialogs \
     ui/dialogs/actions \
     ui/dialogs/actions/modify \
-    ui/dialogs/color \
     ui/dialogs/actions/quick_selection \
     ui/dialogs/modify \
     ui/dialogs/entity \
@@ -339,8 +325,6 @@ INCLUDEPATH += \
     ui/dock_widgets \
     ui/dock_widgets/block_widget \
     ui/dock_widgets/command_line \
-    ui/dock_widgets/lsp_command_line \
-    ui/dock_widgets/py_command_line \
     ui/dock_widgets/entity_info \
     ui/dock_widgets/layer_widget \
     ui/dock_widgets/layers_tree \
@@ -374,7 +358,6 @@ INCLUDEPATH += \
     ui/dock_widgets/ucs_list \
     ui/dock_widgets/workspaces \
     ui/dock_widgets/cad \
-    ui/editor \
     ui/main \
     ui/main/init \
     ui/main/persistence \
@@ -637,9 +620,7 @@ HEADERS += \
     lib/engine/document/entities/rs_line.h \
     lib/engine/document/entities/rs_mtext.h \
     lib/engine/overlays/rs_overlayline.h \
-    lib/engine/overlays/grdraw/lc_grdraw.h \
     lib/engine/overlays/overlay_box/rs_overlaybox.h \
-    lib/engine/overlays/slide/lc_slide.h \
     lib/engine/document/patterns/rs_pattern.h \
     lib/engine/document/patterns/rs_patternlist.h \
     lib/engine/lc_colornumbers.h \
@@ -665,7 +646,6 @@ HEADERS += \
     lib/engine/rs_units.h \
     lib/engine/lc_drawable.h \
     lib/engine/utils/lc_rectregion.h \
-    lib/engine/utils/rs_dxfcolor.h \
     lib/engine/utils/rs_utility.h \
     lib/engine/document/variables/rs_variable.h \
     lib/engine/document/variables/rs_variabledict.h \
@@ -922,8 +902,6 @@ HEADERS += \
     lib/math/lc_quadratic.h \
     main/console_command_utils.h \
     main/console_dxf2png.h \
-    main/console_dxf2sld.h \
-    main/console_slidelib.h \
     test/lc_simpletests.h \
     lib/generators/makercamsvg/lc_makercamsvg.h \
     lib/generators/makercamsvg/lc_xmlwriterinterface.h \
@@ -932,25 +910,6 @@ HEADERS += \
     lib/engine/utils/lc_rtree.h \
     lib/engine/undo/lc_undosection.h \
     lib/printing/lc_printing.h \
-    lib/scripting/lisp/rs_lisp_debug.h \
-    lib/scripting/lisp/rs_lisp_env.h \
-    lib/scripting/lisp/rs_lisp_lcl.h \
-    lib/scripting/lisp/rs_lisp_main.h \
-    lib/scripting/lisp/rs_lisp_version.h \
-    lib/scripting/lisp/rs_lisp_RefCountedPtr.h \
-    lib/scripting/lisp/rs_lisp_staticlist.h \
-    lib/scripting/lisp/rs_lisp_string.h \
-    lib/scripting/lisp/rs_lisp_types.h \
-    lib/scripting/lisp/rs_lisp_validation.h \
-    lib/scripting/python/rs_python_core.h \
-    lib/scripting/python/rs_python_dcl.h \
-    lib/scripting/python/rs_python_gui.h \
-    lib/scripting/python/rs_python_lisp.h \
-    lib/scripting/rs_dialogs.h \
-    lib/scripting/rs_lisp.h \
-    lib/scripting/rs_python.h \
-    lib/scripting/rs_scriptingapi.h \
-    lib/scripting/rs_scripting_inputhandle.h \
     main/lc_application.h \
     main/lc_crash_handler.h \
     ui/action_options/curve/lc_ellipse_arc_options_widget.h \
@@ -1416,9 +1375,7 @@ SOURCES += \
     lib/engine/document/entities/rs_mtext.cpp \
     lib/engine/document/entities/lc_textretainedglyphs.cpp \
     lib/engine/overlays/rs_overlayline.cpp \
-    lib/engine/overlays/grdraw/lc_grdraw.cpp \
     lib/engine/overlays/overlay_box/rs_overlaybox.cpp \
-    lib/engine/overlays/slide/lc_slide.cpp \
     lib/engine/document/patterns/rs_pattern.cpp \
     lib/engine/document/patterns/rs_patternlist.cpp \
     lib/engine/document/entities/rs_point.cpp \
@@ -1577,8 +1534,6 @@ SOURCES += \
     lib/engine/rs_pen.cpp \
     main/console_command_utils.cpp \
     main/console_dxf2png.cpp \
-    main/console_dxf2sld.cpp \
-    main/console_slidelib.cpp \
     test/lc_simpletests.cpp \
     lib/generators/makercamsvg/lc_xmlwriterqxmlstreamwriter.cpp \
     lib/generators/makercamsvg/lc_makercamsvg.cpp \
@@ -1590,25 +1545,6 @@ SOURCES += \
     lib/engine/undo/lc_undosection.cpp \
     lib/engine/rs.cpp \
     lib/printing/lc_printing.cpp \
-    lib/scripting/lisp/rs_lisp_core.cpp \
-    lib/scripting/lisp/rs_lisp_env.cpp \
-    lib/scripting/lisp/rs_lisp_env.h \
-    lib/scripting/lisp/rs_lisp_main.cpp \
-    lib/scripting/lisp/rs_lisp_reader.cpp \
-    lib/scripting/lisp/rs_lisp_string.cpp \
-    lib/scripting/lisp/rs_lisp_types.cpp \
-    lib/scripting/lisp/rs_lisp_validation.cpp \
-    lib/scripting/python/rs_python_core.cpp \
-    lib/scripting/python/rs_python_dcl.cpp \
-    lib/scripting/python/rs_python_gui.cpp \
-    lib/scripting/python/rs_python_lisp.cpp \
-    lib/scripting/rs_dialogs.cpp \
-    lib/scripting/rs_lisp.cpp \
-    lib/scripting/rs_python.cpp \
-    lib/scripting/rs_python_wrappers.cpp \
-    lib/scripting/rs_script.cpp \
-    lib/scripting/rs_scriptingapi.cpp \
-    lib/scripting/rs_scripting_inputhandle.cpp \
     main/lc_application.cpp \
     main/lc_crash_handler.cpp \
     ui/action_options/curve/lc_ellipse_arc_options_widget.cpp \
@@ -1806,13 +1742,6 @@ HEADERS += actions/dock_widgets/block/rs_actionblocksadd.h \
     actions/drawing/zoom/rs_actionzoomscroll.h \
     actions/drawing/zoom/rs_actionzoomwindow.h \
     actions/file/lc_actionfileexportmakercam.h \
-    actions/file/lc_actionfileexportslide.h \
-    actions/file/lc_actionfileviewslide.h \
-    # actions/not_used/rs_actioneditpaste.h \
-    # actions/not_used/rs_actionmodifydeletequick.h \
-    # actions/not_used/rs_actionsetsnapmode.h \
-    # actions/not_used/rs_actionsetsnaprestriction.h \
-    # actions/not_used/rs_actionzoomautoy.h \
     actions/options/rs_actionoptionsdrawing.h \
     actions/print_preview/rs_actionprintpreview.h
 
@@ -1985,8 +1914,6 @@ SOURCES += actions/dock_widgets/block/rs_actionblocksadd.cpp \
     actions/drawing/zoom/rs_actionzoomscroll.cpp \
     actions/drawing/zoom/rs_actionzoomwindow.cpp \
     actions/file/lc_actionfileexportmakercam.cpp \
-    actions/file/lc_actionfileexportslide.cpp \
-    actions/file/lc_actionfileviewslide.cpp \
     actions/options/rs_actionoptionsdrawing.cpp \
     actions/print_preview/rs_actionprintpreview.cpp
 
@@ -2113,8 +2040,6 @@ HEADERS += ui/action_options/lc_action_options_manager.h \
     ui/components/containers/lc_snapoptionswidgetsholder.h \
     ui/components/creators/actionlist.h \
     ui/components/layouts/lc_flexlayout.h \
-    ui/components/commandedit.h \
-    ui/components/commandhistory.h \
     ui/components/lc_plaintextedit.h \
     ui/components/lc_textedit.h \
     ui/components/pen/qg_widgetpen.h \
@@ -2129,10 +2054,6 @@ HEADERS += ui/action_options/lc_action_options_manager.h \
     ui/components/toolbars/qg_snaptoolbar.h \
     ui/dialogs/actions/quick_selection/lc_dlgquickselection.h \
     ui/dialogs/actions/qg_layerdialog.h \
-    #ui/dialogs/entity/LC_DlgParabola.h \
-    #ui/dialogs/entity/lc_dlgsplinepoints.h \
-    ui/dialogs/color/qg_colordlg.h \
-    ui/dialogs/color/qg_colorwell.h \
     ui/dialogs/entity/qg_blockdialog.h \
     ui/dialogs/entity/qg_dimensionlabeleditor.h \
     ui/dialogs/entity/qg_dlg_attributes.h \
@@ -2162,10 +2083,6 @@ HEADERS += ui/action_options/lc_action_options_manager.h \
     ui/dock_widgets/command_line/qg_commandedit.h \
     ui/dock_widgets/command_line/qg_commandhistory.h \
     ui/dock_widgets/command_line/qg_commandwidget.h \
-    ui/dock_widgets/lsp_command_line/qg_lsp_commandedit.h \
-    ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.h \
-    ui/dock_widgets/py_command_line/qg_py_commandedit.h \
-    ui/dock_widgets/py_command_line/qg_py_commandwidget.h \
     ui/dock_widgets/entity_info/lc_quickinfobasedata.h \
     ui/dock_widgets/entity_info/lc_quickinfoentitydata.h \
     ui/dock_widgets/entity_info/lc_quickinfopointsdata.h \
@@ -2191,16 +2108,6 @@ HEADERS += ui/action_options/lc_action_options_manager.h \
     ui/dock_widgets/pen_wizard/colorcombobox.h \
     ui/dock_widgets/pen_wizard/colorwizard.h \
     ui/dock_widgets/pen_wizard/lc_penwizard.h \
-    ui/editor/librelisp.h \
-    ui/editor/librepad.h \
-    ui/editor/librepython.h \
-    ui/editor/dclhighlighter.h \
-    ui/editor/lisphighlighter.h \
-    ui/editor/lp_version.h \
-    ui/editor/lpmessage.h \
-    ui/editor/lpsearchbar.h \
-    ui/editor/pythonhighlighter.h \
-    ui/editor/texteditor.h \
     ui/main/init/lc_actionfactory.h \
     ui/main/init/lc_widgetfactory.h \
     ui/main/init/lc_menufactory.h \
@@ -2346,13 +2253,6 @@ SOURCES +=  ui/action_options/circle/lc_circle_by_arc_options_widget.cpp \
     ui/components/textfileviewer.cpp \
     ui/components/toolbars/qg_pentoolbar.cpp \
     ui/components/toolbars/qg_snaptoolbar.cpp \
-    ui/components/commandedit.cpp \
-    ui/components/commandhistory.cpp \
-    ui/dialogs/actions/qg_layerdialog.cpp \
-    # ui/dialogs/entity/LC_DlgParabola.cpp \
-    #ui/dialogs/entity/lc_dlgsplinepoints.cpp \
-    ui/dialogs/color/qg_colordlg.cpp \
-    ui/dialogs/color/qg_colorwell.cpp \
     ui/dialogs/actions/quick_selection/lc_dlgquickselection.cpp \
     ui/dialogs/actions/qg_layerdialog.cpp \
     ui/dialogs/entity/qg_blockdialog.cpp \
@@ -2383,10 +2283,6 @@ SOURCES +=  ui/action_options/circle/lc_circle_by_arc_options_widget.cpp \
     ui/dock_widgets/command_line/qg_commandedit.cpp \
     ui/dock_widgets/command_line/qg_commandhistory.cpp \
     ui/dock_widgets/command_line/qg_commandwidget.cpp \
-    ui/dock_widgets/lsp_command_line/qg_lsp_commandedit.cpp \
-    ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.cpp \
-    ui/dock_widgets/py_command_line/qg_py_commandedit.cpp \
-    ui/dock_widgets/py_command_line/qg_py_commandwidget.cpp \
     ui/dock_widgets/entity_info/lc_quickinfobasedata.cpp \
     ui/dock_widgets/entity_info/lc_quickinfoentitydata.cpp \
     ui/dock_widgets/entity_info/lc_quickinfopointsdata.cpp \
@@ -2412,15 +2308,6 @@ SOURCES +=  ui/action_options/circle/lc_circle_by_arc_options_widget.cpp \
     ui/dock_widgets/pen_wizard/colorcombobox.cpp \
     ui/dock_widgets/pen_wizard/colorwizard.cpp \
     ui/dock_widgets/pen_wizard/lc_penwizard.cpp \
-    ui/editor/librelisp.cpp \
-    ui/editor/librepad.cpp \
-    ui/editor/librepython.cpp \
-    ui/editor/dclhighlighter.cpp \
-    ui/editor/lisphighlighter.cpp \
-    ui/editor/lpmessage.cpp \
-    ui/editor/lpsearchbar.cpp \
-    ui/editor/pythonhighlighter.cpp \
-    ui/editor/texteditor.cpp \
     ui/dock_widgets/property_sheet/lib/view/lc_property_event_context.cpp \
     ui/dock_widgets/property_sheet/lib/view/lc_property_edit_context.cpp \
     ui/dock_widgets/property_sheet/lib/view/lc_property_paint_context.cpp \
@@ -2665,8 +2552,6 @@ FORMS = ui/action_options/circle/lc_circle_by_arc_options_widget.ui \
        ui/dialogs/settings/options_widget/lc_dlgiconssetup.ui \
        ui/dialogs/settings/shortcuts/lc_actionsshortcutsdialog.ui \
        ui/dock_widgets/command_line/qg_commandwidget.ui \
-       ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.ui \
-       ui/dock_widgets/py_command_line/qg_py_commandwidget.ui \
        ui/dock_widgets/entity_info/lc_quickinfowidget.ui \
        ui/dock_widgets/entity_info/lc_quickinfowidgetoptionsdialog.ui \
        ui/dock_widgets/layers_tree/lc_layerdialog_ex.ui \
@@ -2681,19 +2566,6 @@ FORMS = ui/action_options/circle/lc_circle_by_arc_options_widget.ui \
        ui/dock_widgets/ucs_list/lc_dlgucsproperties.ui \
        ui/dock_widgets/ucs_list/lc_ucslistwidget.ui \
        ui/dock_widgets/views_list/lc_dlgnamedviewslistoptions.ui \
-       ui/dock_widgets/views_list/lc_namedviewslistwidget.ui \
-       ui/editor/librepad.ui \
-       ui/editor/searchbarincremental.ui \
-       ui/editor/searchbarpower.ui \
-       # ui/not_used/customtoolbarcreator.ui \
-       # ui/not_used/customwidgetcreator.ui \
-       # ui/not_used/qg_dimlinearoptions.ui \
-       # ui/not_used/qg_dlgoptionsvariables.ui \
-       # ui/not_used/qg_snaptoolbar.ui \
-       # ui/not_used/qg_linepolygon2options.ui
-       # ui/not_used/qg_dlgdimension.ui \
-       # ui/not_used/qg_dlgdimlinear.ui \
-       # ui/not_used/lc_dlgdimordinate.ui \
        ui/dock_widgets/views_list/lc_namedviewslistwidget.ui
 
 
@@ -2705,16 +2577,9 @@ HEADERS += \
     main/doc_plugin_interface.h \
     plugins/document_interface.h \
     plugins/qc_plugininterface.h \
-    plugins/intern/qc_actionentsel.h \
-    plugins/intern/qc_actiongetcorner.h \
-    plugins/intern/qc_actiongetdist.h \
     plugins/intern/qc_actiongetpoint.h \
-    plugins/intern/qc_actiongetrad.h \
     plugins/intern/qc_actiongetselect.h \
     plugins/intern/qc_actiongetent.h \
-    plugins/intern/qc_actiongrdraw.h \
-    plugins/intern/qc_actionselectset.h \
-    plugins/intern/qc_actionsingleset.h \
     main/main.h \
     main/console_dxf2dwg.h \
     main/console_dxf2pdf/console_dxf2pdf.h \
@@ -2723,16 +2588,9 @@ HEADERS += \
 SOURCES += \
     main/qc_dialogfactory.cpp \
     main/doc_plugin_interface.cpp \
-    plugins/intern/qc_actionentsel.cpp \
-    plugins/intern/qc_actiongetcorner.cpp \
-    plugins/intern/qc_actiongetdist.cpp \
     plugins/intern/qc_actiongetpoint.cpp \
-    plugins/intern/qc_actiongetrad.cpp \
     plugins/intern/qc_actiongetselect.cpp \
     plugins/intern/qc_actiongetent.cpp \
-    plugins/intern/qc_actiongrdraw.cpp \
-    plugins/intern/qc_actionselectset.cpp \
-    plugins/intern/qc_actionsingleset.cpp \
     main/main.cpp \
     main/lc_release_label.cpp \
     main/console_dxf2dwg.cpp \
@@ -2816,3 +2674,136 @@ TRANSLATIONS = \
     ../ts/librecad_uk.ts \
     ../ts/librecad_zh_cn.ts \
     ../ts/librecad_zh_tw.ts
+
+contains(DEFINES, DEVELOPER) {
+    include(./python.pri)
+
+    msvc {
+        PRE_TARGETDEPS += $$GEN_LIB_DIR/slide.lib
+    } else {
+        PRE_TARGETDEPS += $$GEN_LIB_DIR/libslide.a
+    }
+
+    LIBS += -L../../generated/lib -lslide
+
+    INCLUDEPATH += \
+        ../../libraries/libslide/src \
+        lib/engine/overlays/grdraw \
+        lib/engine/overlays/slide \
+        lib/scripting \
+        lib/scripting/lisp \
+        lib/scripting/python \
+        ui/dialogs/color \
+        ui/dock_widgets/lsp_command_line \
+        ui/dock_widgets/py_command_line \
+        ui/editor
+
+    HEADERS += \
+        lib/engine/overlays/grdraw/lc_grdraw.h \
+        lib/engine/overlays/slide/lc_slide.h \
+        lib/engine/utils/rs_dxfcolor.h \
+        main/console_dxf2sld.h \
+        main/console_slidelib.h \
+        lib/scripting/lisp/rs_lisp_debug.h \
+        lib/scripting/lisp/rs_lisp_env.h \
+        lib/scripting/lisp/rs_lisp_lcl.h \
+        lib/scripting/lisp/rs_lisp_main.h \
+        lib/scripting/lisp/rs_lisp_version.h \
+        lib/scripting/lisp/rs_lisp_RefCountedPtr.h \
+        lib/scripting/lisp/rs_lisp_staticlist.h \
+        lib/scripting/lisp/rs_lisp_string.h \
+        lib/scripting/lisp/rs_lisp_types.h \
+        lib/scripting/lisp/rs_lisp_validation.h \
+        lib/scripting/python/rs_python_core.h \
+        lib/scripting/python/rs_python_dcl.h \
+        lib/scripting/python/rs_python_gui.h \
+        lib/scripting/python/rs_python_lisp.h \
+        lib/scripting/rs_dialogs.h \
+        lib/scripting/rs_lisp.h \
+        lib/scripting/rs_python.h \
+        lib/scripting/rs_scriptingapi.h \
+        lib/scripting/rs_scripting_inputhandle.h \
+        actions/file/lc_actionfileexportslide.h \
+        actions/file/lc_actionfileviewslide.h \
+        ui/components/commandedit.h \
+        ui/components/commandhistory.h \
+        ui/dialogs/color/qg_colordlg.h \
+        ui/dialogs/color/qg_colorwell.h \
+        ui/dock_widgets/lsp_command_line/qg_lsp_commandedit.h \
+        ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.h \
+        ui/dock_widgets/py_command_line/qg_py_commandedit.h \
+        ui/dock_widgets/py_command_line/qg_py_commandwidget.h \
+        ui/editor/librelisp.h \
+        ui/editor/librepad.h \
+        ui/editor/librepython.h \
+        ui/editor/dclhighlighter.h \
+        ui/editor/lisphighlighter.h \
+        ui/editor/lp_version.h \
+        ui/editor/lpmessage.h \
+        ui/editor/lpsearchbar.h \
+        ui/editor/pythonhighlighter.h \
+        ui/editor/texteditor.h \
+        plugins/intern/qc_actionentsel.h \
+        plugins/intern/qc_actiongetcorner.h \
+        plugins/intern/qc_actiongetdist.h \
+        plugins/intern/qc_actiongetrad.h \
+        plugins/intern/qc_actiongrdraw.h \
+        plugins/intern/qc_actionselectset.h \
+        plugins/intern/qc_actionsingleset.h
+
+    SOURCES += \
+        lib/engine/overlays/grdraw/lc_grdraw.cpp \
+        lib/engine/overlays/slide/lc_slide.cpp \
+        main/console_dxf2sld.cpp \
+        main/console_slidelib.cpp \
+        lib/scripting/lisp/rs_lisp_core.cpp \
+        lib/scripting/lisp/rs_lisp_env.cpp \
+        lib/scripting/lisp/rs_lisp_main.cpp \
+        lib/scripting/lisp/rs_lisp_reader.cpp \
+        lib/scripting/lisp/rs_lisp_string.cpp \
+        lib/scripting/lisp/rs_lisp_types.cpp \
+        lib/scripting/lisp/rs_lisp_validation.cpp \
+        lib/scripting/python/rs_python_core.cpp \
+        lib/scripting/python/rs_python_dcl.cpp \
+        lib/scripting/python/rs_python_gui.cpp \
+        lib/scripting/python/rs_python_lisp.cpp \
+        lib/scripting/rs_dialogs.cpp \
+        lib/scripting/rs_lisp.cpp \
+        lib/scripting/rs_python.cpp \
+        lib/scripting/rs_script.cpp \
+        lib/scripting/rs_scriptingapi.cpp \
+        lib/scripting/rs_scripting_inputhandle.cpp \
+        actions/file/lc_actionfileexportslide.cpp \
+        actions/file/lc_actionfileviewslide.cpp \
+        ui/components/commandedit.cpp \
+        ui/components/commandhistory.cpp \
+        ui/dialogs/color/qg_colordlg.cpp \
+        ui/dialogs/color/qg_colorwell.cpp \
+        ui/dock_widgets/lsp_command_line/qg_lsp_commandedit.cpp \
+        ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.cpp \
+        ui/dock_widgets/py_command_line/qg_py_commandedit.cpp \
+        ui/dock_widgets/py_command_line/qg_py_commandwidget.cpp \
+        ui/editor/librelisp.cpp \
+        ui/editor/librepad.cpp \
+        ui/editor/librepython.cpp \
+        ui/editor/dclhighlighter.cpp \
+        ui/editor/lisphighlighter.cpp \
+        ui/editor/lpmessage.cpp \
+        ui/editor/lpsearchbar.cpp \
+        ui/editor/pythonhighlighter.cpp \
+        ui/editor/texteditor.cpp \
+        plugins/intern/qc_actionentsel.cpp \
+        plugins/intern/qc_actiongetcorner.cpp \
+        plugins/intern/qc_actiongetdist.cpp \
+        plugins/intern/qc_actiongetrad.cpp \
+        plugins/intern/qc_actiongrdraw.cpp \
+        plugins/intern/qc_actionselectset.cpp \
+        plugins/intern/qc_actionsingleset.cpp
+
+    FORMS += \
+        ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.ui \
+        ui/dock_widgets/py_command_line/qg_py_commandwidget.ui \
+        ui/editor/librepad.ui \
+        ui/editor/searchbarincremental.ui \
+        ui/editor/searchbarpower.ui
+}

@@ -16,13 +16,17 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 add_compile_definitions(QC_APPDIR=librecad)
-set(SWIG_FILES_PATH librecad/src)
-set(FILE ${SWIG_FILES_PATH}/python.i)
-set(CMAKE_SWIG_FLAGS ${CMAKE_SWIG_FLAGS} -v -c++ -DDEVELOPER)
-set(CMAKE_SWIG_FLAGS ${CMAKE_SWIG_FLAGS} -w302,401,402,412,314,509,512,504,325,503,520,350,351,383,389,394,395,404)
+option(DEVELOPER "Enable developer features (Lisp, Python, LibrePad, Slide)" OFF)
 
-add_compile_definitions(DEVELOPER)
-add_compile_definitions(RS_OPT_PYTHON)
+if(DEVELOPER)
+    set(SWIG_FILES_PATH librecad/src)
+    set(FILE ${SWIG_FILES_PATH}/python.i)
+    set(CMAKE_SWIG_FLAGS ${CMAKE_SWIG_FLAGS} -v -c++ -DDEVELOPER)
+    set(CMAKE_SWIG_FLAGS ${CMAKE_SWIG_FLAGS} -w302,401,402,412,314,509,512,504,325,503,520,350,351,383,389,394,395,404)
+
+    add_compile_definitions(DEVELOPER)
+    add_compile_definitions(RS_OPT_PYTHON)
+endif()
 
 # Suppress WrapVulkanHeaders warning
 set(WrapVulkanHeaders_FIND_QUIETLY ON)
@@ -107,9 +111,11 @@ set(Boost_INCLUDE_DIRS "${Boost_INCLUDE_DIR}")
 
 find_package(Freetype)
 
-find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
-find_package(SWIG 4 COMPONENTS python REQUIRED)
-include (UseSWIG)
+if(DEVELOPER)
+    find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
+    find_package(SWIG 4 COMPONENTS python REQUIRED)
+    include(UseSWIG)
+endif()
 
 # Define all sources (as before)
 file(GLOB_RECURSE AUTO_EXCLUDED_SOURCES
@@ -1155,7 +1161,6 @@ set(SHARED_SOURCES
     librecad/src/lib/printing/lc_printing.h
     librecad/src/lib/scripting/rs_python.cpp
     librecad/src/lib/scripting/rs_python.h
-    librecad/src/lib/scripting/rs_python_wrappers.cpp
     librecad/src/lib/scripting/rs_python_wrappers.h
     librecad/src/lib/scripting/rs_script.cpp
     librecad/src/lib/scripting/rs_script.h
@@ -1689,18 +1694,20 @@ target_include_directories(librecad_lib PRIVATE
     ${SHARED_INCLUDES}
 )
 
-set_source_files_properties(${FILE} PROPERTIES CPLUSPLUS ON)
-include_directories(${Python3_INCLUDE_DIRS} ${SHARED_INCLUDES})
-
-swig_add_library(librepython TYPE USE_BUILD_SHARED_LIBS LANGUAGE python SOURCES ${FILE})
-swig_link_libraries(librepython Qt6::Core Qt6::Widgets Qt6::Gui Python3::Module librecad_lib)
-
 target_link_libraries(librecad_lib PRIVATE
     Qt6::Core Qt6::Widgets Qt6::Gui Qt6::PrintSupport Qt6::Svg Qt6::Network
-    Python3::Python
 )
 set_property(TARGET librecad_lib PROPERTY AUTOUIC_OPTIONS --connections string)
-set_property(TARGET librepython PROPERTY OUTPUT_NAME librecad)
+
+if(DEVELOPER)
+    set_source_files_properties(${FILE} PROPERTIES CPLUSPLUS ON)
+    include_directories(${Python3_INCLUDE_DIRS} ${SHARED_INCLUDES})
+
+    swig_add_library(librepython TYPE USE_BUILD_SHARED_LIBS LANGUAGE python SOURCES ${FILE})
+    swig_link_libraries(librepython Qt6::Core Qt6::Widgets Qt6::Gui Python3::Module librecad_lib)
+    target_link_libraries(librecad_lib PRIVATE Python3::Python)
+    set_property(TARGET librepython PROPERTY OUTPUT_NAME librecad)
+endif()
 
 if(WIN32)
     target_compile_definitions(librecad_lib PRIVATE _USE_MATH_DEFINES)
@@ -1748,8 +1755,11 @@ target_compile_definitions(librecad PRIVATE
 )
 target_link_libraries(librecad PRIVATE
    librecad_lib
-   Qt6::Core Qt6::Widgets Qt6::Gui Qt6::PrintSupport Qt6::Svg Qt6::Network Python3::Python librepython
+   Qt6::Core Qt6::Widgets Qt6::Gui Qt6::PrintSupport Qt6::Svg Qt6::Network
 )
+if(DEVELOPER)
+    target_link_libraries(librecad PRIVATE Python3::Python librepython)
+endif()
 
 if(APPLE)
     install(TARGETS librecad
@@ -1943,9 +1953,10 @@ if(BUILD_TESTS)
         Qt6::PrintSupport
         Qt6::Svg
         Qt6::Widgets
-        Python3::Python
-        librepython
     )
+    if(DEVELOPER)
+        target_link_libraries(librecad_tests PRIVATE Python3::Python librepython)
+    endif()
 
     # Enable C++17 for the test target (matching LibreCAD's standard)
     target_compile_features(librecad_tests PRIVATE cxx_std_17)
@@ -1975,9 +1986,10 @@ target_link_libraries(dwg_tarch_test PRIVATE
     Qt6::PrintSupport
     Qt6::Svg
     Qt6::Widgets
-    Python3::Python
-    librepython
 )
+if(DEVELOPER)
+    target_link_libraries(dwg_tarch_test PRIVATE Python3::Python librepython)
+endif()
 
 target_compile_features(dwg_tarch_test PRIVATE cxx_std_17)
 target_compile_definitions(dwg_tarch_test PRIVATE DWGSUPPORT)

@@ -26,7 +26,7 @@
 #define RS_PYTHON_H
 
 
-#if defined(DEVELOPER) && defined(RS_OPT_PYTHON)
+#ifdef DEVELOPER
 
 #define PYBIND11_NO_KEYWORDS
 #define PY_SSIZE_T_CLEAN
