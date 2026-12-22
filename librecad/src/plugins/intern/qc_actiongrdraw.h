@@ -36,7 +36,7 @@ public:
     QC_ActionGrDraw(LC_ActionContext *actionContext);
     void init(int status) override;
     void trigger() override;
-    void finish(bool updateTB = true) override;
+    void finish() override;
     void mouseMoveEvent(QMouseEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
     void drawLine(const RS_Vector &start, const RS_Vector &end, int color, bool highlight);

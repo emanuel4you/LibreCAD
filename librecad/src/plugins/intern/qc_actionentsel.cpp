@@ -44,11 +44,11 @@ QC_ActionEntSel::QC_ActionEntSel(LC_ActionContext* actionContext)
 
 QC_ActionEntSel::~QC_ActionEntSel() = default;
 
-void QC_ActionEntSel::updateMouseButtonHints() {
+void QC_ActionEntSel::updateActionPrompt() {
     if (!m_completed)
-        updateMouseWidget(*m_message, tr("Cancel"));
+        updatePrompt(*m_message, tr("Cancel"));
     else
-        updateMouseWidget();
+        updatePrompt();
 }
 
 RS2::CursorType QC_ActionEntSel::doGetMouseCursor([[maybe_unused]] int status){
@@ -62,7 +62,7 @@ void QC_ActionEntSel::setMessage(QString msg){
 void QC_ActionEntSel::trigger() {
     if (m_en) {
         m_completed = true;
-        updateMouseButtonHints();
+        updateActionPrompt();
     } else {
         RS_DEBUG->print("QC_ActionEntSel::trigger: Entity is NULL\n");
     }
@@ -84,13 +84,13 @@ void QC_ActionEntSel::onMouseLeftButtonRelease([[maybe_unused]]int status, [[may
 void QC_ActionEntSel::onMouseRightButtonRelease([[maybe_unused]]int status, [[maybe_unused]]QMouseEvent * e){
     m_completed = true;
     m_canceled = true;
-    updateMouseButtonHints();
+    updateActionPrompt();
     finish();
 }
 
 void QC_ActionEntSel::keyPressEvent(QKeyEvent *e){
     if (e->key() == Qt::Key_Escape) {
-        updateMouseWidget();
+        updatePrompt();
         m_completed = true;
         m_canceled = true;
     }

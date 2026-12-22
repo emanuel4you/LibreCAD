@@ -29,6 +29,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QRegularExpression>
+#include "lc_colornumbers.h"
 
 QG_ColorDlg::QG_ColorDlg(QWidget *parent, int options, int initial, const QColor qinitial)
     : QDialog(parent)
@@ -225,7 +226,7 @@ void QG_ColorDlg::accept()
         {
             RS_Color color(m_qcolor);
             m_qcolor = trueTypeWidget->selectedColor();
-            RS_FilterDXFRW::colorToNumber(color, &index);
+            LC_ColorNumbers::colorToNumber(color, &index);
         }
         QDialog::accept();
     }

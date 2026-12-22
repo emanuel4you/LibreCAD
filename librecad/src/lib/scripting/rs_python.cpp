@@ -540,7 +540,7 @@ int RS_Python::runFile(const QString& name)
             msgBox.setStyleSheet("QTextEdit{min-height: 240px;} QLabel{min-width: 240px;}");
             msgBox.exec();
             return -1;
-        }
+                }
 
         emb::reset_stderr();
 
@@ -889,10 +889,10 @@ int RS_Python::execModuleFunc(const QString& module, const QString& func)
 
     PyObject *pModule = PyImport_ImportModule(qUtf8Printable(module));
     if (!pModule) {
-        PyErr_Print();
+                    PyErr_Print();
         PyErr_Clear();
         return -1;
-    }
+                }
 
     PyObject *pDict = PyModule_GetDict(pModule);
     if (!pDict) {
@@ -900,7 +900,7 @@ int RS_Python::execModuleFunc(const QString& module, const QString& func)
         PyErr_Clear();
         Py_XDECREF(pModule);
         return -1;
-    }
+            }
     Py_XDECREF(pModule);
 
     PyObject *pFunc = PyDict_GetItemString(pDict, qUtf8Printable(func));
@@ -909,7 +909,7 @@ int RS_Python::execModuleFunc(const QString& module, const QString& func)
         PyErr_Clear();
         Py_XDECREF(pDict);
         return -1;
-    }
+        }
     Py_XDECREF(pDict);
 
     if (!PyCallable_Check(pFunc)) {
@@ -917,7 +917,7 @@ int RS_Python::execModuleFunc(const QString& module, const QString& func)
         PyErr_Clear();
         Py_XDECREF(pFunc);
         return -1;
-    }
+        }
 
     PyObject *pArgs = Py_BuildValue("(ss)", "spam", "eggs");
     PyObject *pValue = PyObject_CallObject(pFunc, pArgs);

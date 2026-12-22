@@ -40,6 +40,8 @@
 #include "rs_hatch.h"
 #include "rs_image.h"
 #include "rs_layer.h"
+#include "lc_linetypenames.h"
+#include "lc_colornumbers.h"
 
 bool getApiData(PyObject *pList, RS_ScriptingApiData &apiData);
 
@@ -439,8 +441,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, p->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(p->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -460,8 +462,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, l->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(l->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -503,8 +505,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                                 -1, ename,
                                 330, pl->getParent()->getId(),
                                 5, RS_SCRIPTINGAPI->getEntityHndl(pl->getId()).c_str(),
-                                6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                                62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                                6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                                62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                                 48, width < 0 ? 1.0 : double(width) / 100.0,
                                 100, "AcDbEntity",
                                 67, 0,
@@ -522,8 +524,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             PyList_SET_ITEM(list, 1, Py_BuildValue("(is)", -1, ename));
                             PyList_SET_ITEM(list, 2, Py_BuildValue("(ii)", 330, pl->getParent()->getId()));
                             PyList_SET_ITEM(list, 3, Py_BuildValue("(is)", 5, RS_SCRIPTINGAPI->getEntityHndl(pl->getId()).c_str()));
-                            PyList_SET_ITEM(list, 4, Py_BuildValue("(is)", 6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType()))));
-                            PyList_SET_ITEM(list, 5, Py_BuildValue("(ii)", 62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb)));
+                            PyList_SET_ITEM(list, 4, Py_BuildValue("(is)", 6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType()))));
+                            PyList_SET_ITEM(list, 5, Py_BuildValue("(ii)", 62, LC_ColorNumbers::colorToNumber(color, &exact_rgb)));
                             PyList_SET_ITEM(list, 6, width < 0 ? Py_BuildValue("(id)", 48, 1.0) : Py_BuildValue("(id)", 48, double(width) / 100.0));
                             PyList_SET_ITEM(list, 7, Py_BuildValue("(is)", 100, "AcDbEntity"));
                             PyList_SET_ITEM(list, 8, Py_BuildValue("(ii)", 67, 0));
@@ -555,8 +557,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, a->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(a->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -579,8 +581,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, c->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(c->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -601,8 +603,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, ellipse->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(ellipse->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -626,8 +628,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, dal->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(dal->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -639,7 +641,7 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             13, dal->getExtensionPoint1().x, dal->getExtensionPoint1().y, dal->getExtensionPoint1().z,
                             14, dal->getExtensionPoint2().x, dal->getExtensionPoint2().y, dal->getExtensionPoint2().z,
                             41, dal->getLineSpacingFactor(),
-                            3, qUtf8Printable(dal->getData().style),
+                            3, qUtf8Printable(dal->getStyle()),
                             100, "AcDbAlignedDimension"
                         );
                     }
@@ -652,8 +654,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, da->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(da->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -667,7 +669,7 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             13, da->getDefinitionPoint3().x, da->getDefinitionPoint3().y, da->getDefinitionPoint3().z,
                             14, da->getDefinitionPoint4().x, da->getDefinitionPoint4().y, da->getDefinitionPoint4().z,
                             41, da->getLineSpacingFactor(),
-                            3, qUtf8Printable(da->getData().style),
+                            3, qUtf8Printable(da->getStyle()),
                             100, "AcDb3PointAngularDimension"
                         );
                     }
@@ -680,8 +682,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, d->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(d->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -694,7 +696,7 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             14, d->getExtensionPoint2().x, d->getExtensionPoint2().y, d->getExtensionPoint2().z,
                             50, d->getRadius(),
                             41, d->getLineSpacingFactor(),
-                            3, qUtf8Printable(d->getData().style),
+                            3, qUtf8Printable(d->getStyle()),
                             100, "AcDbAlignedDimension",
                             100, "AcDbRotatedDimension"
                         );
@@ -708,20 +710,20 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, dr->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(dr->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
                             410, "Model",
                             8, qUtf8Printable(dr->getLayer()->getName()),
                             100, "AcDbDimension",
-                            10, dr->getData().definitionPoint.x, dr->getData().definitionPoint.y, dr->getData().definitionPoint.z,
+                            10, dr->getDefinitionPoint().x, dr->getDefinitionPoint().y, dr->getDefinitionPoint().z,
                             11, dr->getMiddleOfText().x, dr->getMiddleOfText().y, dr->getMiddleOfText().z,
                             15, dr->getDefinitionPoint().x, dr->getDefinitionPoint().y, dr->getDefinitionPoint().z,
                             40, dr->getRadius(),
                             41, dr->getLineSpacingFactor(),
-                            3, qUtf8Printable(dr->getData().style),
+                            3, qUtf8Printable(dr->getStyle()),
                             100, "AcDbRadialDimension"
                         );
                     }
@@ -734,20 +736,20 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, dd->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(dd->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
                             410, "Model",
                             8, qUtf8Printable(dd->getLayer()->getName()),
                             100, "AcDbDimension",
-                            10, dd->getData().definitionPoint.x, dd->getData().definitionPoint.y, dd->getData().definitionPoint.z,
+                            10, dd->getDefinitionPoint().x, dd->getDefinitionPoint().y, dd->getDefinitionPoint().z,
                             11, dd->getMiddleOfText().x, dd->getMiddleOfText().y, dd->getMiddleOfText().z,
                             15, dd->getDefinitionPoint().x, dd->getDefinitionPoint().y, dd->getDefinitionPoint().z,
                             40, dd->getRadius(),
                             41, dd->getLineSpacingFactor(),
-                            3, qUtf8Printable(dd->getData().style),
+                            3, qUtf8Printable(dd->getStyle()),
                             100, "AcDbRadialDimension"
                         );
                     }
@@ -760,8 +762,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, i->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(i->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -814,8 +816,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, t->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(t->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -863,8 +865,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, t->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(t->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -894,8 +896,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, h->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(h->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -913,8 +915,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, h->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(h->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -940,8 +942,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, sol->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(sol->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -959,8 +961,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, sol->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(sol->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -983,8 +985,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                             -1, ename,
                             330, spl->getParent()->getId(),
                             5, RS_SCRIPTINGAPI->getEntityHndl(spl->getId()).c_str(),
-                            6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType())),
-                            62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb),
+                            6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())),
+                            62, LC_ColorNumbers::colorToNumber(color, &exact_rgb),
                             48, width < 0 ? 1.0 : double(width) / 100.0,
                             100, "AcDbEntity",
                             67, 0,
@@ -1010,8 +1012,8 @@ PyObject *RS_PythonCore::entget(const char *ename) const
                         PyList_SET_ITEM(list, 1, Py_BuildValue("(is)", -1, ename));
                         PyList_SET_ITEM(list, 2, Py_BuildValue("(ii)", 330, img->getParent()->getId()));
                         PyList_SET_ITEM(list, 3, Py_BuildValue("(is)", 5, RS_SCRIPTINGAPI->getEntityHndl(img->getId()).c_str()));
-                        PyList_SET_ITEM(list, 4, Py_BuildValue("(is)", 6, qUtf8Printable(RS_FilterDXFRW::lineTypeToName(pen.getLineType()))));
-                        PyList_SET_ITEM(list, 5, Py_BuildValue("(ii)", 62, RS_FilterDXFRW::colorToNumber(color, &exact_rgb)));
+                        PyList_SET_ITEM(list, 4, Py_BuildValue("(is)", 6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType()))));
+                        PyList_SET_ITEM(list, 5, Py_BuildValue("(ii)", 62, LC_ColorNumbers::colorToNumber(color, &exact_rgb)));
                         PyList_SET_ITEM(list, 6, width < 0 ? Py_BuildValue("(id)", 48, 1.0) : Py_BuildValue("(id)", 48, double(width) / 100.0));
                         PyList_SET_ITEM(list, 7, Py_BuildValue("(is)", 100, "AcDbEntity"));
                         PyList_SET_ITEM(list, 8, Py_BuildValue("(ii)", 67, 0));
@@ -1273,7 +1275,7 @@ bool getApiData(PyObject *pList, RS_ScriptingApiData &apiData)
             }
 
             apiData.linetype = PyUnicode_AsUTF8(pValue);
-            apiData.pen.setLineType(RS_FilterDXFRW::nameToLineType(PyUnicode_AsUTF8(pValue)));
+            apiData.pen.setLineType(LC_LineTypeNames::nameToLineType(PyUnicode_AsUTF8(pValue)));
         }
         break;
         case 7:
@@ -1651,7 +1653,7 @@ bool getApiData(PyObject *pList, RS_ScriptingApiData &apiData)
                 PyErr_SetString(PyExc_TypeError, "first tuple item must be an integer.");
                 return false;
             }
-            apiData.pen.setColor(RS_FilterDXFRW::numberToColor(PyLong_AsLong(pValue)));
+            apiData.pen.setColor(LC_ColorNumbers::numberToColor(PyLong_AsLong(pValue)));
             apiData.gc_62.push_back({ static_cast<int>(PyLong_AsLong(pValue)) });
         }
         break;

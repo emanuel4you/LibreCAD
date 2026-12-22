@@ -1,3 +1,4 @@
+#include "lc_colornumbers.h"
 /*******************************************************************************
  *
  This file is part of the LibreCAD project, a 2D CAD program
@@ -32,7 +33,7 @@
 LC_Grdraw::LC_Grdraw(const RS_Vector& start, const RS_Vector& end, int color, bool highlight)
     : m_start(start)
     , m_end(end)
-    , m_pen(RS_FilterDXFRW::numberToColor(color), RS2::Width01, highlight ? RS2::DashLineTiny : RS2::SolidLine)
+    , m_pen(LC_ColorNumbers::numberToColor(color), RS2::Width01, highlight ? RS2::DashLineTiny : RS2::SolidLine)
 {
 }
 

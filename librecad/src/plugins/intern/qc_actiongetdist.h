@@ -56,7 +56,7 @@ protected:
     std::unique_ptr<Points> m_pPoints;
     RS2::CursorType doGetMouseCursor(int status) override;
     void onCoordinateEvent(int status, bool isZero, const RS_Vector &pos) override;
-    void updateMouseButtonHints() override;
+    void updateActionPrompt() override;
 };
 
 #endif // DEVELOPER

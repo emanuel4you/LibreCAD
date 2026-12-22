@@ -23,7 +23,7 @@
 
 #include <QKeyEvent>
 
-#include "rs_actionselectsingle.h"
+#include "lc_action_select_single.h"
 #include "rs_graphicview.h"
 #include "rs_entitycontainer.h"
 
@@ -35,13 +35,13 @@ QC_ActionSingleSet::QC_ActionSingleSet(LC_ActionContext* actionContext)
 
 QC_ActionSingleSet::~QC_ActionSingleSet() = default;
 
-void QC_ActionSingleSet::updateMouseButtonHints() {
+void QC_ActionSingleSet::updateActionPrompt() {
     switch (getStatus()) {
         case Select:
-            updateMouseWidget(*m_message, tr("Cancel"));
+            updatePrompt(*m_message, tr("Cancel"));
             break;
         default:
-            updateMouseWidget();
+            updatePrompt();
             break;
     }
 }
@@ -57,20 +57,20 @@ void QC_ActionSingleSet::setMessage(QString msg){
 void QC_ActionSingleSet::init(int status) {
         RS_ActionInterface::init(status);
         m_graphicView->setCurrentAction(
-                std::make_shared<RS_ActionSelectSingle>(m_entityTypeToSelect,  m_actionContext, this));
+                std::make_shared<LC_ActionSelectSingle>(m_entityTypeToSelect,  m_actionContext, this));
 }
 
 void QC_ActionSingleSet::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button()==Qt::RightButton) {
         m_completed = true;
-        updateMouseWidget();
+        updatePrompt();
         finish();
     }
 }
 
 void QC_ActionSingleSet::keyPressEvent(QKeyEvent* e){
     if (e->key()==Qt::Key_Escape || e->key()==Qt::Key_Enter){
-        updateMouseWidget();
+        updatePrompt();
         finish();
         m_completed = true;
     }
@@ -83,7 +83,7 @@ void QC_ActionSingleSet::getSelected(std::vector<unsigned int> &se) const
 {
     qDebug() << "[QC_ActionSingleSet::getSelected]";
 
-    for (auto e: *m_container) {
+    for (auto e: *m_document) {
         //qDebug() << "getId:" << e->getId();
         if (e->isSelected()) {
             qDebug() << "is Selected Id:" << e->getId();
@@ -93,10 +93,5 @@ void QC_ActionSingleSet::getSelected(std::vector<unsigned int> &se) const
 }
 
 void QC_ActionSingleSet::unselectEntities(){
-    for(auto e: *m_container){ // fixme - iterating all entities for selection
-        if (e->isSelected()) {
-            e->setSelected(false);
-        }
-    }
-    updateSelectionWidget();
+    unselectAll();
 }

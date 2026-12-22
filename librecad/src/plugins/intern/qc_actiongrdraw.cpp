@@ -43,7 +43,7 @@ void QC_ActionGrDraw::init(int status)
 
 void QC_ActionGrDraw::trigger()
 {
-    finish(false);
+    finish();
 }
 
 void QC_ActionGrDraw::resume()
@@ -55,11 +55,11 @@ void QC_ActionGrDraw::resume()
     }
 }
 
-void QC_ActionGrDraw::finish(bool updateTB)
+void QC_ActionGrDraw::finish()
 {
     RS_DEBUG->print("QC_ActionGrDraw::finish");
 
-    RS_ActionInterface::finish(updateTB);
+    RS_ActionInterface::finish();
     clear();
 }
 

@@ -43,7 +43,7 @@ void LC_ActionFileViewSlide::init(int status)
 
 void LC_ActionFileViewSlide::trigger()
 {
-    finish(false);
+    finish();
 }
 
 void LC_ActionFileViewSlide::resume()
@@ -55,9 +55,9 @@ void LC_ActionFileViewSlide::resume()
     }
 }
 
-void LC_ActionFileViewSlide::finish(bool updateTB)
+void LC_ActionFileViewSlide::finish()
 {
-    RS_ActionInterface::finish(updateTB);
+    RS_ActionInterface::finish();
     clear();
 }
 

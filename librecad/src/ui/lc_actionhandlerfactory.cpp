@@ -1060,7 +1060,7 @@ namespace InnerFactory{
 }
 
 /*
- * Usage of raw pointers in factory is intentional. The reason for this is as follows:
+ * Usage of raw pointers in factory is intentional. The reason for this is as follows:  
  * 1) shared_ptr is actually just a template.
  * 2) the preprocessor expands that template, and since the amount of different classes wrapped by shared_ptr within the same
  * comiplation unit is big, the resulting file is also big - something like 20MB (maybe even bigger).

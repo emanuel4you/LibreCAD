@@ -1,3 +1,4 @@
+#include <cstdint>
 /**
  *   AutoCAD slide library
  *

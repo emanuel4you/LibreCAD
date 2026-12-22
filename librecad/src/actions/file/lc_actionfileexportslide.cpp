@@ -326,7 +326,7 @@ void LC_ActionFileExportSlide::trigger() {
     }
 
 
-    finish(false);
+    finish();
 }
 
 #endif // DEVELOPER

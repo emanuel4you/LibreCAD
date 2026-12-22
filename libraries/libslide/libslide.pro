@@ -73,7 +73,6 @@ HEADERS += \
     src/slide_record_binary_parser.hpp \
     src/slide_records.hpp \
     src/slide_records_visitor_binary_writer.hpp \
-    src/slide_records_visitor_qt_drawer.hpp \
     src/slide_records_visitor_qpainter_drawer.hpp \
     src/slide_records_visitor.hpp \
     src/slide_records_visitor_stat.hpp \

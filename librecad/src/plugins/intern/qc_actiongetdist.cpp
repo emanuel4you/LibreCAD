@@ -55,7 +55,7 @@ QC_ActionGetDist::~QC_ActionGetDist() = default;
 void QC_ActionGetDist::trigger() {
     RS_DEBUG->print("QC_ActionGetDist::trigger()");
     m_completed = true;
-    updateMouseButtonHints();
+    updateActionPrompt();
 }
 
 void QC_ActionGetDist::mouseMoveEvent(QMouseEvent* e) {
@@ -71,7 +71,6 @@ void QC_ActionGetDist::mouseMoveEvent(QMouseEvent* e) {
             line->setPen(RS_Pen(RS_Color(0,0,0), RS2::Width00, RS2::DotLine ));
             m_preview->addEntity(line);
             RS_DEBUG->print("QC_ActionGetDist::mouseMoveEvent: draw preview");
-            m_preview->addSelectionFrom(*m_container, m_graphicView->getViewPort());
         }
     } else {
         m_pPoints->targetPoint = mouse;
@@ -101,11 +100,11 @@ void QC_ActionGetDist::onCoordinateEvent( [[maybe_unused]]int status, [[maybe_un
     trigger();
 }
 
-void QC_ActionGetDist::updateMouseButtonHints() {
+void QC_ActionGetDist::updateActionPrompt() {
     if (!m_completed)
-        updateMouseWidget(m_pPoints->message, tr("Cancel"));
+        updatePrompt(m_pPoints->message, tr("Cancel"));
     else
-        updateMouseWidget();
+        updatePrompt();
 }
 
 RS2::CursorType QC_ActionGetDist::doGetMouseCursor([[maybe_unused]] int status){

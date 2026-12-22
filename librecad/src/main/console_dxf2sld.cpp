@@ -243,9 +243,10 @@ static void touchGraphic(RS_Graphic* graphic)
     int pagesV = 0;      // use value from dxf file.
 
     graphic->calculateBorders();
-    graphic->setMargins(marginLeft, marginTop,
-                        marginRight, marginBottom);
-    graphic->setPagesNum(pagesH, pagesV);
+    LC_PlotSettings* ps = graphic->getPlotSettings();
+    ps->setMarginsInMm(marginLeft, marginTop,
+                       marginRight, marginBottom);
+    ps->setPagesNum(pagesH, pagesV);
 
     graphic->fitToPage(); // fit and center
 
@@ -290,7 +291,7 @@ bool slotFileExportSlide(RS_Graphic* graphic, const QString& name) {
     viewport.setSize(size.width(), size.height());
     viewport.setBorders(2, 2, 2, 2);
 
-    viewport.setContainer(graphic);
+    viewport.setDocument(graphic);
     viewport.loadSettings();
     viewport.zoomAuto(false);
 

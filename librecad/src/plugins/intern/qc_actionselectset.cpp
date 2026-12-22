@@ -44,17 +44,22 @@ bool QC_ActionSelectSet::isAllowTriggerOnEmptySelection()
     return false;
 }
 
-void QC_ActionSelectSet::doTrigger([[maybe_unused]]bool keepSelected)
+bool QC_ActionSelectSet::doTriggerModifications([[maybe_unused]]LC_DocumentModificationBatch& ctx)
+{
+    return false;
+}
+
+void QC_ActionSelectSet::doTriggerSelectionUpdate([[maybe_unused]]bool keepSelected, [[maybe_unused]]const LC_DocumentModificationBatch& ctx)
 {
     qDebug() << "[QC_ActionSelectSet::doTrigger]";
 
     m_completed = true;
-    finish(false);
+    finish();
 }
 
-void QC_ActionSelectSet::updateMouseButtonHintsForSelection()
+void QC_ActionSelectSet::updateActionPromptForSelection()
 {
-    updateMouseWidgetTRCancel(tr("Select Entities"), MOD_CTRL(tr("???")));
+    updatePromptTRCancel(tr("Select Entities"), MOD_CTRL(tr("???")));
 }
 
 RS2::CursorType QC_ActionSelectSet::doGetMouseCursorSelected([[maybe_unused]]int status)
@@ -62,7 +67,7 @@ RS2::CursorType QC_ActionSelectSet::doGetMouseCursorSelected([[maybe_unused]]int
     return RS2::SelectCursor;
 }
 
-void QC_ActionSelectSet::onMouseRightButtonRelease([[maybe_unused]]int status, [[maybe_unused]]LC_MouseEvent *e)
+void QC_ActionSelectSet::onMouseRightButtonRelease([[maybe_unused]]int status, [[maybe_unused]]const LC_MouseEvent *e)
 {
     m_completed = true;
     finish();
@@ -75,7 +80,7 @@ void QC_ActionSelectSet::getSelected(std::vector<unsigned int> &se) const
 {
     qDebug() << "[QC_ActionSelectSet::getSelected]";
 
-    for (auto e: *m_container) {
+    for (auto e: *m_document) {
         //qDebug() << "getId:" << e->getId();
         if (e->isSelected()) {
             qDebug() << "is Selected Id:" << e->getId();

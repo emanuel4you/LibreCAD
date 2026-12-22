@@ -84,6 +84,7 @@
 
 #include <iostream>
 #include <sstream>
+#include "lc_colornumbers.h"
 
 /**
  * helper function getEntityIdbyName
@@ -1169,7 +1170,7 @@ bool RS_ScriptingApi::filterByData(RS_Entity *entity, const RS_ScriptingApiData 
         const RS_Color color = entity->getPen(false).getColor();
         int exact_rgb;
 
-        if(RS_FilterDXFRW::colorToNumber(color, &exact_rgb) == apiData.gc_62.front())
+        if(LC_ColorNumbers::colorToNumber(color, &exact_rgb) == apiData.gc_62.front())
         {
             hasData = true;
         }
@@ -1180,7 +1181,7 @@ bool RS_ScriptingApi::filterByData(RS_Entity *entity, const RS_ScriptingApiData 
         hasData = false;
         const RS_Color color = entity->getPen(false).getColor();
         int exact_rgb;
-        RS_FilterDXFRW::colorToNumber(color, &exact_rgb);
+        LC_ColorNumbers::colorToNumber(color, &exact_rgb);
 
         if(exact_rgb == apiData.gc_402.front())
         {
@@ -1240,8 +1241,8 @@ bool RS_ScriptingApi::entdel(unsigned int id)
         for (auto e: *entityContainer) {
             if (e->getId() == id)
             {
-                e->setSelected(false);
-                e->changeUndoState();
+                doc->unselect(e);
+                e->changeDeleteState();
                 undo.addUndoable(e);
                 graphicView->redraw(RS2::RedrawDrawing);
                 return true;
@@ -4699,7 +4700,7 @@ RS_EntityContainer* RS_ScriptingApi::getContainer() const
 {
     auto& appWin = QC_ApplicationWindow::getAppWindow();
     RS_GraphicView* graphicView = appWin->getCurrentGraphicView();;
-    return graphicView == NULL ? NULL : graphicView->getContainer();
+    return graphicView == NULL ? NULL : graphicView->getDocument();
 }
 
 RS_Document* RS_ScriptingApi::getDocument() const

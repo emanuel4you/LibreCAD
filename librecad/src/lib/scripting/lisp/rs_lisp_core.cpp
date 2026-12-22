@@ -79,6 +79,8 @@
 
 /* temp defined */
 #include <regex>
+#include "lc_linetypenames.h"
+#include "lc_colornumbers.h"
 
 unsigned int tmpFileCount = 0;
 
@@ -5087,7 +5089,7 @@ static lclValuePtr entget(lclEname *en)
 #endif
         for (RS_Entity *e = graphic->firstEntity(RS2::ResolveNone);
             e; e = graphic->nextEntity(RS2::ResolveNone)) {
-            if ( !(e->getFlag(RS2::FlagUndone)) && e->getId() == en->value())
+            if ( e->isAlive() && e->getId() == en->value())
             {
                 RS_Pen pen = e->getPen(false);
 
@@ -5116,7 +5118,7 @@ static lclValuePtr entget(lclEname *en)
                     lclValueVec *lType = new lclValueVec(3);
                     lType->at(0) = lcl::integer(6);
                     lType->at(1) = lcl::symbol(".");
-                    lType->at(2) = lcl::string(RS_FilterDXFRW::lineTypeToName(pen.getLineType()).toStdString());
+                    lType->at(2) = lcl::string(LC_LineTypeNames::lineTypeToName(pen.getLineType()).toStdString());
                     entity->push_back(lcl::list(lType));
                 }
 
@@ -5147,7 +5149,7 @@ static lclValuePtr entget(lclEname *en)
                     lclValueVec *col = new lclValueVec(3);
                     col->at(0) = lcl::integer(62);
                     col->at(1) = lcl::symbol(".");
-                    col->at(2) = lcl::integer(RS_FilterDXFRW::colorToNumber(color, &exact_rgb));
+                    col->at(2) = lcl::integer(LC_ColorNumbers::colorToNumber(color, &exact_rgb));
                     entity->push_back(lcl::list(col));
 
                     if (exact_rgb >= 0)
@@ -6027,7 +6029,7 @@ static lclValuePtr entget(lclEname *en)
                         lclValueVec *style = new lclValueVec(3);
                         style->at(0) = lcl::integer(3);
                         style->at(1) = lcl::symbol(".");
-                        style->at(2) = lcl::string(dim->getData().style.toStdString());
+                        style->at(2) = lcl::string(dim->getStyle().toStdString());
                         entity->push_back(lcl::list(style));
 
                         lclValueVec *dimType = new lclValueVec(3);
@@ -6118,7 +6120,7 @@ static lclValuePtr entget(lclEname *en)
                         case RS2::EntityDimAngular:
                         {
                             RS_DimAngular* da = static_cast<RS_DimAngular*>(e);
-                            if (da->getDefinitionPoint3() == da->getData().definitionPoint) {
+                            if (da->getDefinitionPoint3() == da->getDefinitionPoint()) {
                                 //DimAngular3p
                                 dimType->at(2) = lcl::integer(5+32);
                                 entity->insert(entity->end()-6, lcl::list(dimType));
@@ -6572,7 +6574,7 @@ bool getApiData(lclValueVec* items, RS_ScriptingApiData &apiData)
 
                 const lclString *ltype = VALUE_CAST(lclString, list->item(2));
                 apiData.linetype = ltype->value().c_str();
-                apiData.pen.setLineType(RS_FilterDXFRW::nameToLineType(ltype->value().c_str()));
+                apiData.pen.setLineType(LC_LineTypeNames::nameToLineType(ltype->value().c_str()));
             }
                 break;
             case 7:
@@ -7145,7 +7147,7 @@ bool getApiData(lclValueVec* items, RS_ScriptingApiData &apiData)
                 }
 
                 const lclInteger *color = VALUE_CAST(lclInteger, list->item(2));
-                apiData.pen.setColor(RS_FilterDXFRW::numberToColor(color->value()));
+                apiData.pen.setColor(LC_ColorNumbers::numberToColor(color->value()));
                 apiData.gc_62.push_back({ color->value() });
             }
                 break;

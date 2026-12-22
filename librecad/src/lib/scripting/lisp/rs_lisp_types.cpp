@@ -3390,7 +3390,7 @@ void QDclLabel::paintEvent(QPaintEvent *event)
             if (path.size() && QFile::exists(path.at(0)))
             {
                 bool darkBackground = true;
-                auto bgc = QColor(LC_GET_STR("background", RS_Settings::background));
+                auto bgc = QColor(LC_GET_STR("background", RS_Settings::BACKGROUND));
                 if((bgc.red() * 299 + bgc.green() * 587 + bgc.blue() * 114) / 1000 >= 125)
                 {
                     darkBackground = false;
@@ -3531,7 +3531,7 @@ void QDclButton::paintEvent(QPaintEvent *event)
             if (path.size() && QFile::exists(path.at(0)))
             {
                 bool darkBackground = true;
-                auto bgc = QColor(LC_GET_STR("background", RS_Settings::background));
+                auto bgc = QColor(LC_GET_STR("background", RS_Settings::BACKGROUND));
                 if((bgc.red() * 299 + bgc.green() * 587 + bgc.blue() * 114) / 1000 >= 125)
                 {
                     darkBackground = false;

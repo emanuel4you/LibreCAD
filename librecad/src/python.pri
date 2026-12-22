@@ -7,7 +7,7 @@ GENERATED_SOURCES += \
     $${TARGET}_wrap.cxx
 
 SWIG_INPUT += \
-   $${TARGET}.i
+   $$PWD/$${TARGET}.i
 
 SWIG_INCLUDE += \
     -I$$[QT_INSTALL_HEADERS]

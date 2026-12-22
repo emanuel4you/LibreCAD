@@ -31,7 +31,7 @@
 LC_Slide::LC_Slide(const RS_Vector& d, const QString& file)
     : pos(d), file(file), darkBackground(true) {
     LC_GROUP_GUARD("Colors");
-    auto bgc = QColor(LC_GET_STR("background", RS_Settings::background));
+    auto bgc = QColor(LC_GET_STR("background", RS_Settings::BACKGROUND));
     fillBackground = bgc;
     if ((bgc.red() * 299 + bgc.green() * 587 + bgc.blue() * 114) / 1000 >= 125) {
         darkBackground = false;

@@ -49,11 +49,12 @@ public:
     bool isCompleted() const{ return m_completed; }
 
 protected:
-    void updateMouseButtonHintsForSelection() override;
-    void doTrigger(bool keepSelected) override;
+    void updateActionPromptForSelection() override;
+    bool doTriggerModifications(LC_DocumentModificationBatch& ctx) override;
+    void doTriggerSelectionUpdate(bool keepSelected, const LC_DocumentModificationBatch& ctx) override;
     bool isAllowTriggerOnEmptySelection() override;
     RS2::CursorType doGetMouseCursorSelected(int status) override;
-    void onMouseRightButtonRelease(int status, LC_MouseEvent *e) override;
+    void onMouseRightButtonRelease(int status, const LC_MouseEvent *e) override;
 
 private:
     bool m_canceled;

@@ -55,7 +55,7 @@ QC_ActionGetCorner::~QC_ActionGetCorner() = default;
 void QC_ActionGetCorner::trigger() {
     RS_DEBUG->print("QC_ActionGetCorner::trigger()");
     m_completed = true;
-    updateMouseButtonHints();
+    updateActionPrompt();
 }
 
 void QC_ActionGetCorner::mouseMoveEvent(QMouseEvent* e) {
@@ -90,7 +90,6 @@ void QC_ActionGetCorner::mouseMoveEvent(QMouseEvent* e) {
             m_preview->addEntity(v2);
 
             RS_DEBUG->print("QC_ActionGetCorner::mouseMoveEvent: draw preview");
-            m_preview->addSelectionFrom(*m_container, m_graphicView->getViewPort());
         }
     } else {
         m_pPoints->targetPoint = toUCS(mouse);
@@ -117,11 +116,11 @@ void QC_ActionGetCorner::onCoordinateEvent( [[maybe_unused]]int status, [[maybe_
     trigger();
 }
 
-void QC_ActionGetCorner::updateMouseButtonHints() {
+void QC_ActionGetCorner::updateActionPrompt() {
     if (!m_completed)
-        updateMouseWidget(m_pPoints->message, tr("Cancel"));
+        updatePrompt(m_pPoints->message, tr("Cancel"));
     else
-        updateMouseWidget();
+        updatePrompt();
 }
 
 RS2::CursorType QC_ActionGetCorner::doGetMouseCursor([[maybe_unused]] int status){
