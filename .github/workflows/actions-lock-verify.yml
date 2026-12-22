@@ -20,13 +20,13 @@ name: Actions lockfile
 # it also rewrites the Store action's SHA pin to a tag.
 on:
   push:
-    branches: [master]
+    branches: [master, developer]
     paths:
       - '.github/workflows/**'
       - '**/action.yml'
       - '**/action.yaml'
   pull_request:
-    branches: [master]
+    branches: [master, developer]
     paths:
       - '.github/workflows/**'
       - '**/action.yml'

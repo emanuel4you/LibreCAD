@@ -25,7 +25,7 @@ name: DWG/DXF verification
 
 on:
   push:
-    branches: [master, 'codex/**']
+    branches: [master, developer, 'codex/**']
     paths:
       - '.github/workflows/dwg-dxf-verify.yml'
       - 'CMakeLists.txt'
@@ -105,7 +105,7 @@ on:
       - 'librecad/src/lib/engine/document/rs_graphic.*'
       - 'scripts/dwg-fast-check.sh'
   pull_request:
-    branches: [master]
+    branches: [master, developer]
     # Large feature PRs can exceed GitHub's path-filter comparison window.
     # Keep the PR gate unconditional so those branches still qualify DWG/DXF.
   workflow_dispatch:

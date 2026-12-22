@@ -2,10 +2,10 @@ name: "CodeQL"
 
 on:
   push:
-    branches: [ 'master' ]
+    branches: [ 'master', 'developer' ]
   pull_request:
     # The branches below must be a subset of the branches above
-    branches: [ 'master' ]
+    branches: [ 'master', 'developer' ]
   schedule:
     - cron: '59 14 * * 2'
 
@@ -105,7 +105,8 @@ jobs:
         run: |
           export CC=g++
           export ANALYZE="scan-build -o out --use-cc=g++ --use-analyzer=/usr/bin/clang++ "
-          ${ANALYZE}qmake6 -r librecad.pro CONFIG+=debug_and_release PREFIX=/usr
+          DEV_DEF=""; if [ "${{ github.ref }}" = "refs/heads/developer" ]; then sudo apt-get -qq install swig libpython3-all-dev; DEV_DEF="DEFINES+=DEVELOPER"; fi
+          ${ANALYZE}qmake6 -r $DEV_DEF librecad.pro CONFIG+=debug_and_release PREFIX=/usr
           ${ANALYZE}make release -j$(nproc)
 
       - name: Create report repository

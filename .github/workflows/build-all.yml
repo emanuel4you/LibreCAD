@@ -3,10 +3,11 @@ on:
   push:
     branches:
       - master
+      - developer
   # Report the MSIX check on every PR. Run Windows builds for packaging
   # inputs and changes to the plugins shipped with LibreCAD.
   pull_request:
-    branches: [master]
+    branches: [master, developer]
 
 # A newer push supersedes a build that is still running.
 concurrency:
@@ -88,6 +89,7 @@ jobs:
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
           sudo apt-get -qq install cmake
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then sudo apt-get -qq install swig libpython3-all-dev; fi
 
       - name: Set Dark splash
         # Test setting dark splash screen for `2.2.2_alpha`,
@@ -101,7 +103,8 @@ jobs:
       - name: Build and analyze
         run: |
           echo "cmake"
-          cmake -S . -B unix
+          DEV_FLAG=""; [ "${{ github.ref }}" = "refs/heads/developer" ] && DEV_FLAG="-DDEVELOPER=ON"
+          cmake -S . -B unix $DEV_FLAG
           echo "cmake build"
           cmake --build unix -j$(nproc)
 
@@ -149,6 +152,7 @@ jobs:
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
           sudo apt-get -qq install cmake
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then sudo apt-get -qq install swig libpython3-all-dev; fi
 
       - name: Install Clang
         run: |
@@ -172,7 +176,8 @@ jobs:
           export ANALYZE="scan-build-18 -o out --use-cc=/usr/bin/clang++ --use-analyzer=/usr/bin/clang++ "
           #${ANALYZE}qmake6 -r librecad.pro CONFIG+=debug_and_release PREFIX=/usr
           #${ANALYZE}make release -j$(nproc)
-          cmake -S . -B unix
+          DEV_FLAG=""; [ "${{ github.ref }}" = "refs/heads/developer" ] && DEV_FLAG="-DDEVELOPER=ON"
+          cmake -S . -B unix $DEV_FLAG
           cmake --build unix -j$(nproc)
 
       - name: Create AppImage
@@ -291,6 +296,7 @@ jobs:
           QMAKE_OPTS: QMAKE_APPLE_DEVICE_ARCHS=arm64 QMAKE_APPLE_DEVICE_ARCHS+=x86_64
         run: |
           DMG_NAME="LibreCAD-$(git describe --always)-universal.dmg"
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then brew install swig python3; export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"; fi
           export QMAKE_OPTS="$QMAKE_OPTS BOOST_DIR=$RUNNER_TEMP/boost"
           scripts/build-osx.sh \
             --deployment-target="$MACOSX_DEPLOYMENT_TARGET" \
@@ -372,7 +378,7 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake.exe -S . -B generated -G "Visual Studio 17 2022" -DBOOST_ROOT="%CD%\boost"
+          if "%GITHUB_REF%"=="refs/heads/developer" ( choco install swig -y --no-progress & cmake.exe -S . -B generated -G "Visual Studio 17 2022" -DBOOST_ROOT="%CD%\boost" -DDEVELOPER=ON ) else ( cmake.exe -S . -B generated -G "Visual Studio 17 2022" -DBOOST_ROOT="%CD%\boost" )
         shell: cmd
         env:
           BUILD_TYPE: release
@@ -568,7 +574,7 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake.exe -S . -B generated -G "Visual Studio 18 2026" -A ARM64 -T v143 -DBOOST_ROOT="%CD%\boost"
+          if "%GITHUB_REF%"=="refs/heads/developer" ( choco install swig -y --no-progress & cmake.exe -S . -B generated -G "Visual Studio 18 2026" -A ARM64 -T v143 -DBOOST_ROOT="%CD%\boost" -DDEVELOPER=ON ) else ( cmake.exe -S . -B generated -G "Visual Studio 18 2026" -A ARM64 -T v143 -DBOOST_ROOT="%CD%\boost" )
         shell: cmd
         env:
           BUILD_TYPE: release
@@ -863,7 +869,7 @@ jobs:
           retention-days: 30
 
   UpdateAssets:
-    if: github.repository_owner == 'LibreCAD' && github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master'
     needs: [BuildLinux, BuildLinuxAarch64, BuildMacOS, BuildWindows64, BuildWindowsARM64, BuildSnap]
     runs-on: ubuntu-latest
     permissions:
