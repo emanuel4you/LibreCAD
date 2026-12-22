@@ -97,7 +97,7 @@ jobs:
         # Test setting dark splash screen for `2.2.2_alpha`,
         # then switch "Loading..." label text color to white.
         # Comment this if `master` is used for releases.
-        if: github.ref == 'refs/heads/master'
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/developer'
         run: |
           mkdir -p ${{github.workspace}}/librecad/res/main
           rsync ${{github.workspace}}/desktop/media/splash/librecad01_dark.png ${{github.workspace}}/librecad/res/main/splash_librecad.png
@@ -895,7 +895,7 @@ jobs:
       - name: Check that this commit is still the head of master
         id: head
         run: |
-          head=$(git ls-remote --heads origin master | cut -f1)
+          head=$(git ls-remote --heads origin "${GITHUB_REF_NAME}" | cut -f1)
           if [[ "$head" == "${GITHUB_SHA}" ]]; then
             echo "publish=true" >> "${GITHUB_OUTPUT}"
           else
@@ -918,6 +918,11 @@ jobs:
               release_tag="continuous"
               release_name="Latest build from master branch"
               channel_description="This is the latest automated development build from the master branch. Use it for testing the next LibreCAD version."
+              ;;
+            "developer")
+              release_tag="developer-continuous"
+              release_name="Latest developer build (Lisp, Python & DCL+)"
+              channel_description="Automated build from the developer branch with LibreLisp, LibrePython, LibreDCL+ and examples."
               ;;
             *)
               echo "::error::Unsupported release branch: ${GITHUB_REF_NAME}"
