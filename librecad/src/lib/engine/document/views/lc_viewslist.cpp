@@ -22,12 +22,29 @@
 
 #include "lc_viewslist.h"
 
+#include <QtAlgorithms>
+
 LC_ViewList::LC_ViewList() {
     setModified(false);
 }
 
+/**
+ * Frees the views, after telling the listeners that still listen (see
+ * LC_ViewListListener::viewsListDestroyed()): a dock attached to the list has a pointer to it, and
+ * rows for the views.
+ */
+LC_ViewList::~LC_ViewList() {
+    QList<LC_View*> removed;
+    removed.swap(m_namedViews);
+    m_viewListListeners.drain([](LC_ViewListListener* listener) {
+        listener->viewsListDestroyed();
+    });
+    qDeleteAll(removed);
+}
+
 void LC_ViewList::clear() {
-    m_namedViews.clear(); // fixme - sand - shouldn't we delete items there???
+    qDeleteAll(m_namedViews);
+    m_namedViews.clear();
     setModified(false);
 }
 
@@ -36,10 +53,14 @@ void LC_ViewList::add(LC_View *view) {
         return;
     }
 
-    // check if layer already exists:
-    LC_View *v = find(view->getName());
+    // check if view already exists:
+    const LC_View *v = find(view->getName());
     if (v == nullptr) {
         m_namedViews.append(view);
+    }
+    else if (v != view) {
+        // the name is taken; we own view, so drop it
+        delete view;
     }
 }
 
@@ -48,11 +69,15 @@ void LC_ViewList::addNew(LC_View *view) {
         return;
     }
 
-    // check if layer already exists:
-    LC_View *v = find(view->getName());
+    // check if view already exists:
+    const LC_View *v = find(view->getName());
     if (v == nullptr) {
         m_namedViews.append(view);
         setModified(true);
+    }
+    else if (v != view) {
+        // the name is taken; we own view, so drop it
+        delete view;
     }
 }
 
@@ -79,6 +104,8 @@ void LC_ViewList::edited([[maybe_unused]]LC_View *view) {
 }
 
 LC_View *LC_ViewList::find(const QString &name) const{
+    // fixme - sand - merge - why we can't just store normalized name with view?? Why calculate it each time? Ans why not use common lambda for such searches?
+
     // NFC-normalize both sides so an NFD-form named view still matches an
     // NFC lookup. Mirrors RS_LayerList::find.
     const QString k = name.normalized(QString::NormalizationForm_C);
@@ -91,6 +118,7 @@ LC_View *LC_ViewList::find(const QString &name) const{
 }
 
 int LC_ViewList::getIndex(const QString &name) const{
+    // fixme - sand - merge - why we can't just store normalized name with view?? Why calculate it each time?
     const QString k = name.normalized(QString::NormalizationForm_C);
     int result = -1;
 
@@ -108,7 +136,7 @@ int LC_ViewList::getIndex(LC_View *view) const{
     return m_namedViews.indexOf(view);
 }
 
-void LC_ViewList::setModified(bool m) {
+void LC_ViewList::setModified(const bool m) {
     m_modified = m;
     fireModified(m);
 }

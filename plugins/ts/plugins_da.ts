@@ -71,15 +71,6 @@ Ok to accept and start alignment.</source>
         <translation>Klik på indstillingerne for at aktivere/deaktivere, og klik på OK for at acceptere og starte justeringen.</translation>
     </message>
     <message>
-        <source>If &apos;Keep original objects&apos; is checked,
-Align will copy rather than move the selected objects.
-If &apos;Specify base points first&apos; is checked,
-Align will prompt for the alignment points in the order
-first base, second base, first target, second target.</source>
-        <translation type="vanished">Hvis &apos;Behold originale objekter&apos; er markeret, vil Juster kopiere de valgte objekter i stedet for at flytte dem.
-Hvis &apos;Angiv basispunkter først&apos; er markeret, vil Juster bede om justeringspunkterne i følgende rækkefølge: først basispunkt, derefter andet basispunkt, derefter første målpunkt og til sidst andet målpunkt.</translation>
-    </message>
-    <message>
         <location filename="../align/align.cpp" line="79"/>
         <source>first base point:</source>
         <translation>Første udgangspunkt:</translation>
@@ -103,7 +94,9 @@ Align will copy rather than move the selected objects.
 If &apos;Specify base points first&apos; is checked,
 Align will prompt for the alignment points in the order
 first base, second base, first target, second target.</source>
-        <translation type="unfinished"></translation>
+        <translation>Hvis 'Behold de originale objekter' er markeret, vil Justér kopiere snarere end at flytte de valgte objekter.
+
+Hvis 'Angiv først basispunkterne' er markeret, vil Justér bede om justeringspunkterne i følgende rækkefølge: først basispunkt, andet basispunkt, første målpunkt, andet målpunkt.</translation>
     </message>
     <message>
         <location filename="../align/align.cpp" line="89"/>
@@ -129,6 +122,10 @@ first base, second base, first target, second target.</source>
 Then fill in the fields and press &apos;Accept&apos; button.</source>
         <translation>Vælg et punkt til tandhjulets centrum, og tryk på venstre museknap. Udfyld derefter felterne, og tryk på knappen &apos;Accepter&apos;.</translation>
     </message>
+    <message>
+        <source>Select gear center</source>
+        <translation>Vælg tandhjulets centrum</translation>
+    </message>
 </context>
 <context>
     <name>LC_List</name>
@@ -151,7 +148,7 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
     <message>
         <location filename="../list/list.cpp" line="58"/>
         <source>Empty Entity</source>
-        <translation>Slet objekt</translation>
+        <translation>Tomt objekt</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="65"/>
@@ -191,14 +188,14 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
     <message>
         <location filename="../list/list.cpp" line="86"/>
         <source>POINT</source>
-        <translation>UDPEG</translation>
+        <translation>PUNKT</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="87"/>
         <location filename="../list/list.cpp" line="178"/>
         <location filename="../list/list.cpp" line="220"/>
         <source>in point</source>
-        <translation>aktuelle objekt</translation>
+        <translation>i punkt</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="92"/>
@@ -353,7 +350,7 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
     <message>
         <location filename="../list/list.cpp" line="212"/>
         <source>POLYLINE</source>
-        <translation>KNÆKLINJE</translation>
+        <translation>POLYLINJE</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="213"/>
@@ -378,12 +375,12 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
     <message>
         <location filename="../list/list.cpp" line="229"/>
         <source>IMAGE</source>
-        <translation>BILLED</translation>
+        <translation>BILLEDE</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="232"/>
         <source>SPLINE</source>
-        <translation>KURVE</translation>
+        <translation>SPLINE</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="235"/>
@@ -393,7 +390,7 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
     <message>
         <location filename="../list/list.cpp" line="238"/>
         <source>HATCH</source>
-        <translation>SKRAVER</translation>
+        <translation>SKRAVERING</translation>
     </message>
     <message>
         <location filename="../list/list.cpp" line="241"/>
@@ -447,12 +444,12 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
     <message>
         <location filename="../sameprop/sameprop.cpp" line="40"/>
         <source>select original entity:</source>
-        <translation>vælg oprindelige helhed:</translation>
+        <translation>vælg oprindeligt objekt:</translation>
     </message>
     <message>
         <location filename="../sameprop/sameprop.cpp" line="42"/>
         <source>select entities to change</source>
-        <translation>Vægl helheder at ændre</translation>
+        <translation>vælg objekter, der skal ændres</translation>
     </message>
 </context>
 <context>
@@ -490,179 +487,187 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
 <context>
     <name>dibPunto</name>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="221"/>
+        <location filename="../asciifile/asciifile.cpp" line="220"/>
         <source>Read ascii points</source>
         <translation>Læs ASCII-punkter</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="227"/>
+        <location filename="../asciifile/asciifile.cpp" line="226"/>
         <source>File...</source>
         <translation>Fil...</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="234"/>
+        <location filename="../asciifile/asciifile.cpp" line="233"/>
         <source>Format:</source>
         <translation>Format:</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="236"/>
+        <location filename="../asciifile/asciifile.cpp" line="235"/>
         <source>Space Separator</source>
         <translation>Mellemrum som separator</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="236"/>
+        <location filename="../asciifile/asciifile.cpp" line="235"/>
         <source>Tab Separator</source>
         <translation>Tabulator som separator</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="236"/>
+        <location filename="../asciifile/asciifile.cpp" line="235"/>
         <source>Comma Separator</source>
         <translation>Komma som separator</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="236"/>
+        <location filename="../asciifile/asciifile.cpp" line="235"/>
         <source>Space in Columns</source>
         <translation>Mellemrum i kolonner</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="236"/>
+        <location filename="../asciifile/asciifile.cpp" line="235"/>
         <source>*.odb for Psion 2</source>
         <translation>*.odb til Psion 2</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="238"/>
+        <location filename="../asciifile/asciifile.cpp" line="237"/>
         <source>Connect points</source>
         <translation>Forbind punkter</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="246"/>
+        <location filename="../asciifile/asciifile.cpp" line="245"/>
         <source>2D Point</source>
         <translation>2D-punkt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="246"/>
+        <location filename="../asciifile/asciifile.cpp" line="245"/>
         <source>Draw 2D Point</source>
         <translation>Tegn 2D-punkt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="247"/>
+        <location filename="../asciifile/asciifile.cpp" line="246"/>
         <source>3D Point</source>
         <translation>3D-punkt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="247"/>
+        <location filename="../asciifile/asciifile.cpp" line="246"/>
         <source>Draw 3D Point</source>
         <translation>Tegn 3D-punkt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="248"/>
+        <location filename="../asciifile/asciifile.cpp" line="247"/>
         <source>Point Number</source>
         <translation>Punktnummer</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="248"/>
+        <location filename="../asciifile/asciifile.cpp" line="247"/>
         <source>Draw point number</source>
         <translation>Tegn punktnummer</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="249"/>
+        <location filename="../asciifile/asciifile.cpp" line="248"/>
         <source>Point Elevation</source>
         <translation>Punkthøjde</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="249"/>
+        <location filename="../asciifile/asciifile.cpp" line="248"/>
         <source>Draw point elevation</source>
         <translation>Tegn punkthøjde</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="250"/>
+        <location filename="../asciifile/asciifile.cpp" line="249"/>
         <source>Point Code</source>
         <translation>Punktkode</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="250"/>
+        <location filename="../asciifile/asciifile.cpp" line="249"/>
         <source>Draw point code</source>
         <translation>Tegn punktkode</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="264"/>
+        <location filename="../asciifile/asciifile.cpp" line="263"/>
         <source>Accept</source>
         <translation>Godkend</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="269"/>
+        <location filename="../asciifile/asciifile.cpp" line="268"/>
         <source>Cancel</source>
         <translation>Annuller</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="299"/>
+        <location filename="../asciifile/asciifile.cpp" line="298"/>
         <source>Select file</source>
         <translation>Vælg fil</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="306"/>
+        <location filename="../asciifile/asciifile.cpp" line="304"/>
         <source>Point 2D layer is empty</source>
         <translation>Punkt 2D-laget er tomt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="309"/>
+        <location filename="../asciifile/asciifile.cpp" line="307"/>
         <source>Point 3D layer is empty</source>
         <translation>Punkt 3D-laget er tomt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="312"/>
+        <location filename="../asciifile/asciifile.cpp" line="310"/>
         <source>Point elevation layer is empty</source>
         <translation>Punktens højde-lag er tomt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="313"/>
+        <location filename="../asciifile/asciifile.cpp" line="311"/>
         <source>Point elevation height is empty</source>
         <translation>Punktens højde er tom</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="314"/>
+        <location filename="../asciifile/asciifile.cpp" line="312"/>
         <source>Point elevation separation is empty</source>
         <translation>Punktets højdeangivelse er tom</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="317"/>
+        <location filename="../asciifile/asciifile.cpp" line="315"/>
         <source>Point number layer is empty</source>
         <translation>Punktnummerlaget er tomt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="318"/>
+        <location filename="../asciifile/asciifile.cpp" line="316"/>
         <source>Point number height is empty</source>
         <translation>Punktnummerets højde er tom</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="319"/>
+        <location filename="../asciifile/asciifile.cpp" line="317"/>
         <source>Point number separation is empty</source>
         <translation>Punktnummerets afstand er tom</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="322"/>
+        <location filename="../asciifile/asciifile.cpp" line="320"/>
         <source>Point code layer is empty</source>
         <translation>Punktkodelaget er tomt</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="323"/>
+        <location filename="../asciifile/asciifile.cpp" line="321"/>
         <source>Point code height is empty</source>
         <translation>Punktkodens højde er tom</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="324"/>
+        <location filename="../asciifile/asciifile.cpp" line="322"/>
         <source>Point code separation is empty</source>
         <translation>Punktkodens afstand er tom</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="360"/>
+        <location filename="../asciifile/asciifile.cpp" line="358"/>
         <source>The file %1 not exist</source>
         <translation>Filen %1 findes ikke</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="365"/>
+        <location filename="../asciifile/asciifile.cpp" line="363"/>
         <source>Can&apos;t open the file %1</source>
         <translation>Kan ikke åbne filen %1</translation>
+    </message>
+    <message>
+        <source>Error</source>
+        <translation>Fejl</translation>
+    </message>
+    <message>
+        <source>Preparing to import points.</source>
+        <translation>Forbereder import af punkter.</translation>
     </message>
 </context>
 <context>
@@ -694,153 +699,157 @@ Then fill in the fields and press &apos;Accept&apos; button.</source>
         <translation>n</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="441"/>
+        <location filename="../divide/divide.cpp" line="439"/>
         <source>Empty Entity</source>
-        <translation>Tom enhed</translation>
+        <translation>Tomt objekt</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="449"/>
+        <location filename="../divide/divide.cpp" line="447"/>
         <source>X</source>
         <translation>X</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="449"/>
+        <location filename="../divide/divide.cpp" line="447"/>
         <source>Y</source>
         <translation>Y</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="457"/>
+        <location filename="../divide/divide.cpp" line="455"/>
         <source>Layer</source>
         <translation>Lag</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="459"/>
+        <location filename="../divide/divide.cpp" line="457"/>
         <source>Color</source>
         <translation>Farve</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="460"/>
+        <location filename="../divide/divide.cpp" line="458"/>
         <source>Line type</source>
         <translation>Linjetype</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="462"/>
+        <location filename="../divide/divide.cpp" line="460"/>
         <source>Line thickness</source>
         <translation>Linjetykkelse</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="464"/>
+        <location filename="../divide/divide.cpp" line="462"/>
         <source>ID</source>
         <translation>ID</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="471"/>
+        <location filename="../divide/divide.cpp" line="469"/>
         <source>LINE</source>
         <translation>LINJE</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="476"/>
+        <location filename="../divide/divide.cpp" line="474"/>
         <source>from point</source>
         <translation>fra punkt</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="479"/>
+        <location filename="../divide/divide.cpp" line="477"/>
         <source>to point</source>
         <translation>til punkt</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="484"/>
-        <location filename="../divide/divide.cpp" line="511"/>
+        <location filename="../divide/divide.cpp" line="482"/>
+        <location filename="../divide/divide.cpp" line="509"/>
         <source>length</source>
         <translation>længde</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="489"/>
+        <location filename="../divide/divide.cpp" line="487"/>
         <source>Angle in XY plane</source>
         <translation>Vinkel i XY-planet</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="491"/>
+        <location filename="../divide/divide.cpp" line="489"/>
         <source>Inc.</source>
         <translation>Incr.</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="496"/>
+        <location filename="../divide/divide.cpp" line="494"/>
         <source>ARC</source>
-        <translation>BUUE</translation>
+        <translation>BUE</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="497"/>
-        <location filename="../divide/divide.cpp" line="516"/>
+        <location filename="../divide/divide.cpp" line="495"/>
+        <location filename="../divide/divide.cpp" line="514"/>
         <source>center point</source>
-        <translation>midterpunkt</translation>
+        <translation>centrum</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="503"/>
-        <location filename="../divide/divide.cpp" line="520"/>
-        <location filename="../divide/divide.cpp" line="542"/>
+        <location filename="../divide/divide.cpp" line="501"/>
+        <location filename="../divide/divide.cpp" line="518"/>
+        <location filename="../divide/divide.cpp" line="540"/>
         <source>radius</source>
         <translation>radius</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="504"/>
+        <location filename="../divide/divide.cpp" line="502"/>
         <source>initial angle</source>
         <translation>startvinkel</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="506"/>
+        <location filename="../divide/divide.cpp" line="504"/>
         <source>final angle</source>
         <translation>slutvinkel</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="515"/>
+        <location filename="../divide/divide.cpp" line="513"/>
         <source>CIRCLE</source>
         <translation>CIRKEL</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="521"/>
+        <location filename="../divide/divide.cpp" line="519"/>
         <source>circumference</source>
         <translation>omkreds</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="523"/>
+        <location filename="../divide/divide.cpp" line="521"/>
         <source>area</source>
         <translation>areal</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="527"/>
+        <location filename="../divide/divide.cpp" line="525"/>
         <source>POLYLINE</source>
         <translation>POLYLINJE</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="528"/>
+        <location filename="../divide/divide.cpp" line="526"/>
         <source>Closed</source>
         <translation>Lukket</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="530"/>
+        <location filename="../divide/divide.cpp" line="528"/>
         <source>No</source>
         <translation>Nej</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="530"/>
+        <location filename="../divide/divide.cpp" line="528"/>
         <source>Yes</source>
         <translation>Ja</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="531"/>
+        <location filename="../divide/divide.cpp" line="529"/>
         <source>Vertices</source>
         <translation>Hjørnepunkter</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="536"/>
+        <location filename="../divide/divide.cpp" line="534"/>
         <source>in point</source>
         <translation>i punkt</translation>
     </message>
     <message>
-        <location filename="../divide/divide.cpp" line="552"/>
+        <location filename="../divide/divide.cpp" line="550"/>
         <source>MUST be a line, circle or arc</source>
         <translation>SKAL være en linje, cirkel eller bue</translation>
+    </message>
+    <message>
+        <source>Select only one entity.</source>
+        <translation>Vælg kun ét objekt.</translation>
     </message>
 </context>
 <context>
@@ -911,29 +920,37 @@ anti-clockwise.</source>
         <translation>&lt;i&gt;&quot;Ny&quot;&lt;/i&gt;&lt;br&gt;Indtast et navn&lt;br&gt;for et nyt lag&lt;br&gt;(hvis nødvendigt) til&lt;br&gt;at tegne markeringer på.</translation>
     </message>
     <message>
-        <location filename="../divide/dividedlg.cpp" line="251"/>
+        <location filename="../divide/dividedlg.cpp" line="250"/>
         <source>Ticks</source>
         <translation>Markeringer</translation>
     </message>
     <message>
-        <location filename="../divide/dividedlg.cpp" line="257"/>
+        <location filename="../divide/dividedlg.cpp" line="256"/>
         <source>Above</source>
         <translation>Ovenover</translation>
     </message>
     <message>
-        <location filename="../divide/dividedlg.cpp" line="258"/>
+        <location filename="../divide/dividedlg.cpp" line="257"/>
         <source>Below</source>
         <translation>Under</translation>
     </message>
     <message>
-        <location filename="../divide/dividedlg.cpp" line="262"/>
+        <location filename="../divide/dividedlg.cpp" line="261"/>
         <source>Outside</source>
         <translation>Udenfor</translation>
     </message>
     <message>
-        <location filename="../divide/dividedlg.cpp" line="263"/>
+        <location filename="../divide/dividedlg.cpp" line="262"/>
         <source>Inside</source>
         <translation>Indeni</translation>
+    </message>
+    <message>
+        <source>Ticks - On</source>
+        <translation>Markeringer - Slået til</translation>
+    </message>
+    <message>
+        <source>Breaks - On</source>
+        <translation>Afbrydelser - Slået til</translation>
     </message>
 </context>
 <context>
@@ -952,6 +969,34 @@ anti-clockwise.</source>
         <location filename="../pointstocsv/pointstocsv.cpp" line="128"/>
         <source>Unable to open file</source>
         <translation>Kunne ikke åbne filen</translation>
+    </message>
+    <message>
+        <source>Entity type:</source>
+        <translation>Objekttype:</translation>
+    </message>
+    <message>
+        <source>Point</source>
+        <translation>Punkt</translation>
+    </message>
+    <message>
+        <source>Line</source>
+        <translation>Linje</translation>
+    </message>
+    <message>
+        <source>Polyline</source>
+        <translation>Polylinje</translation>
+    </message>
+    <message>
+        <source>Select objects</source>
+        <translation>Vælg objekter</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>Eksporter</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>Udvalg: %1</translation>
     </message>
 </context>
 <context>
@@ -1061,13 +1106,17 @@ anti-clockwise.</source>
         <source>Cancel</source>
         <translation>Annuller</translation>
     </message>
+    <message>
+        <source>Draw a gear</source>
+        <translation>Tegn et tandhjul</translation>
+    </message>
 </context>
 <context>
     <name>lc_Listdlg</name>
     <message>
         <location filename="../list/list.cpp" line="276"/>
         <source>List entities</source>
-        <translation>Vis enheder</translation>
+        <translation>Vis objekter</translation>
     </message>
 </context>
 <context>
@@ -1108,27 +1157,27 @@ anti-clockwise.</source>
         <translation>Annuller</translation>
     </message>
     <message>
-        <location filename="../sample/sample.cpp" line="106"/>
+        <location filename="../sample/sample.cpp" line="105"/>
         <source>Start X is empty</source>
         <translation>Start X er tom</translation>
     </message>
     <message>
-        <location filename="../sample/sample.cpp" line="107"/>
+        <location filename="../sample/sample.cpp" line="106"/>
         <source>Start Y is empty</source>
         <translation>Start Y er tom</translation>
     </message>
     <message>
-        <location filename="../sample/sample.cpp" line="108"/>
+        <location filename="../sample/sample.cpp" line="107"/>
         <source>End X is empty</source>
         <translation>Slut X er tom</translation>
     </message>
     <message>
-        <location filename="../sample/sample.cpp" line="109"/>
+        <location filename="../sample/sample.cpp" line="108"/>
         <source>End Y is empty</source>
         <translation>Slut Y er tom</translation>
     </message>
     <message>
-        <location filename="../sample/sample.cpp" line="130"/>
+        <location filename="../sample/sample.cpp" line="128"/>
         <source>Sample plugin</source>
         <translation>Eksempelplugin</translation>
     </message>
@@ -1161,40 +1210,44 @@ anti-clockwise.</source>
         <translation>Vælg fil</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="119"/>
+        <location filename="../picfile/picfile.cpp" line="118"/>
         <source>Scale Factor is empty or invalid</source>
         <translation>Skaleringsfaktor er tom eller ugyldig</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="132"/>
+        <location filename="../picfile/picfile.cpp" line="131"/>
         <source>The file %1 not exist</source>
         <translation>Filen %1 findes ikke</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="137"/>
+        <location filename="../picfile/picfile.cpp" line="136"/>
         <source>Can&apos;t open the file %1</source>
         <translation>Kan ikke åbne filen %1</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="144"/>
+        <location filename="../picfile/picfile.cpp" line="143"/>
         <source>%1 objects imported</source>
         <translation>%1 objekter importeret</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="166"/>
+        <location filename="../picfile/picfile.cpp" line="164"/>
         <source>picPunto drawLine: first point is empty %1</source>
         <translation>picPunto drawLine: Første punkt er tomt %1</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="179"/>
+        <location filename="../picfile/picfile.cpp" line="177"/>
         <source>picPunto drawLine: next point is empty %1</source>
         <translation>picPunto drawLine: Næste punkt er tomt %1</translation>
     </message>
     <message>
-        <location filename="../picfile/picfile.cpp" line="262"/>
-        <location filename="../picfile/picfile.cpp" line="271"/>
+        <location filename="../picfile/picfile.cpp" line="260"/>
+        <location filename="../picfile/picfile.cpp" line="269"/>
         <source>format error in %1</source>
         <translation>Formatfejl i %1</translation>
+    </message>
+    <message>
+        <source>Error</source>
+        <translation>Fejl</translation>
     </message>
 </context>
 <context>
@@ -1295,17 +1348,17 @@ Brug t eller x i din ligning som en variabel/parameter.</translation>
 <context>
     <name>textBox</name>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="205"/>
+        <location filename="../asciifile/asciifile.cpp" line="204"/>
         <source>Style:</source>
         <translation>Stil:</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="206"/>
+        <location filename="../asciifile/asciifile.cpp" line="205"/>
         <source>Height:</source>
         <translation>Højde:</translation>
     </message>
     <message>
-        <location filename="../asciifile/asciifile.cpp" line="207"/>
+        <location filename="../asciifile/asciifile.cpp" line="206"/>
         <source>Separation</source>
         <translation>Afstand</translation>
     </message>

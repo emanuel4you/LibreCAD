@@ -23,21 +23,96 @@
 
 #include "lc_hatchpropertieseditingwidget.h"
 
+#include <array>
 #include <cmath>
 
+#include <QComboBox>
+#include <QEvent>
+#include <QFontMetrics>
+#include <QLineEdit>
+#include <QSignalBlocker>
+
+#include "lc_convert.h"
 #include "lc_secondmoment.h"
 #include "rs_hatch.h"
+#include "rs_patternlist.h"
 #include "rs_settings.h"
 #include "ui_lc_hatchpropertieseditingwidget.h"
+
+namespace {
+    //! Significant digits shown for every numeric field of this widget.
+    constexpr int g_precision = 8;
+
+    /**
+     * Widest text QString::number(v, 'g', g_precision) can produce: sign, leading
+     * digit, decimal point, g_precision-1 further digits and a three digit exponent.
+     */
+    constexpr auto g_widestValue = QLatin1StringView("-1.2345678e-308");
+
+    std::array<QLineEdit*, 12> valueFields(Ui::LC_HatchPropertiesEditingWidget* ui) {
+        return {ui->leScale, ui->leAngle,
+                ui->leArea, ui->leCentroidX, ui->leCentroidY,
+                ui->leIxx, ui->leIyy, ui->leIxy,
+                ui->leI1, ui->leI2, ui->lePrincipalAngle, ui->leDegenerate};
+    }
+}
 
 LC_HatchPropertiesEditingWidget::LC_HatchPropertiesEditingWidget(QWidget *parent)
     : LC_EntityPropertiesEditorWidget(parent)
     , ui(new Ui::LC_HatchPropertiesEditingWidget) {
     ui->setupUi(this);
 
+    setupValueFields();
+
     connect(ui->leScale, &QLineEdit::editingFinished, this, &LC_HatchPropertiesEditingWidget::onScaleEditingFinished);
     connect(ui->leAngle, &QLineEdit::editingFinished, this, &LC_HatchPropertiesEditingWidget::onAngleEditingFinished);
     connect(ui->cbSolid, &QCheckBox::toggled, this, &LC_HatchPropertiesEditingWidget::onSolidToggled);
+    connect(ui->cbPattern, &QComboBox::currentTextChanged, this, [this](const QString& name) {
+        m_entity->setPattern(name);
+    });
+}
+
+/**
+ * The moments span many orders of magnitude, so the value fields have to be wide
+ * enough for the longest string g_precision digits can produce. Sizing from the
+ * font rather than from a pixel constant keeps this correct at any DPI. The two
+ * extra character widths stand in for the frame and the text margins.
+ */
+void LC_HatchPropertiesEditingWidget::setupValueFields() {
+    for (QLineEdit* ed: valueFields(ui)) {
+        const QFontMetrics fm = ed->fontMetrics();
+        ed->setMinimumWidth(fm.horizontalAdvance(g_widestValue)
+                            + 2 * fm.horizontalAdvance(QLatin1Char('0')));
+    }
+}
+
+//! The widths above are in font units, so they have to be redone when the font changes.
+void LC_HatchPropertiesEditingWidget::changeEvent(QEvent* event) {
+    LC_EntityPropertiesEditorWidget::changeEvent(event);
+    if (event->type() == QEvent::FontChange) {
+        setupValueFields();
+    }
+}
+
+/**
+ * A QLineEdit keeps whatever scroll position it had, so a field that was once too
+ * narrow shows the tail of the number. Rewind every field so the most significant
+ * digits are the ones on screen.
+ */
+void LC_HatchPropertiesEditingWidget::showValueStarts() {
+    for (QLineEdit* ed: valueFields(ui)) {
+        ed->setCursorPosition(0);
+    }
+}
+
+//! Like toUIValue(), but at this widget's precision instead of the shared default.
+void LC_HatchPropertiesEditingWidget::setValue(double value, QLineEdit* ed) const {
+    ed->setText(LC_Convert::asString(value, g_precision));
+}
+
+//! Like toUIAngleDeg(), but at this widget's precision instead of the shared default.
+void LC_HatchPropertiesEditingWidget::setAngle(double wcsAngle, QLineEdit* ed) const {
+    ed->setText(LC_Convert::asStringAngleDeg(toUCSAngle(wcsAngle), g_precision));
 }
 
 LC_HatchPropertiesEditingWidget::~LC_HatchPropertiesEditingWidget() {
@@ -47,13 +122,38 @@ LC_HatchPropertiesEditingWidget::~LC_HatchPropertiesEditingWidget() {
 void LC_HatchPropertiesEditingWidget::setEntity(RS_Entity* entity) {
     m_entity = static_cast<RS_Hatch*>(entity);
 
-    LC_GROUP_GUARD("Draw");
+    const QSignalBlocker blockSolid(ui->cbSolid);
+    const QSignalBlocker blockPattern(ui->cbPattern);
     toUIBool(m_entity->isSolid(), ui->cbSolid);
-    ui->lePattern->setText(m_entity->getPattern());
-    toUIValue(m_entity->getScale(), ui->leScale);
-    toUIAngleDeg(m_entity->getAngle(), ui->leAngle);
+    ui->cbPattern->clear();
+    for (const auto& entry : *RS_PATTERNLIST) {
+        if (entry.first.compare("SOLID", Qt::CaseInsensitive) != 0) {
+            ui->cbPattern->addItem(entry.first);
+        }
+    }
+
+    const QString name = m_entity->getPattern();
+    if (name.isEmpty() && !m_entity->isSolid()) {
+        ui->cbPattern->setCurrentIndex(-1);
+    } else if (name.isEmpty() || name.compare("SOLID", Qt::CaseInsensitive) == 0) {
+        // Offer a usable pattern if the user unchecks Solid.
+        ui->cbPattern->setCurrentText("ansi31");
+    } else {
+        int index = ui->cbPattern->findText(name, Qt::MatchFixedString);
+        if (index < 0) {
+            // An imported pattern may not be installed locally.
+            index = ui->cbPattern->count();
+            ui->cbPattern->addItem(name);
+        }
+        ui->cbPattern->setCurrentIndex(index);
+    }
+    ui->cbPattern->setEnabled(!m_entity->isSolid());
+    ui->cbSolid->setEnabled(!m_entity->isSolid() || ui->cbPattern->count() > 0);
+    setValue(m_entity->getScale(), ui->leScale);
+    setAngle(m_entity->getAngle(), ui->leAngle);
 
     updateMomentFields();
+    showValueStarts();
 }
 
 void LC_HatchPropertiesEditingWidget::saveSettings() {
@@ -66,11 +166,13 @@ void LC_HatchPropertiesEditingWidget::saveSettings() {
 
 void LC_HatchPropertiesEditingWidget::updateMomentFields() {
     double area = m_entity->getTotalArea();
-    toUIValue(area, ui->leArea);
+    setValue(area, ui->leArea);
 
     RS_Vector centroid = m_entity->getCentroid();
     if (centroid.valid) {
-        toUI(centroid, ui->leCentroidX, ui->leCentroidY);
+        const RS_Vector ucsCentroid = toUCSVector(centroid);
+        setValue(ucsCentroid.x, ui->leCentroidX);
+        setValue(ucsCentroid.y, ui->leCentroidY);
     } else {
         ui->leCentroidX->setText(tr("N/A"));
         ui->leCentroidY->setText(tr("N/A"));
@@ -79,9 +181,9 @@ void LC_HatchPropertiesEditingWidget::updateMomentFields() {
     LC_SecondMoment m = m_entity->getMomentOfInertia();
 
     // Raw central moments
-    toUIValue(m.ixx, ui->leIxx);
-    toUIValue(m.iyy, ui->leIyy);
-    toUIValue(m.ixy, ui->leIxy);
+    setValue(m.ixx, ui->leIxx);
+    setValue(m.iyy, ui->leIyy);
+    setValue(m.ixy, ui->leIxy);
 
     // Principal axes: eigenvalues of the inertia tensor
     //   I = | iyy  -ixy |
@@ -108,10 +210,10 @@ void LC_HatchPropertiesEditingWidget::updateMomentFields() {
     }
     // else: degenerate case (I1 ≈ I2), keep theta = 0
 
-    toUIValue(I1, ui->leI1);
-    toUIValue(I2, ui->leI2);
-    toUIAngleDeg(theta, ui->lePrincipalAngle);
-    
+    setValue(I1, ui->leI1);
+    setValue(I2, ui->leI2);
+    setAngle(theta, ui->lePrincipalAngle);
+
     // Display degeneracy status
     ui->leDegenerate->setText(isDegenerate ? tr("Yes") : tr("No"));
     if (isDegenerate) {
@@ -133,7 +235,17 @@ void LC_HatchPropertiesEditingWidget::onAngleEditingFinished() {
     saveSettings();
 }
 
-void LC_HatchPropertiesEditingWidget::onSolidToggled([[maybe_unused]] bool checked) {
-    m_entity->setSolid(ui->cbSolid->isChecked());
+void LC_HatchPropertiesEditingWidget::onSolidToggled(bool checked) {
+    ui->cbPattern->setEnabled(!checked);
+    m_entity->setSolid(checked);
+    if (!checked) {
+        // RS_Hatch also treats a pattern named SOLID as a solid fill.
+        m_entity->setPattern(ui->cbPattern->currentText());
+        // Solid DXF hatches can omit the pattern scale.
+        if (std::abs(m_entity->getScale()) <= RS_TOLERANCE) {
+            m_entity->setScale(1.0);
+            setValue(1.0, ui->leScale);
+        }
+    }
     saveSettings();
 }

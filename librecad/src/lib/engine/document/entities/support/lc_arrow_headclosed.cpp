@@ -24,15 +24,16 @@
 #include "lc_arrow_headclosed.h"
 
 #include "rs_painter.h"
+#include "rs_solid.h"
 
-LC_ArrowHeadClosed::LC_ArrowHeadClosed(RS_EntityContainer* container, const RS_Vector& point, double dirAngle,
-                                       double size, double ownAngle, bool filled):
-    LC_DimArrowPoly{container, point, dirAngle, size}, m_filled(filled), m_ownAngle(ownAngle) {
+LC_ArrowHeadClosed::LC_ArrowHeadClosed(RS_EntityContainer* container, const RS_Vector& point, const double dirAngle, const double size,
+                                       const double ownAngle, const bool filled) : LC_DimArrowPoly{container, point, dirAngle, size},
+                                                                                   m_filled(filled), m_ownAngle(ownAngle) {
     createVertexes();
 }
 
 RS_Entity* LC_ArrowHeadClosed::clone() const {
-    return new LC_ArrowHeadClosed(getParent(), getPosition(), getAngle(), getArrowSize(), m_ownAngle, m_filled);
+    return new LC_ArrowHeadClosed(*this);
 }
 
 void LC_ArrowHeadClosed::draw(RS_Painter* painter) {
@@ -45,19 +46,37 @@ void LC_ArrowHeadClosed::draw(RS_Painter* painter) {
     }
 }
 
+std::vector<std::unique_ptr<RS_Entity>> LC_ArrowHeadClosed::exportPrimitives() const {
+    std::vector<std::unique_ptr<RS_Entity>> result;
+    // Only the filled arrow is exported here: it is AutoCAD's default
+    // (DIMBLK "") and never gets a block of its own, on either side, so a
+    // SOLID is the only way to write it. The unfilled arrow is a named type
+    // ("Closed") that AutoCAD always stores as a block, exactly like the
+    // other nine LC_DimArrow kinds; LC_DimArrowRegistry::createArrowBlock()
+    // builds this class for it only when that block is momentarily missing
+    // from the drawing, which the write side should not paper over with
+    // hand-drawn primitives that were themselves wrong (an outline with no
+    // real stem -- vertexAt(1) already sits at the tip).
+    if (m_filled) {
+        result.push_back(std::make_unique<RS_Solid>(
+            nullptr, RS_SolidData(vertexAt(0), vertexAt(1), vertexAt(2))));
+    }
+    return result;
+}
+
 void LC_ArrowHeadClosed::createVertexes() {
     initVertexes(3);
 
-    double cos1 = cos(m_ownAngle);
-    double sin1 = sin(m_ownAngle);
+    const double cos1 = cos(m_ownAngle);
+    const double sin1 = sin(m_ownAngle);
 
-    double arrowSize = getArrowSize();
+    const double arrowSize = getArrowSize();
 
-    double arrowSide{arrowSize / cos1};
-    double halfArrowHeight = sin1 * arrowSide;
+    const double arrowSide{arrowSize / cos1};
+    const double halfArrowHeight = sin1 * arrowSide;
 
-    setVertex(0, -arrowSize, - halfArrowHeight);
-    setVertex(1,0, 0);
+    setVertex(0, -arrowSize, -halfArrowHeight);
+    setVertex(1, 0, 0);
     setVertex(2, -arrowSize, halfArrowHeight);
 
     positionFromZero();

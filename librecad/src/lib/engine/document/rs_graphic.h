@@ -27,18 +27,24 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
+#include <QByteArray>
 #include <QDateTime>
+#include <memory>
 
 #include "lc_dimstyle.h"
+#include "lc_dimstyleslist.h"
+#include "lc_plot_settings.h"
+#include "lc_textstylelist.h"
+#include "../../fileio/lc_fileidentity.h"
 #include "lc_dwgadvancedmetadata.h"
+#include "lc_linetypelist.h"
 #include "lc_ucslist.h"
 #include "lc_viewslist.h"
 #include "rs_blocklist.h"
 #include "rs_document.h"
 #include "rs_layerlist.h"
 #include "rs_variabledict.h"
-#include "lc_dimstyleslist.h"
-#include "lc_textstylelist.h"
 
 class RS_Dimension;
 class LC_DimStyleToVariablesMapper;
@@ -59,12 +65,6 @@ class QG_LayerWidget;
  */
 using LC_Layout = LC_DwgAdvancedMetadata::LayoutRecord;
 
-class LC_GraphicModificationListener {
-public:
-    virtual ~LC_GraphicModificationListener() = default;
-    virtual void graphicModified(const RS_Graphic* g, bool modified) = 0;
-    virtual void undoStateChanged(const RS_Graphic* g, bool undoAvailable, bool redoAvailable) = 0;
-};
 
 /**
  * A graphic document which can contain entities layers and blocks.
@@ -76,7 +76,7 @@ public:
 // At least "active" one, so viewport will be accessible via document, not via graphic view.
 class RS_Graphic : public RS_Document {
 public:
-    RS_Graphic(RS_EntityContainer* parent=nullptr);
+    explicit RS_Graphic(RS_EntityContainer* parent=nullptr);
     ~RS_Graphic() override;
 
     virtual void onLoadingCompleted();
@@ -85,14 +85,14 @@ public:
 
     virtual unsigned countLayerEntities(RS_Layer* layer) const;
 
-    RS_LayerList* getLayerList() override {return &layerList;}
-    RS_BlockList* getBlockList() override {return &blockList;}
-    LC_ViewList* getViewList() override {return &namedViewsList;}
-    LC_UCSList* getUCSList() override {return &ucsList;}
-    LC_DimStylesList* getDimStyleList() override {return &dimstyleList;}
-    LC_TextStyleList* getTextStyleList() override {return &textStyleList;}
-    void addDimStyle(LC_DimStyle* style) {dimstyleList.addDimStyle(style);}
-    void newDoc() override;
+    RS_LayerList* getLayerList() override {return &m_layerList;}
+    RS_BlockList* getBlockList() override {return &m_blockList;}
+    LC_ViewList* getViewList() override {return &m_namedViewsList;}
+    LC_UCSList* getUCSList() override {return &m_ucsList;}
+    LC_DimStylesList* getDimStyleList() override {return &m_dimstyleList;}
+    LC_TextStyleList* getTextStyleList() override {return &m_textStyleList;}
+    void addDimStyle(LC_DimStyle* style) {m_dimstyleList.addDimStyle(style);}
+    void initForNewDocument() override;
     LC_DwgAdvancedMetadata& dwgAdvancedMetadata() {return m_dwgAdvancedMetadata;}
     const LC_DwgAdvancedMetadata& dwgAdvancedMetadata() const {return m_dwgAdvancedMetadata;}
 
@@ -147,55 +147,106 @@ public:
      */
     void setActiveLayoutMargins(double left, double top,
                                 double right, double bottom);
-    // Wrappers for Layer functions:
-    void clearLayers() {layerList.clear();}
-    unsigned countLayers() const {return layerList.count();}
-    RS_Layer* layerAt(unsigned i) {return layerList.at(i);}
-    void activateLayer(const QString& name, bool notify = false) {layerList.activate(name, notify);}
-    void activateLayer(RS_Layer* layer, bool notify = false) {layerList.activate(layer, notify);}
-    RS_Layer*   getActiveLayer() const {return layerList.getActive();}
-    virtual void addLayer(RS_Layer* layer) {layerList.add(layer);}
-    void addEntity(RS_Entity* entity) override;
-    void removeLayer(RS_Layer* layer);
-    void editLayer(RS_Layer* layer, const RS_Layer& source) {layerList.edit(layer, source);}
-    RS_Layer* findLayer(const QString& name) {return layerList.find(name);}
-    void toggleLayer(const QString& name) {layerList.toggle(name);}
-    void toggleLayer(RS_Layer* layer) {layerList.toggle(layer);}
-    void toggleLayerLock(RS_Layer* layer) {layerList.toggleLock(layer);}
-    void toggleLayerPrint(RS_Layer* layer) {layerList.togglePrint(layer);}
-    void toggleLayerConstruction(RS_Layer* layer) {layerList.toggleConstruction(layer);}
-    void freezeAllLayers(bool freeze) {layerList.freezeAll(freeze);}
-    void lockAllLayers(bool lock) {layerList.lockAll(lock);}
-    void addLayerListListener(RS_LayerListListener* listener) {layerList.addListener(listener);}
-    void removeLayerListListener(RS_LayerListListener* listener) {layerList.removeListener(listener);}
 
-    void addViewListListener(LC_ViewListListener* listener) { namedViewsList.addListener(listener);}
-    void removeViewListListener(LC_ViewListListener* listener) { namedViewsList.removeListener(listener);}
+    // Wrappers for Layer functions:
+    void clearLayers() {
+        m_layerList.clear();
+        validateSelection();
+    }
+    unsigned countLayers() const {return m_layerList.count();}
+    RS_Layer* layerAt(const unsigned i) const {return m_layerList.at(i);}
+    // RS_LayerList::activate() says which layers can be made current
+    bool activateLayer(const QString& name, const bool notify = false) {return m_layerList.activate(name, notify);}
+    bool activateLayer(RS_Layer* layer, const bool notify = false) {return m_layerList.activate(layer, notify);}
+    bool activateChosenLayer(const QString& name);
+    bool activateChosenLayer(RS_Layer* layer);
+    /// makes the drawing's saved current layer current, hidden or not; a locked one gives way to another layer
+    void restoreActiveLayer(RS_Layer* layer) {m_layerList.restoreActive(layer);}
+    RS_Layer* getActiveLayer() const {return m_layerList.getActive();}
+    virtual void addLayer(RS_Layer* layer) {m_layerList.add(layer);}
+    bool removeLayer(RS_Layer* layer);
+    bool removeChosenLayer(RS_Layer* layer);
+    void editLayer(RS_Layer* layer, const RS_Layer& source) {m_layerList.edit(layer, source);}
+    RS_Layer* findLayer(const QString& name) {return m_layerList.find(name);}
+    void toggleLayer(const QString& name);
+    void toggleLayer(RS_Layer* layer);
+    // locking the current layer makes another layer current, or is not done: see RS_LayerList::CurrentLayerLock
+    void toggleLayerLock(RS_Layer* layer);
+    void toggleLayerPrint(RS_Layer* layer) {m_layerList.togglePrint(layer);}
+    void toggleLayerConstruction(RS_Layer* layer) {m_layerList.toggleConstruction(layer);}
+    void freezeAllLayers(bool freeze);
+    void lockAllLayers(bool lock);
+    void toggleLockLayers(const QList<RS_Layer*>& layers);
+    void togglePrintLayers(const QList<RS_Layer*>& layers){m_layerList.togglePrintMulti(layers);validateSelection();}
+    void toggleConstructionLayers(const QList<RS_Layer*>& layers){m_layerList.toggleConstructionMulti(layers);validateSelection();}
+    void toggleFreezeLayers(const QList<RS_Layer*>& layers);
+    void setFreezeLayers(const QList<RS_Layer*>& layersEnable, const QList<RS_Layer*>& layersDisable);
+    void setLockLayers(const QList<RS_Layer*>& layersToUnlock, const QList<RS_Layer*>& layersToLock);
+    void setPrintLayers(const QList<RS_Layer*>& layersNoPrint, const QList<RS_Layer*>& layersPrint){m_layerList.setPrintMulti(layersNoPrint, layersPrint);validateSelection();}
+    void setConstructionLayers(const QList<RS_Layer*>& layersNoConstruction, const QList<RS_Layer*>& layersConstruction){m_layerList.setConstructionMulti(layersNoConstruction, layersConstruction);validateSelection();}
+
+    void addLayerListListener(RS_LayerListListener* listener) {m_layerList.addListener(listener);}
+    void removeLayerListListener(RS_LayerListListener* listener) {m_layerList.removeListener(listener);}
+    void addViewListListener(LC_ViewListListener* listener) { m_namedViewsList.addListener(listener);}
+    void removeViewListListener(LC_ViewListListener* listener) { m_namedViewsList.removeListener(listener);}
+
+    // Wrappers for line type functions:
+    void clearLineTypes() {m_lineTypeList.clear();}
+    unsigned countLineTypes() const {return m_lineTypeList.count();}
+    LC_LineType* lineTypeAt(const unsigned i) const {return m_lineTypeList.at(i);}
+    LC_LineType* addLineType(LC_LineType* lineType) {return m_lineTypeList.add(lineType);}
+    bool removeLineType(const QString& name) {return m_lineTypeList.remove(name);}
+    bool renameLineType(const QString& oldName, const QString& newName) {
+        return m_lineTypeList.rename(oldName, newName);
+    }
+    bool isLineTypeRemoved(const QString& name) const {
+        return m_lineTypeList.isRemoved(name);
+    }
+    LC_LineType* findLineType(const QString& name) const {return m_lineTypeList.find(name);}
+    /// Replaces an existing entry's definition, keeping its spelling and flags.
+    bool redefineLineType(const QString& name, const std::vector<double>& pattern,
+                          const QString& description, bool replacePattern = true) {
+        return m_lineTypeList.redefine(name, pattern, description, replacePattern);
+    }
+    /// Takes the definition of a line type that arrives with a pen, as a paste
+    /// takes those of the entities it brings: a copy when the table has no
+    /// entry of that name, the dashes when its entry has none. The drawing is
+    /// not marked modified: the user has not edited it.
+    LC_LineType* adoptLineType(const LC_LineType& entry);
+    const LC_LineTypeList& getLineTypeList() const {return m_lineTypeList;}
+    void mergeLineTypes(const RS_Graphic& source) {m_lineTypeList.merge(source.m_lineTypeList);}
+    /// every line type name the drawing gives as a string, each once
+    std::vector<QString> referencedLineTypeNames() const;
+    /// takes from another drawing the definitions of the names this one gives
+    void importReferencedLineTypes(const RS_Graphic& source) {
+        m_lineTypeList.merge(source.m_lineTypeList, referencedLineTypeNames());
+    }
 
     // Wrapper for block functions:
-    void clearBlocks() {blockList.clear();}
-    unsigned countBlocks() {return blockList.count();}
-    RS_Block* blockAt(unsigned i) {return blockList.at(i);}
-    void activateBlock(const QString& name) {blockList.activate(name);}
-    void activateBlock(RS_Block* block) {blockList.activate(block);}
-    RS_Block* getActiveBlock() const {return blockList.getActive();}
-    bool addBlock(RS_Block* block, bool notify=true) {return blockList.add(block, notify);}
-    void addBlockNotification() {blockList.addNotification();}
-    void removeBlock(RS_Block* block) {blockList.remove(block);}
-    RS_Block* findBlock(const QString& name) {return blockList.find(name);}
-    QString newBlockName(const QString& suggestion = {}) {return blockList.newName(suggestion);}
-    void toggleBlock(const QString& name) {blockList.toggle(name);}
-    void toggleBlock(RS_Block* block) {blockList.toggle(block);}
-    void freezeAllBlocks(bool freeze) {blockList.freezeAll(freeze);}
-    void addBlockListListener(RS_BlockListListener* listener) {blockList.addListener(listener);}
-    void removeBlockListListener(RS_BlockListListener* listener) {blockList.removeListener(listener);}
+    void clearBlocks() {m_blockList.clear();}
+    unsigned countBlocks() const {return m_blockList.count();}
+    RS_Block* blockAt(const unsigned i) {return m_blockList.at(i);}
+    void activateBlock(const QString& name) {m_blockList.activate(name);}
+    void activateBlock(RS_Block* block) {m_blockList.activate(block);}
+    RS_Block* getActiveBlock() const {return m_blockList.getActive();}
+    bool addBlock(RS_Block* block, const bool notify=true) {return m_blockList.add(block, notify);}
+    void addBlockNotification() {m_blockList.addNotification();}
+    void removeBlock(RS_Block* block) {m_blockList.remove(block);}
+    RS_Block* findBlock(const QString& name) {return m_blockList.find(name);}
+    QString newBlockName(const QString& suggestion = {}) {return m_blockList.newName(suggestion);}
+    void toggleBlock(const QString& name);
+    void toggleBlock(RS_Block* block);
+    void toggleBlocks(const QList<RS_Block*>& blocks);
+    void freezeAllBlocks(bool freeze);
+    void addBlockListListener(RS_BlockListListener* listener) {m_blockList.addListener(listener);}
+    void removeBlockListListener(RS_BlockListListener* listener) {m_blockList.removeListener(listener);}
 
         // Wrappers for variable functions:
     void clearVariables();
-    QString getCustomProperty(const QString& key, const QString& defaultValue);
+    QString getCustomProperty(const QString& key, const QString& defaultValue) const;
     void addCustomProperty(const QString& key, const QString& value);
     void removeCustomProperty(const QString& key);
-    bool hasCustomProperty(const QString& key);
+    bool hasCustomProperty(const QString& key) const;
     const QHash<QString, RS_Variable>& getCustomProperties() const;
     int countVariables() const;
 
@@ -213,7 +264,7 @@ public:
     bool getVariableBool(const QString& key, bool def) const;
     double getVariableDouble(const QString& key, double def) const;
 
-    void setVariableDictObject(RS_VariableDict inputVariableDict) {m_variableDict = inputVariableDict;}
+    void setVariableDictObject(const RS_VariableDict& inputVariableDict) {m_variableDict = inputVariableDict;}
 
     RS_VariableDict getVariableDictObject() const{
         return m_variableDict;
@@ -224,41 +275,37 @@ public:
     }
 
     RS2::LinearFormat getLinearFormat() const;
-    void replaceCustomVars(const QHash<QString, QString>& hash);
+    void setLinearFormat(RS2::LinearFormat linearFormat);
+    void replaceCustomVars(const QHash<QString, QString>& vars);
     virtual void prepareForSave();
 
     static RS2::LinearFormat convertLinearFormatDXF2LC(int f);
     int getLinearPrecision() const;
+    void setLinearPrecision(int value);
     RS2::AngleFormat getAngleFormat() const;
+    void setAngleFormat(RS2::AngleFormat angleFormat);
     int getAnglePrecision() const;
+    void addAnglePrecision(int value);
 
-    RS_Vector getPaperSize() const;
-    void setPaperSize(const RS_Vector& s);
-    RS_Vector getPrintAreaSize(bool total=true) const;
-
-    RS_Vector getPaperInsertionBase();
+    RS_Vector getPaperInsertionBase() const;
     void setPaperInsertionBase(const RS_Vector& p);
 
-    RS2::PaperFormat getPaperFormat(bool* landscape);
-    void setPaperFormat(RS2::PaperFormat f, bool landscape);
-
-    double getPaperScale() const;
-    void setPaperScale(double s);
-
-    virtual void setUnit(RS2::Unit u);
-    virtual RS2::Unit getUnit() const;
+    void setUnit(RS2::Unit u);
+    RS2::Unit getUnit() const;
 
     bool isGridOn() const;
     void setGridOn(bool on);
     bool isIsometricGrid() const;
     void setIsometricGrid(bool on);
-    void setCurrentUCS(LC_UCS* ucs);
+    void setCurrentUCS(const LC_UCS* ucs);
     LC_UCS* getCurrentUCS() const;
     RS2::IsoGridViewType getIsoView() const;
     void setIsoView(RS2::IsoGridViewType viewType);
+    RS_Vector getPrintSize() const;
+    RS_Vector getPrintCenter() const;
     void centerToPage();
     bool fitToPage();
-    bool isBiggerThanPaper();
+
     /**
      * @retval true The document has been modified since it was last saved.
      * @retval false The document has not been modified since it was last saved.
@@ -270,54 +317,40 @@ public:
     void setModified(bool m) override;
     void markSaved(const QDateTime &lastSaveTime);
 
-    QDateTime getLastSaveTime(){return lastSaveTime;}
-    void setLastSaveTime(const QDateTime &time) { lastSaveTime = time;}
-
-    //if set to true, will refuse to modify paper scale
-    void setPaperScaleFixed(bool fixed){paperScaleFixed=fixed;}
-    bool getPaperScaleFixed() const{return paperScaleFixed;}
-
     /**
-     * Paper margins in millimeters
+     * Import-time geometry repair (prepare / far re-base) mutates coordinates.
+     * Set during fileImport when a repair switch is on and a mutation ran;
+     * load path should mark the document modified after markSaved so Save
+     * does not silently rewrite the user's file without notice.
      */
-    void setMargins(double left, double top, double right, double bottom){
-        if (left >= 0.0) marginLeft = left;
-        if (top >= 0.0) marginTop = top;
-        if (right >= 0.0) marginRight = right;
-        if (bottom >= 0.0) marginBottom = bottom;
+    void setImportGeometryMutated(bool mutated) { m_importGeometryMutated = mutated; }
+    bool takeImportGeometryMutated() {
+        const bool v = m_importGeometryMutated;
+        m_importGeometryMutated = false;
+        return v;
     }
 
-    double getMarginLeft() const{return marginLeft;}
-    double getMarginTop() const{return marginTop;}
-    double getMarginRight() const{ return marginRight;}
-    double getMarginBottom() const{return marginBottom;}
+    QDateTime getLastSaveTime(){return m_lastSaveTime;}
+    void setLastSaveTime(const QDateTime &time) { m_lastSaveTime = time;}
+    const LC_FileIdentity& sourceFileIdentity() const noexcept { return m_sourceFileIdentity; }
+    void setSourceFileIdentity(LC_FileIdentity identity) { m_sourceFileIdentity = std::move(identity); }
+    void clearSourceFileIdentity() { m_sourceFileIdentity = {}; }
 
-    /**
-     * Paper margins in graphic units
-     */
-    void setMarginsInUnits(double left, double top, double right, double bottom);
-    double getMarginLeftInUnits();
-    double getMarginTopInUnits();
-    double getMarginRightInUnits();
-    double getMarginBottomInUnits();
-    /**
-     * Number of pages drawing occupies
-     */
-    void setPagesNum(int horiz, int vert);
-    void setPagesNum(const QString &horizXvert);
-    int getPagesNumHoriz() const {return pagesNumH;}
-    int getPagesNumVert() const {return pagesNumV;}
+    LC_PlotSettings* getPlotSettings() const;
+
     friend std::ostream& operator << (std::ostream& os, RS_Graphic& g);
     int clean();
-    LC_View *findNamedView(QString viewName) {return namedViewsList.find(viewName);};
-    LC_UCS *findNamedUCS(QString ucsName) {return ucsList.find(ucsName);};
-    void addNamedView(LC_View *view) {namedViewsList.add(view);};
-    void addUCS(LC_UCS *ucs) {ucsList.add(ucs);};
+    LC_View *findNamedView(const QString& viewName) const {return m_namedViewsList.find(viewName);}
+    LC_UCS *findNamedUCS(const QString& ucsName) const {return m_ucsList.find(ucsName);}
+    void addNamedView(LC_View *view) {m_namedViewsList.add(view);}
+    void addUCS(LC_UCS *ucs) {m_ucsList.add(ucs);}
 
     double getAnglesBase() const;
     void setAnglesBase(double baseAngle);
     bool areAnglesCounterClockWise() const;
     void setAnglesCounterClockwise(bool on);
+    RS_Vector getUserGridSpacing() const;
+    void setUserGridSpacing(const RS_Vector& spacing);
     QString formatAngle(double angle) const;
     QString formatLinear(double linear) const;
 
@@ -329,74 +362,94 @@ public:
     * @return File name of the document currently loaded.
     * Note, that the default file name is empty.
     */
-    QString getFilename() const {return filename;}
+    QString getFilename() const {return m_filename;}
+
+    /** Original of a legacy UTF-8 recovery import, protected for this document
+     * session even after Save As. Not serialized into the corrected drawing.
+     */
+    void setDxfRecoverySourceFile(const QString& file) { m_dxfRecoverySourceFile = file; }
+    const QString& dxfRecoverySourceFile() const { return m_dxfRecoverySourceFile; }
+    bool isDxfRecoverySourceFile(const QString& file) const;
 
     /**
      * @return Auto-save file name of the document currently loaded.
      */
-    QString getAutoSaveFileName() const {return autosaveFilename;}
+    QString getAutoSaveFileName() const {return m_autosaveFilename;}
 
     /**
      * Sets file name for the document currently loaded.
      */
-    void setFilename(QString fn) {filename = std::move(fn);}
+    void setFilename(QString fn) {m_filename = std::move(fn);}
 
     const QString &getAutosaveFilename() const;
 
-    void setAutosaveFileName(const QString &autosaveFilename);
+    void setAutosaveFileName(const QString &fileName);
+    void recordAutosave();
+    bool hasCurrentAutosave() const;
 
-    void setModificationListener(LC_GraphicModificationListener * listener) {m_modificationListener = listener;}
+
 
     LC_DimStyle* getFallBackDimStyleFromVars() const;
     LC_DimStyle* getDimStyleByName(const QString &name, RS2::EntityType dimType = RS2::EntityUnknown) const;
     QString getDefaultDimStyleName() const;
-    void setDefaultDimStyleName(QString name);
-    LC_DimStyle* getEffectiveDimStyle(const QString &styleName, RS2::EntityType dimType, LC_DimStyle* styleOverride) const;
+    void setDefaultDimStyleName(const QString& name);
+    LC_DimStyle* getEffectiveDimStyle(const QString &styleName, RS2::EntityType dimType, const LC_DimStyle* styleOverride) const;
+    LC_DimStyle* getEffectiveDimStyleForEdit(const QString& styleName, RS2::EntityType dimType, const LC_DimStyle* styleOverride) const;
     virtual LC_DimStyle* getResolvedDimStyle(const QString &dimStyleName, RS2::EntityType dimType = RS2::EntityUnknown) const;
-    void updateFallbackDimStyle(LC_DimStyle* get_copy);
+    void updateFallbackDimStyle(const LC_DimStyle* fromStyle);
     void replaceDimStylesList(const QString& defaultStyleName, const QList<LC_DimStyle*>& styles);
+    void validateSelection() const {m_selectedSet->cleanup();}
+    void reportLockUnavailable() const;
 protected:
-    void fireUndoStateChanged(bool undoAvailable, bool redoAvailable) const override;
+    void fireGraphicModified(bool modified) const;
 private:
-    QDateTime lastSaveTime;
-    QString currentFileName; //keep a copy of filename for the modifiedTime
+    /** Rebuild INSERT visibility and refresh cached drawing state after layer changes. */
+    void refreshLayerVisibility();
+    /** Says on the command line what locking layers did to the current layer. */
+    void reportCurrentLayerLock(const RS_LayerList::CurrentLayerLock& outcome) const;
+    /** Rebuild derived INSERT children after block visibility changes. */
+    void refreshBlockVisibility();
+
+    QDateTime m_lastSaveTime;
+    LC_FileIdentity m_sourceFileIdentity;
+    QString m_currentFileName; //keep a copy of filename for the modifiedTime
 
     // fixme - sand - files - change to unique_ptrs?
-    RS_LayerList layerList{};
-    RS_BlockList blockList{true};
+    RS_LayerList m_layerList{this};
+    LC_LineTypeList m_lineTypeList;
+    RS_BlockList m_blockList{true};
     RS_VariableDict m_variableDict;
     RS_VariableDict m_customVariablesDict;
-    LC_ViewList namedViewsList;
-    LC_UCSList ucsList;
-    LC_DimStylesList dimstyleList;
-    LC_TextStyleList textStyleList;
+    LC_ViewList m_namedViewsList;
+    LC_UCSList m_ucsList;
+    LC_DimStylesList m_dimstyleList;
+    LC_TextStyleList m_textStyleList;
+
     LC_DwgAdvancedMetadata m_dwgAdvancedMetadata;
 
     /** Active paper-space layout handle.  0 == "no explicit selection"
      *  (legacy behavior — UI defaults to modelspace / first layout). */
     std::uint32_t m_activeLayoutHandle = 0;
 
-    //if set to true, will refuse to modify paper scale
-    bool paperScaleFixed = false;
-
     /** Format type */
-    RS2::FormatType formatType = RS2::FormatUnknown;
+    RS2::FormatType m_formatType = RS2::FormatUnknown;
 
-    // Paper margins in millimeters
-    double marginLeft = 0.;
-    double marginTop = 0.;
-    double marginRight = 0.;
-    double marginBottom = 0.;
 
-    // Number of pages drawing occupies
-    int pagesNumH = 1;
-    int pagesNumV = 1;
 
     /** File name of the document or empty for a new document. */
-    QString filename;
+    QString m_filename;
+    QString m_dxfRecoverySourceFile;
     /** Auto-save file name of document. */
-    QString autosaveFilename;
+    QString m_autosaveFilename;
+    QDateTime m_autosaveModified;
+    qint64 m_autosaveSize = -1;
+    QByteArray m_autosaveFingerprint;
 
-    LC_GraphicModificationListener* m_modificationListener = nullptr;
+    bool m_anglesCounterClockWize;
+
+    /** True when import repairs rewrote block defs and/or model placement. */
+    bool m_importGeometryMutated = false;
+
+    std::unique_ptr<LC_PlotSettings> m_plotSettings;
 };
 #endif

@@ -36,6 +36,7 @@ set(PLUGIN_TS_FILES
     plugins_cs.ts
     plugins_en.ts
     plugins_en_au.ts
+    plugins_eo.ts
     plugins_da.ts
     plugins_de.ts
     plugins_el.ts
@@ -64,12 +65,15 @@ set(PLUGIN_TS_FILES
     plugins_fi.ts
     plugins_fr.ts
     plugins_gl.ts
+    plugins_he.ts
     plugins_hi.ts
     plugins_hu.ts
     plugins_id_id.ts
     plugins_it.ts
     plugins_ja.ts
+    plugins_ka.ts
     plugins_ko.ts
+    plugins_lo.ts
     plugins_lv.ts
     plugins_mk.ts
     plugins_nl.ts
@@ -89,6 +93,7 @@ set(PLUGIN_TS_FILES
     plugins_sr_rs.ts
     plugins_sv.ts
     plugins_ta.ts
+    plugins_th.ts
     plugins_tr.ts
     plugins_uk.ts
     plugins_zh_cn.ts
@@ -105,13 +110,8 @@ add_subdirectory(picfile)
 add_subdirectory(plotequation)
 add_subdirectory(pointstocsv)
 add_subdirectory(gear)
+# importshp plugin removed in Phase 5 of docs/plan_shp_native_filter.md;
+# superseded by the native RS_FilterSHP filter (File->Open path).
 
-# Compile plugin translations (.ts → .qm)
-# Note: qt_add_translations is commented out to avoid duplicate resource definition
-# conflicts with CMAKE_AUTORCC ON in the main CMakeLists.txt
-# set(PLUGIN_TS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ts)
-# list(TRANSFORM PLUGIN_TS_FILES PREPEND "${PLUGIN_TS_DIR}/")
-# qt_add_translations(align
-#     TS_FILE_DIR ${PLUGIN_TS_DIR}
-#     TS_FILES ${PLUGIN_TS_FILES}
-# )
+list(TRANSFORM PLUGIN_TS_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/ts/")
+set(PLUGIN_TS_FILES "${PLUGIN_TS_FILES}" PARENT_SCOPE)

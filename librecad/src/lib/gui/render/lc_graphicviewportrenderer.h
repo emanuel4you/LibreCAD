@@ -23,6 +23,11 @@
 #ifndef LC_GRAPHICVIEWPORTRENDERER_H
 #define LC_GRAPHICVIEWPORTRENDERER_H
 
+#include <QHash>
+#include <QVector>
+
+#include <cstdint>
+
 #include "lc_rect.h"
 #include "rs_color.h"
 #include "rs_pen.h"
@@ -30,7 +35,7 @@
 #define DEBUG_RENDERING_
 
 #ifdef DEBUG_RENDERING
-#include <QElapsedTimer>
+    #include <QElapsedTimer>
 
 #define DEBUG_RENDERING_DETAILS
 #endif
@@ -43,7 +48,7 @@ class QPaintDevice;
 
 class LC_GraphicViewportRenderer{
   public:
-    explicit LC_GraphicViewportRenderer(LC_GraphicViewport* viewport, QPaintDevice* painterDevice);
+    explicit LC_GraphicViewportRenderer(LC_GraphicViewport* v, QPaintDevice* painterDevice);
     virtual ~LC_GraphicViewportRenderer() = default;
     virtual void loadSettings();
     void render();
@@ -51,11 +56,12 @@ class LC_GraphicViewportRenderer{
     void renderEntityAsChild(RS_Painter *painter, RS_Entity *e);
     void justDrawEntity(RS_Painter *painter, RS_Entity *e);
     void setBackground(const RS_Color &bg);
-    const LC_Rect &getBoundingClipRect() const {return renderBoundingClipRect;}
+    void setBackground(const RS_Color &bg, const RS_Color &backgroundForContrast);
+    const LC_Rect &getBoundingClipRect() const {return m_renderBoundingClipRect;}
 
     virtual bool isTextLineNotRenderable(double uiLineHeight) const = 0;
 
-    void setLineWidthScaling(bool state){
+    void setLineWidthScaling(const bool state){
         m_scaleLineWidth = state;
     }
 
@@ -68,36 +74,46 @@ class LC_GraphicViewportRenderer{
      * setBackgroundColor() in concrete renderer subclasses. */
     RS_Color getBackgroundColor() const { return m_colorBackground; }
 
-  protected:
-    QPaintDevice* pd = nullptr;
-    LC_GraphicViewport* viewport = nullptr;
-    RS_Graphic* graphic = nullptr;
+    /** The dashes a named pen draws from the drawing's line type table, or
+     *  nullptr when the pen's enum decides. The pointer stays valid until the
+     *  next setupPainter(). */
+    const QVector<qreal>* resolveDashPattern(const RS_Pen& pen, qreal* phaseOffset = nullptr);
 
-    LC_Rect renderBoundingClipRect;
+  protected:
+    QPaintDevice* m_paintDevice = nullptr;
+    LC_GraphicViewport* m_viewport = nullptr;
+    RS_Graphic* m_graphic = nullptr;
+
+    LC_Rect m_renderBoundingClipRect;
 
     /** background color (any color) */
     RS_Color m_colorBackground;
+    /** configured background used for entity contrast decisions */
+    RS_Color m_colorBackgroundForContrast;
     /** foreground color (black or white) */
     RS_Color m_colorForeground;
 
-    RS_Pen lastPaintEntityPen = {};
+    // The resolved pen last installed for an entity; its dash offset is the
+    // painter's running offset at that time.
+    RS_Pen m_lastPaintEntityPen;
+    // Whether that installed pen had a dash pattern, so the offset matters.
+    bool m_lastPaintedPattern = false;
 
-    LC_Rect prepareBoundingClipRect();
+    LC_Rect prepareBoundingClipRect() const;
     virtual void doRender() = 0;
 
     // painting cached values
-    double unitFactor = 1.0;
-    double unitFactor100 = 0.01;
-    double defaultWidthFactor = 1.0;
+    double m_unitFactor = 1.0;
+    double m_unitFactor100 = 0.01;
 
     bool m_scaleLineWidth = true;
 
-    Qt::PenJoinStyle penJoinStyle = Qt::RoundJoin;
-    Qt::PenCapStyle penCapStyle = Qt::RoundCap;
+    Qt::PenJoinStyle m_penJoinStyle = Qt::RoundJoin;
+    Qt::PenCapStyle m_penCapStyle = Qt::RoundCap;
 
     // points rendering settings
-    int pdmode = 1;
-    double pdsize = 1;
+    int m_pdmode = 1;
+    double m_pdsize = 1;
 
     double m_angleBasisBaseAngle = 0.0;
     bool m_angleBasisCounterClockwise = false;
@@ -106,11 +122,11 @@ class LC_GraphicViewportRenderer{
     virtual void updateGraphicRelatedSettings(RS_Graphic *g);
     void updateEndCapsStyle(const RS_Graphic *graphic);
     void updateJoinStyle(const RS_Graphic *graphic);
-    void updatePointEntitiesStyle(RS_Graphic *graphic);
-    void updateUnitAndDefaultWidthFactors(const RS_Graphic *g);
-    bool isOutsideOfBoundingClipRect(RS_Entity *e, bool constructionEntity);
+    void updatePointEntitiesStyle(const RS_Graphic *graphic);
+    void updateUnitFactors(const RS_Graphic *g);
+    bool isOutsideOfBoundingClipRect(const RS_Entity *e, bool constructionEntity) const;
 
-    RS_Graphic* getGraphic(){return graphic;}
+    RS_Graphic* getGraphic() const {return m_graphic;}
 
 #ifdef DEBUG_RENDERING
     QElapsedTimer drawTimer;
@@ -131,7 +147,21 @@ class LC_GraphicViewportRenderer{
 #endif
 
 
-    void updateAnglesBasis(RS_Graphic *g);
+    void updateAnglesBasis(const RS_Graphic *g);
+
+private:
+    struct DashPattern {
+        QVector<qreal> dashes;
+        qreal phaseOffset = 0.0;
+    };
+
+    void buildDashPatternCache();
+
+    // Named line type dashes of the drawing by fold id (alias and vendor spellings), built once per pass.
+    QHash<std::uint16_t, DashPattern> m_dashByFold;
+    // The same for a redefined built-in spelt canonically, by its enum; read for a named pen only.
+    QHash<int, DashPattern> m_dashByEnum;
+    bool m_dashCacheBuilt = false;
 };
 
-#endif // LC_GRAPHICVIEWPORTRENDERER_H
+#endif

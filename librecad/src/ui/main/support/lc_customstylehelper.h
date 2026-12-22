@@ -1,5 +1,5 @@
 /*******************************************************************************
-*
+ *
  This file is part of the LibreCAD project, a 2D CAD program
 
  Copyright (C) 2025 LibreCAD.org
@@ -23,6 +23,8 @@
 #define LC_CUSTOMSTYLEHELPER_H
 
 #include <QString>
+#include <QStringList>
+
 #include "lc_appwindowaware.h"
 
 class LC_CustomStyleHelper : public LC_AppWindowAware {
@@ -34,8 +36,12 @@ public:
     void loadFromSettings();
     bool loadStyleSheet(const QString& path);
     void reloadStyleSheet();
+    QStringList getBundledStyleSheets() const;
+    QString resolveBundledPath(const QString& name) const;
 private:
+    static bool detectDarkStyleSheet(const QByteArray& contents);
+    static void updateTitleBarTheme(bool dark);
     QString m_styleSheetPath;
 };
 
-#endif // LC_CUSTOMSTYLEHELPER_H
+#endif

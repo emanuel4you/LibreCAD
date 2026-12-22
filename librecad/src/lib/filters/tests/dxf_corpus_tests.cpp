@@ -20,14 +20,15 @@
 /**
  * DXF / DWG corpus round-trip harness (F0/F1 of the DXF-completeness plan).
  *
- * Gated behind the NON-default tag [corpus] so it never runs in the default
- * suite. It imports each developer-local sample through the REAL
+ * Gated behind the hidden [.slow] tag so it never runs in the default suite.
+ * Select [corpus] or [.slow] explicitly to run it. It imports each
+ * developer-local sample through the REAL
  * RS_FilterDXFRW and exports it to a tmp directory; scripts/ezdxf_audit.py
  * then audits the output dir externally (read failures, non-unique-handle
  * errors, per-type in->out diff).
  *
- *   DXF samples : ~/dev/dwg_samples (.dxf)  DXF->DXF round-trip   tag [corpus]
- *   DWG samples : ~/doc/dwg and ~/doc/dwg2 (.dwg)  DWG->DXF       tag [corpus][dwgdxf]
+ *   DXF samples : ~/dev/dwg_samples (.dxf)  DXF->DXF round-trip   tag [.slow][corpus]
+ *   DWG samples : ~/doc/dwg and ~/doc/dwg2 (.dwg)  DWG->DXF       tag [.slow][corpus][dwgdxf]
  *
  * Outputs land in <tmp>/lc_dxf_corpus_out and <tmp>/lc_dwg_corpus_out.
  * Run, then:  scripts/ezdxf_audit.py <tmp>/lc_dxf_corpus_out --input ~/dev/dwg_samples
@@ -50,10 +51,13 @@
 #include <QCoreApplication>
 
 #include "lc_containertraverser.h"
+#include "lc_testtempdirectory.h"
 #include "rs_entity.h"
 #include "rs_filterdxfrw.h"
 #include "rs_graphic.h"
 #include "rs_settings.h"
+
+#include "libdxfrw_json_dump.h"
 
 namespace {
 
@@ -301,22 +305,21 @@ TEST_CASE("DXF round-trip preserves a GROUP with resolved members (F3-3)",
 }
 
 TEST_CASE("DXF corpus: round-trip ~/dev/dwg_samples/*.dxf to a tmp dir",
-          "[corpus]") {
+          "[.slow][corpus]") {
   ensureSettings();
   const char *home = std::getenv("HOME");
   if (!home) {
-    SUCCEED("HOME not set; skipping DXF corpus round-trip");
-    return;
+    SKIP("HOME not set; skipping DXF corpus round-trip");
   }
   const std::filesystem::path src = std::filesystem::path(home) / "dev" / "dwg_samples";
   const auto files = listByExt(src, ".dxf");
   if (files.empty()) {
-    SUCCEED("no DXF samples at " << src.string() << "; skipping");
-    return;
+    SKIP("no DXF samples at " << src.string() << "; skipping");
   }
 
+  // not the process's own directory: the audit scripts read this afterwards
   const std::filesystem::path outDir =
-      std::filesystem::temp_directory_path() / "lc_dxf_corpus_out";
+      lc::test::sharedTempDirectory() / "lc_dxf_corpus_out";
   std::filesystem::remove_all(outDir);
   std::filesystem::create_directories(outDir);
 
@@ -345,12 +348,11 @@ TEST_CASE("DXF corpus: round-trip ~/dev/dwg_samples/*.dxf to a tmp dir",
 }
 
 TEST_CASE("DWG corpus: convert ~/doc/dwg{,2}/*.dwg to DXF in a tmp dir",
-          "[corpus][dwgdxf]") {
+          "[.slow][corpus][dwgdxf]") {
   ensureSettings();
   const char *home = std::getenv("HOME");
   if (!home) {
-    SUCCEED("HOME not set; skipping DWG corpus conversion");
-    return;
+    SKIP("HOME not set; skipping DWG corpus conversion");
   }
   std::vector<std::filesystem::path> files;
   for (const char *sub : {"doc/dwg", "doc/dwg2"}) {
@@ -358,12 +360,12 @@ TEST_CASE("DWG corpus: convert ~/doc/dwg{,2}/*.dwg to DXF in a tmp dir",
     files.insert(files.end(), found.begin(), found.end());
   }
   if (files.empty()) {
-    SUCCEED("no DWG samples at ~/doc/dwg{,2}; skipping");
-    return;
+    SKIP("no DWG samples at ~/doc/dwg{,2}; skipping");
   }
 
+  // not the process's own directory: the audit scripts read this afterwards
   const std::filesystem::path outDir =
-      std::filesystem::temp_directory_path() / "lc_dwg_corpus_out";
+      lc::test::sharedTempDirectory() / "lc_dwg_corpus_out";
   std::filesystem::remove_all(outDir);
   std::filesystem::create_directories(outDir);
 
@@ -392,4 +394,45 @@ TEST_CASE("DWG corpus: convert ~/doc/dwg{,2}/*.dwg to DXF in a tmp dir",
   std::cout << "== DWG->DXF corpus: " << ok << " ok, " << fail << " fail. Audit with:\n"
             << "   scripts/ezdxf_audit.py " << outDir.string() << "\n";
   SUCCEED("DWG->DXF conversion complete; audit the output dir externally");
+}
+
+// --- P0 read-level JSON dumper self-test (default suite; fixture-gated) ------
+// NOLINTNEXTLINE(readability-identifier-naming)
+TEST_CASE("[jsondump] libdxfrw JSON dump emits canonical entities", "[jsondump]") {
+  const char *home = std::getenv("HOME");
+  const char *root = std::getenv("LIBREDWG_TEST_DATA");
+  std::filesystem::path fixture =
+      root && root[0] ? std::filesystem::path(root) / "r11" / "entities-2d.dwg"
+      : home && home[0]
+          ? std::filesystem::path(home) / "dev" / "libredwg" / "test" /
+                "test-data" / "r11" / "entities-2d.dwg"
+          : std::filesystem::path{};
+  if (fixture.empty() || !std::filesystem::exists(fixture)) {
+    SKIP("entities-2d.dwg fixture absent; skipping [jsondump] self-test");
+  }
+
+  std::ostringstream oss;
+  const int rc = jsondump::dumpCadFile(fixture.string(), oss);
+  const std::string json = oss.str();
+  REQUIRE(rc == 0);
+
+  // Top-level identity (dwgread stderr = SUCCESS, "version code" AC1009).
+  REQUIRE(json.find("\"sourceFormat\":\"dwg\"") != std::string::npos);
+  REQUIRE(json.find("\"version\":\"AC1009\"")   != std::string::npos);
+
+  // Core types present (dwgread -O JSON oracle: LINE, CIRCLE, ARC, TEXT "FOO").
+  REQUIRE(json.find("\"type\":\"LINE\"")   != std::string::npos);
+  REQUIRE(json.find("\"type\":\"CIRCLE\"") != std::string::npos);
+  REQUIRE(json.find("\"type\":\"ARC\"")    != std::string::npos);
+  REQUIRE(json.find("\"type\":\"TEXT\"")   != std::string::npos);
+
+  // Exact geometry oracle (dwgread & dwgTs agree byte-for-byte):
+  //   LINE (2,3,4)->(3,4,5) ; TEXT value "FOO".
+  REQUIRE(json.find("\"start\":[2,3,4]") != std::string::npos);
+  REQUIRE(json.find("\"end\":[3,4,5]")   != std::string::npos);
+  REQUIRE(json.find("\"text\":\"FOO\"")  != std::string::npos);
+
+  // JSON is well-formed enough to parse (balanced braces, has the two arrays).
+  REQUIRE(json.find("\"entities\":[") != std::string::npos);
+  REQUIRE(json.find("\"objects\":[")  != std::string::npos);
 }

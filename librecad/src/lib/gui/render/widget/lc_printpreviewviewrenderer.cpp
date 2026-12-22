@@ -22,6 +22,8 @@
 
 #include "lc_printpreviewviewrenderer.h"
 
+#include <cmath>
+
 #include "lc_graphicviewport.h"
 #include "rs_graphic.h"
 #include "rs_math.h"
@@ -32,10 +34,10 @@
 
 namespace{
     // fixme - move to nicer settings
-    static const RS_Color printPreviewBorderAndShadowColor = RS_Color(64, 64, 64);
-    static const RS_Color printPreviewBackgroundColor = RS_Color(200, 200, 200);
-    static const RS_Color printPreviewPaperColor = RS_Color(180, 180, 180);
-    static const RS_Color printPreviewPrintAreaColor = RS_Color(255, 255, 255);
+    const auto PRINT_PREVIEW_BORDER_AND_SHADOW_COLOR = RS_Color(64, 64, 64);
+    const auto PRINT_PREVIEW_BACKGROUND_COLOR = RS_Color(200, 200, 200);
+    const auto PRINT_PREVIEW_PAPER_COLOR = RS_Color(180, 180, 180);
+    const auto PRINT_PREVIEW_PRINT_AREA_COLOR = RS_Color(255, 255, 255);
 }
 
 LC_PrintPreviewViewRenderer::LC_PrintPreviewViewRenderer(LC_GraphicViewport *viewport, QPaintDevice* paintDevice)
@@ -43,8 +45,8 @@ LC_PrintPreviewViewRenderer::LC_PrintPreviewViewRenderer(LC_GraphicViewport *vie
 }
 
 void LC_PrintPreviewViewRenderer::doRender() {
-    if (graphic != nullptr){
-        m_paperScale = graphic->getPaperScale();
+    if (m_graphic != nullptr){
+        m_paperScale = m_graphic->getPlotSettings()->getPaperScale();
     }
     else{
         m_paperScale = 1.0;
@@ -68,22 +70,25 @@ void LC_PrintPreviewViewRenderer::drawPaper(RS_Painter *painter) {
         return;
     }
 // draw paper:
-    RS_Vector pinsbase = graphic->getPaperInsertionBase();
-    RS_Vector printAreaSize = graphic->getPrintAreaSize();
+    RS_Vector pinsbase = m_graphic->getPaperInsertionBase();
+    const LC_PlotSettings* ps = m_graphic->getPlotSettings();
+    const RS_Vector printAreaSize = ps->getPrintAreaSize();
 
-    double paperFactorX = painter->toGuiDX(1.0) / m_paperScale;
-    double paperFactorY = painter->toGuiDX(1.0) / m_paperScale;
+    const double paperFactorX = painter->toGuiDX(1.0) / m_paperScale;
+    const double paperFactorY = painter->toGuiDY(1.0) / m_paperScale;
 
     // PR 11 — pull margins from the active LayoutRecord when one is set,
     // otherwise fall back to the document singleton via activeLayoutMargins().
     // Returned values are millimeters; convert to graphic units for the
     // pixel-mapping arithmetic below.
-    const auto previewMm = graphic->activeLayoutMargins();
-    const RS2::Unit previewUnit = graphic->getUnit();
-    int marginLeft = (int) (RS_Units::convert(previewMm[0], RS2::Millimeter, previewUnit) * paperFactorX);
-    int marginTop = (int) (RS_Units::convert(previewMm[1], RS2::Millimeter, previewUnit) * paperFactorY);
-    int marginRight = (int) (RS_Units::convert(previewMm[2], RS2::Millimeter, previewUnit) * paperFactorX);
-    int marginBottom = (int) (RS_Units::convert(previewMm[3], RS2::Millimeter, previewUnit) * paperFactorY);
+    const auto previewMm = m_graphic->activeLayoutMargins();
+    const RS2::Unit previewUnit = m_graphic->getUnit();
+    // Whole pixels as before, but kept as doubles: deep in a zoom these, and
+    // their sums, leave the range of int.
+    const double marginLeft = std::trunc(RS_Units::convert(previewMm[0], RS2::Millimeter, previewUnit) * paperFactorX);
+    const double marginTop = std::trunc(RS_Units::convert(previewMm[1], RS2::Millimeter, previewUnit) * paperFactorY);
+    const double marginRight = std::trunc(RS_Units::convert(previewMm[2], RS2::Millimeter, previewUnit) * paperFactorX);
+    const double marginBottom = std::trunc(RS_Units::convert(previewMm[3], RS2::Millimeter, previewUnit) * paperFactorY);
 
     const RS_Vector &wcsLeftBottomCorner = (RS_Vector(0, 0) - pinsbase) / m_paperScale;
     const RS_Vector &wcsTopBottomCorner = (printAreaSize - pinsbase) / m_paperScale;
@@ -92,55 +97,64 @@ void LC_PrintPreviewViewRenderer::drawPaper(RS_Painter *painter) {
     painter->toGui(wcsLeftBottomCorner, v1x, v1y);
     painter->toGui(wcsTopBottomCorner, v2x, v2y);
 
-    int numX = graphic->getPagesNumHoriz();
-    int numY = graphic->getPagesNumVert();
+    const int numX = ps->getPagesNumHoriz();
+    const int numY = ps->getPagesNumVert();
 
-    int viewWidth = viewport->getWidth();
-    int viewHeight = viewport->getHeight();
+    const int viewWidth = m_viewport->getWidth();
+    const int viewHeight = m_viewport->getHeight();
 
 // --- below we're graphic-agnostic
-    int printAreaW = (int) (v2x - v1x);
-    int printAreaH = (int) (v2y - v1y);
+    const double printAreaW = std::trunc(v2x - v1x);
+    const double printAreaH = std::trunc(v2y - v1y);
 
-    int paperX1 = (int) v1x;
-    int paperY1 = (int) v1y;
+    const double paperX1 = std::trunc(v1x);
+    const double paperY1 = std::trunc(v1y);
 // Don't show margins between neighbor pages.
-    int paperW = printAreaW + marginLeft + marginRight;
-    int paperH = printAreaH - marginTop - marginBottom;
+    const double paperW = printAreaW + marginLeft + marginRight;
+    const double paperH = printAreaH - marginTop - marginBottom;
 
-    painter->setPen(QColor(Qt::gray));
+    painter->setPen(RS_Color(Qt::gray));
+
+// The edges of a rectangle are brought into range, not its size.
+    const auto fillRect = [painter](double x, double y, const double w, const double h, const RS_Color& color) {
+        x = std::trunc(x);
+        y = std::trunc(y);
+        const int x1 = LC_GraphicViewport::toOffset(x);
+        const int y1 = LC_GraphicViewport::toOffset(y);
+        painter->fillRect(x1, y1, LC_GraphicViewport::toOffset(x + w) - x1, LC_GraphicViewport::toOffset(y + h) - y1, color);
+    };
 
 // gray background:
-    painter->fillRect(0, 0, viewWidth, viewHeight,printPreviewBackgroundColor);
+    painter->fillRect(0, 0, viewWidth, viewHeight,PRINT_PREVIEW_BACKGROUND_COLOR);
 
 // shadow:
-    painter->fillRect(paperX1 + 6, paperY1 + 6, paperW, paperH,printPreviewBorderAndShadowColor);
+    fillRect(paperX1 + 6, paperY1 + 6, paperW, paperH,PRINT_PREVIEW_BORDER_AND_SHADOW_COLOR);
 
 // border:
-    painter->fillRect(paperX1, paperY1, paperW, paperH,printPreviewBorderAndShadowColor);
+    fillRect(paperX1, paperY1, paperW, paperH,PRINT_PREVIEW_BORDER_AND_SHADOW_COLOR);
 
 // paper:
-    painter->fillRect(paperX1 + 1, paperY1 - 1, paperW - 2, paperH + 2,printPreviewPaperColor);
+    fillRect(paperX1 + 1, paperY1 - 1, paperW - 2, paperH + 2,PRINT_PREVIEW_PAPER_COLOR);
 
 // print area:
-    painter->fillRect(paperX1 + 1 + marginLeft, paperY1 - 1 - marginBottom,
-                      printAreaW - 2, printAreaH + 2,
-                      printPreviewPrintAreaColor);
+    fillRect(paperX1 + 1 + marginLeft, paperY1 - 1 - marginBottom,
+             printAreaW - 2, printAreaH + 2,
+             PRINT_PREVIEW_PRINT_AREA_COLOR);
 
 // don't paint boundaries if zoom is to small
-    if (qMin(std::abs(printAreaW / numX), std::abs(printAreaH / numY)) > 2) {
+    if (qMin(std::abs(printAreaW) / numX, std::abs(printAreaH) / numY) >= 3) {
 // boundaries between pages:
         for (int pX = 1; pX < numX; pX++) {
-            double offset = ((double) printAreaW * pX) / numX;
-            painter->fillRect(paperX1 + marginLeft + offset, paperY1,
-                              1, paperH,
-                              printPreviewBorderAndShadowColor);
+            const double offset = printAreaW * pX / numX;
+            fillRect(paperX1 + marginLeft + offset, paperY1,
+                     1, paperH,
+                     PRINT_PREVIEW_BORDER_AND_SHADOW_COLOR);
         }
         for (int pY = 1; pY < numY; pY++) {
-            double offset = ((double) printAreaH * pY) / numY;
-            painter->fillRect(paperX1, paperY1 - marginBottom + offset,
-                              paperW, 1,
-                              printPreviewBorderAndShadowColor);
+            const double offset = printAreaH * pY / numY;
+            fillRect(paperX1, paperY1 - marginBottom + offset,
+                     paperW, 1,
+                     PRINT_PREVIEW_BORDER_AND_SHADOW_COLOR);
         }
     }
 
@@ -167,14 +181,14 @@ void LC_PrintPreviewViewRenderer::drawPaper(RS_Painter *painter) {
 void LC_PrintPreviewViewRenderer::renderEntity(RS_Painter *painter, RS_Entity *e) {
     // fixme - sand - ucs - is it really necessary for print preview??????
     // check for selected entity drawing
-    if (/*!e->isContainer() && */(e->getFlag(RS2::FlagSelected) != painter->shouldDrawSelected())) {
+    if (/*!e->isContainer() && */e->getFlag(RS2::FlagSelected) != painter->shouldDrawSelected()) {
         return;
     }
 #ifdef DEBUG_RENDERING
     isVisibleTimer.start();
 #endif
     // entity is not visible:
-    bool visible = e->isVisible();
+    const bool visible = e->isVisible();
 #ifdef DEBUG_RENDERING
     isVisibleTime += isVisibleTimer.nsecsElapsed();
 #endif
@@ -185,13 +199,14 @@ void LC_PrintPreviewViewRenderer::renderEntity(RS_Painter *painter, RS_Entity *e
 #ifdef DEBUG_RENDERING
     isConstructionTimer.start();
 #endif
-    bool constructionEntity = e->isConstruction();
+    const bool constructionEntity = e->isConstruction();
 #ifdef DEBUG_RENDERING
     isConstructionTime += isConstructionTimer.nsecsElapsed();
 #endif
 
-    if (!e->isPrint() || constructionEntity)
+    if (!e->isPrint() || constructionEntity) {
         return;
+    }
 
     if (isOutsideOfBoundingClipRect(e, constructionEntity)) {
         return;
@@ -208,12 +223,15 @@ void LC_PrintPreviewViewRenderer::setPenForPrintingEntity(RS_Painter *painter, R
 #endif
     // Getting pen from entity (or layer)
     RS_Pen pen = e->getPenResolved();
-    RS_Pen originalPen = pen;
 
     double patternOffset = painter->currentDashOffset();
-    if (lastPaintEntityPen.isSameAs(pen, patternOffset)) {
+    // A named and an unnamed pen of one enum may draw different dashes.
+    if (m_lastPaintEntityPen.isSameAs(pen, patternOffset, m_lastPaintedPattern) &&
+        m_lastPaintEntityPen.hasLineTypeName() == pen.hasLineTypeName()) {
         return;
     }
+    m_lastPaintEntityPen.updateBy(pen);
+    m_lastPaintEntityPen.setDashOffset(patternOffset);
     // Avoid negative widths
     double width = pen.getWidth();
 //    int w = std::max(static_cast<int>(pen.getWidth()), 0);
@@ -224,18 +242,14 @@ void LC_PrintPreviewViewRenderer::setPenForPrintingEntity(RS_Painter *painter, R
 // bug# 3437941
 // ------------------------------------------------------------
 
-    if (pen.getAlpha() == 1.0) {
+    if (pen.isFullyOpaque()) {
         if (width >0) {
             double wf = 1.0; // Width factor.
 
-            if (m_paperScale > RS_TOLERANCE) {
-                if (m_scaleLineWidth) {
-                    wf = defaultWidthFactor;
-                } else {
-                    wf = 1.0 / m_paperScale;
-                }
+            if (m_paperScale > RS_TOLERANCE && !m_scaleLineWidth) {
+                wf = 1.0 / m_paperScale;
             }
-            double screenWidth = painter->toGuiDX(width * unitFactor100 * wf);
+            double screenWidth = painter->toGuiDX(width * m_unitFactor100 * wf);
 
             /*// prevent drawing with 1-width which is slow:
             if (RS_Math::round(pen.getScreenWidth()) == 1) {
@@ -260,25 +274,22 @@ void LC_PrintPreviewViewRenderer::setPenForPrintingEntity(RS_Painter *painter, R
     }
 
     RS_Color penColor = pen.getColor();
-    if (penColor.isEqualIgnoringFlags(printPreviewPrintAreaColor) ||
-        (penColor.toIntColor() == RS_Color::Black && penColor.colorDistance(printPreviewPrintAreaColor) < RS_Color::MinColorDistance)) {
+    if (penColor.isEqualIgnoringFlags(PRINT_PREVIEW_PRINT_AREA_COLOR) ||
+        (penColor.toIntColor() == RS_Color::Black && penColor.colorDistance(PRINT_PREVIEW_PRINT_AREA_COLOR) < RS_Color::MinColorDistance)) {
         pen.setColor(m_colorForeground);
     }
 
-    if (pen.getLineType() != RS2::SolidLine){
-        pen.setDashOffset(patternOffset * defaultWidthFactor);
-    }
+    pen.setDashOffset(patternOffset);
 
     if (e->getFlag(RS2::FlagTransparent) ) {
         pen.setColor(m_colorBackground);
     }
 
-    // we store original pen as last painted, not resolved one - since original pen lead to resulting resolved and may be used by the next entity
-    lastPaintEntityPen.updateBy(originalPen);
     painter->setPen(pen);
 #ifdef DEBUG_RENDERING
     setPenTime += setPenTimer.nsecsElapsed();
 #endif
+    m_lastPaintedPattern = painter->penHasDashPattern();
 }
 
 void LC_PrintPreviewViewRenderer::setupPainter(RS_Painter *painter)  {
@@ -302,7 +313,7 @@ void LC_PrintPreviewViewRenderer::setupPainter(RS_Painter *painter)  {
     painter->disableUCS();
 }
 
-void LC_PrintPreviewViewRenderer::setDrawingMode(RS2::DrawingMode mode){
+void LC_PrintPreviewViewRenderer::setDrawingMode(const RS2::DrawingMode mode){
     m_drawingMode = mode;
-    viewport->notifyChanged();
+    m_viewport->notifyChanged();
 }

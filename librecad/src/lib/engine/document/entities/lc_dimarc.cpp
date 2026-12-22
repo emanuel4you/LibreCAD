@@ -23,6 +23,7 @@
 **********************************************************************/
 
 #include "lc_dimarc.h"
+
 #include <iostream>
 
 #include "lc_rect.h"
@@ -33,7 +34,7 @@
 #include "rs_solid.h"
 #include "rs_units.h"
 
-namespace{
+namespace {
     // trunc a floating point to multiplier of the giving unitLength
     void truncF(double& length, double unitLength) {
         length -= std::fmod(length, unitLength);
@@ -71,7 +72,7 @@ LC_DimArcData::LC_DimArcData(double input_radius,
     startAngle(input_startAngle) {
 }
 
-LC_DimArc::LC_DimArc(const LC_DimArc& other): RS_Dimension(other), m_dimArcData{other.m_dimArcData} {
+LC_DimArc::LC_DimArc(const LC_DimArc& other) : RS_Dimension(other), m_dimArcData{other.m_dimArcData} {
 }
 
 LC_DimArc::LC_DimArc(RS_EntityContainer* parent,
@@ -87,6 +88,13 @@ RS_Entity* LC_DimArc::clone() const {
     return clone;
 }
 
+std::optional<double> LC_DimArc::getMeasuredValue() const {
+    if (!validMeasurementPoint(m_dimArcData.centre) || !std::isfinite(m_dimArcData.radius) || m_dimArcData.radius < 0.0 ||
+        !std::isfinite(m_dimArcData.arcLength) || m_dimArcData.arcLength < 0.0 ||
+        !validMeasurementPoint(m_dimArcData.startAngle) || !validMeasurementPoint(m_dimArcData.endAngle)) return std::nullopt;
+    return m_dimArcData.arcLength;
+}
+
 QString LC_DimArc::getMeasuredLabel() {
     RS_Graphic* currentGraphic = getGraphic();
 
@@ -99,7 +107,7 @@ QString LC_DimArc::getMeasuredLabel() {
 
         RS2::LinearFormat format = currentGraphic->convertLinearFormatDXF2LC(dimlunit);
 
-        measuredLabel = RS_Units::formatLinear(m_dimArcData.arcLength, getGraphicUnit(), format, dimdec);
+        measuredLabel = RS_Units::formatLinear(m_dimArcData.arcLength, getGraphicUnit(), format, dimdec, false, dimzin);
 
         if (format == RS2::Decimal) measuredLabel = stripZerosLinear(measuredLabel, dimzin);
 
@@ -114,17 +122,13 @@ QString LC_DimArc::getMeasuredLabel() {
     return measuredLabel;
 }
 
-void LC_DimArc::arrow(const RS_Vector& point,
-                      const double angle,
-                      const double direction,
-                      const RS_Pen& pen) {
+void LC_DimArc::arrow(const RS_Vector& point, const double angle, const double direction, const RS_Pen& pen) {
     if ((getTickSize() * getGeneralScale()) < 0.01) {
         double endAngle{0.0};
 
         if (m_dimArcData.radius > RS_TOLERANCE_ANGLE) endAngle = getArrowSize() / m_dimArcData.radius;
 
-        const RS_Vector arrowEnd = RS_Vector::polar(m_dimArcData.radius, angle + std::copysign(endAngle, direction))
-            + m_dimArcData.centre;
+        const RS_Vector arrowEnd = RS_Vector::polar(m_dimArcData.radius, angle + std::copysign(endAngle, direction)) + m_dimArcData.centre;
 
         const double arrowAngle{arrowEnd.angleTo(point)};
 
@@ -155,7 +159,7 @@ void LC_DimArc::doUpdateDim() {
 
     clear();
 
-    if (isUndone()) return;
+    if (isDeleted()) return;
 
     if (!m_dimArcData.centre.valid) return;
 
@@ -179,14 +183,12 @@ void LC_DimArc::doUpdateDim() {
         extLine1 = nullptr;
     }
 
-    RS_Arc* refArc{
-        new RS_Arc(this,RS_ArcData(m_dimArcData.centre,
-                              m_dimArcData.radius,
-                              m_dimArcData.startAngle.angle(),
-                              m_dimArcData.endAngle.angle(),
-                              false)
-            )
-    };
+    // Only places the text, at its middle point; not a part of the dimension.
+    const RS_Arc refArc{RS_ArcData(m_dimArcData.centre,
+                                   m_dimArcData.radius,
+                                   m_dimArcData.startAngle.angle(),
+                                   m_dimArcData.endAngle.angle(),
+                                   false)};
 
     if (!m_dimArcData.isPartial)
         arrow(arrowStartPoint, m_dimArcData.startAngle.angle(), +1.0, pen);
@@ -194,7 +196,7 @@ void LC_DimArc::doUpdateDim() {
 
     double textAngle{0.0};
 
-    RS_Vector textPos{refArc->getMiddlePoint()};
+    RS_Vector textPos{refArc.getMiddlePoint()};
 
     const double textAngle_preliminary{std::trunc((textPos.angleTo(m_dimArcData.centre) - M_PI) * 1.0E+10) * 1.0E-10};
 
@@ -203,12 +205,10 @@ void LC_DimArc::doUpdateDim() {
 
         constexpr double deg360{M_PI * 2.0};
 
-        constexpr double degTolerance{1.0E-3};
-
         /* With regards to Quadrants #1 and #2 */
-        if (((textAngle_preliminary >= -degTolerance) && (textAngle_preliminary <= (M_PI + degTolerance)))
-            || ((textAngle_preliminary <= -(M_PI - degTolerance)) && (textAngle_preliminary >= -(deg360 +
-                degTolerance)))) {
+        if (((textAngle_preliminary >= -g_dimTextQuadrantTolerance) && (textAngle_preliminary <= (M_PI + g_dimTextQuadrantTolerance)))
+            || ((textAngle_preliminary <= -(M_PI - g_dimTextQuadrantTolerance)) && (textAngle_preliminary >= -(deg360 +
+                g_dimTextQuadrantTolerance)))) {
             textPosOffset.setPolar(getDimensionLineGap() * getGeneralScale(), textAngle_preliminary);
             textAngle = textAngle_preliminary + M_PI + M_PI_2;
         }
@@ -233,24 +233,15 @@ void LC_DimArc::doUpdateDim() {
 
     RS_MTextData textData
     {
-        RS_MTextData(textPos,
-                     getTextHeight() * getGeneralScale(),
-                     30.0,
-                     RS_MTextData::VABottom,
-                     RS_MTextData::HACenter,
-                     RS_MTextData::LeftToRight,
-                     RS_MTextData::Exact,
-                     1.0,
-                     dimLabel,
-                     QString("unicode"),
-                     textAngle)
+        RS_MTextData(textPos, getTextHeight() * getGeneralScale(), 30.0, RS_MTextData::VABottom, RS_MTextData::HACenter,
+                     RS_MTextData::LeftToRight, RS_MTextData::Exact, 1.0, dimLabel, QString("unicode"), textAngle)
     };
 
-    auto text = std::make_unique<RS_MText>(this, textData);
+    auto* text = new RS_MText(this, textData);
 
     text->setPen(RS_Pen(getTextColor(), RS2::WidthByBlock, RS2::SolidLine));
     text->setLayer(nullptr);
-    addEntity(text.get());
+    addEntity(text);
 
     double halfWidth_plusGap = (text->getUsedTextWidth() / 2.0) + getDimensionLineGap() * getGeneralScale();
     double halfHeight_plusGap = (getTextHeight() / 2.0) + getDimensionLineGap() * getGeneralScale();
@@ -258,8 +249,7 @@ void LC_DimArc::doUpdateDim() {
     text->move(-RS_Vector::polar(getTextHeight() / 2.0, textAngle + M_PI_2));
 
     /* Text rectangle's corners : top left, top right, bottom right, bottom left. */
-    RS_Vector textRectCorners[4] =
-    {
+    RS_Vector textRectCorners[4] = {
         RS_Vector(false),
         RS_Vector(textPos + RS_Vector(+halfWidth_plusGap, +halfHeight_plusGap)),
         RS_Vector(false),
@@ -279,15 +269,12 @@ void LC_DimArc::doUpdateDim() {
         truncF(corner, 1.0E-4);
         textRectRotated = textRectRotated.merge(corner);
     }
-    text.release();
 
     if (RS_DEBUG->getLevel() == RS_Debug::D_INFORMATIONAL) {
-        std::cout << std::endl
-            << " LC_DimArc::updateEntity: Text position / angle : " << textPos << " / " << text->getAngle()
-            << std::endl;
+        std::cout << std::endl << " LC_DimArc::updateEntity: Text position / angle : " << textPos << " / " << text->getAngle() << std::endl;
 
         std::cout << std::endl
-            << " LC_DimArc::updateEntity: Reference arc middle point : " << refArc->getMiddlePoint()
+            << " LC_DimArc::updateEntity: Reference arc middle point : " << refArc.getMiddlePoint()
             << std::endl;
 
         std::cout << std::endl
@@ -308,18 +295,16 @@ void LC_DimArc::doUpdateDim() {
 
     //TODO: the current algorithm to find dimArc1/dimArc2 angles could be
     // costly.
-    constexpr double deltaOffset{1.0E-2};
-
     while (!textRectRotated.inArea(dimArc1->getEndpoint())
         && (dimArc1->getAngle2() < RS_MAXDOUBLE)
         && (dimArc1->getAngle2() > RS_MINDOUBLE)) {
-        dimArc1->setAngle2(dimArc1->getAngle2() + deltaOffset);
+        dimArc1->setAngle2(dimArc1->getAngle2() + g_dimArcTextStep);
     }
 
     while (!textRectRotated.inArea(dimArc2->getStartpoint())
         && (dimArc2->getAngle1() < RS_MAXDOUBLE)
         && (dimArc2->getAngle1() > RS_MINDOUBLE)) {
-        dimArc2->setAngle1(dimArc2->getAngle1() - deltaOffset);
+        dimArc2->setAngle1(dimArc2->getAngle1() - g_dimArcTextStep);
     }
 
     dimArc1->setPen(pen);
@@ -395,15 +380,13 @@ void LC_DimArc::rotate(const RS_Vector& center, const RS_Vector& angleVector) {
 }
 
 void LC_DimArc::scale(const RS_Vector& center, const RS_Vector& factor) {
-    const double adjustedFactor = factor.x < factor.y
-                                      ? factor.x
-                                      : factor.y;
+    const double adjustedFactor = factor.x < factor.y ? factor.x : factor.y;
 
     const RS_Vector adjustedFactorVector(adjustedFactor, adjustedFactor);
-
     RS_Dimension::scale(center, adjustedFactorVector);
     m_dimArcData.centre.scale(center, adjustedFactorVector);
     m_dimArcData.radius *= adjustedFactor;
+    m_dimArcData.arcLength *= std::abs(adjustedFactor);
     if (m_dimArcData.leaderPt1.valid) m_dimArcData.leaderPt1.scale(center, adjustedFactorVector);
     if (m_dimArcData.leaderPt2.valid) m_dimArcData.leaderPt2.scale(center, adjustedFactorVector);
     update();
@@ -454,7 +437,6 @@ void LC_DimArc::calcDimension() {
     dimArc2 = new RS_Arc(this, RS_ArcData(m_dimArcData.centre, m_dimArcData.radius, endAngle, endAngle, false));
 
     RS_Vector entityStartPoint = truncateVector(m_dimGenericData.definitionPoint);
-
     const double entityRadius = m_dimArcData.centre.distanceTo(entityStartPoint);
 
     RS_Vector entityEndPoint = truncateVector(m_dimArcData.centre
@@ -479,13 +461,10 @@ void LC_DimArc::calcDimension() {
 
     /* RS_DEBUG->setLevel(RS_Debug::D_INFORMATIONAL); */
 
-    RS_DEBUG->print(RS_Debug::D_INFORMATIONAL,
-                    "\n LC_DimArc::calcDimension: Start / end angles : %lf / %lf\n",
-                    startAngle, endAngle);
+    RS_DEBUG->print(RS_Debug::D_INFORMATIONAL, "\n LC_DimArc::calcDimension: Start / end angles : %lf / %lf\n", startAngle, endAngle);
 
-    RS_DEBUG->print(RS_Debug::D_INFORMATIONAL,
-                    "\n LC_DimArc::calcDimension: Dimension / entity radii : %lf / %lf\n",
-                    m_dimArcData.radius, entityRadius);
+    RS_DEBUG->print(RS_Debug::D_INFORMATIONAL, "\n LC_DimArc::calcDimension: Dimension / entity radii : %lf / %lf\n", m_dimArcData.radius,
+                    entityRadius);
 
     if (RS_DEBUG->getLevel() == RS_Debug::D_INFORMATIONAL) {
         std::cout << std::endl

@@ -41,6 +41,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "drw_base.h"
@@ -284,6 +285,40 @@ TEST_CASE("DRW_Header::encodeDwg round-trips coord vars and the CEPSNTYPE=3 bran
     REQUIRE(i32(dst, "INSUNITS")  == 4);
 }
 
+TEST_CASE("DRW_Header::encodeDwg round-trips TDCREATE/TDUPDATE/TDINDWG/TDUSRTIMER as canonical julian day.fraction",
+          "[dwg-write][header-encode][datetime]") {
+    DRW_Header src;
+
+    // Pick four distinct julian-day timestamps with sub-second resolution.
+    // Encoding must preserve them to a millisecond (1/86_400_000 of a day).
+    // These cover (a) noon (msec = 43_200_000), (b) midnight, (c) 1ms past
+    // midnight (smallest non-zero msec), (d) one second before next day.
+    constexpr double kMsecPerDay = 86400000.0;
+    constexpr double kEpsilon = 1.0 / kMsecPerDay + 1e-12;
+    const double tdcreate = 2451545.0 + 43200000.0 / kMsecPerDay;       // J2000 noon UT
+    const double tdupdate = 2460000.0;                                  // pure midnight
+    const double tdindwg  = 2459999.0 + 1.0 / kMsecPerDay;              // 1 ms past midnight
+    const double tdusr    = 2460001.0 + (kMsecPerDay - 1000.0) / kMsecPerDay; // 23:59:59.000
+
+    src.addDouble("TDCREATE",   tdcreate, 40);
+    src.addDouble("TDUPDATE",   tdupdate, 40);
+    src.addDouble("TDINDWG",    tdindwg,  40);
+    src.addDouble("TDUSRTIMER", tdusr,    40);
+
+    auto bytes = encodeWithSizePrefix(src);
+
+    dwgBuffer r(bytes.data(), bytes.size());
+    DRW_Header dst;
+    REQUIRE(DrwHeaderEncodeTestAccess::parse(dst, DRW::AC1015, &r, &r));
+
+    // The round-trip is millisecond-quantised (the on-wire format is two
+    // BLs = day+msec), so allow at most 1ms of slack.
+    REQUIRE(std::abs(dbl(dst, "TDCREATE")   - tdcreate) < kEpsilon);
+    REQUIRE(std::abs(dbl(dst, "TDUPDATE")   - tdupdate) < kEpsilon);
+    REQUIRE(std::abs(dbl(dst, "TDINDWG")    - tdindwg)  < kEpsilon);
+    REQUIRE(std::abs(dbl(dst, "TDUSRTIMER") - tdusr)    < kEpsilon);
+}
+
 namespace {
 
 /// Capturing iface for the fixture-replay test: copies the parsed
@@ -392,10 +427,10 @@ std::uint32_t leU32(const std::vector<std::uint8_t>& b, size_t off) {
 TEST_CASE("DRW_Header::encodeDwg replays a real fixture header round-trip",
           "[.dwg_header_fixture_replay]") {
     const char* home = std::getenv("HOME");
-    if (home == nullptr) { SUCCEED("HOME not set"); return; }
+    if (home == nullptr) { SKIP("HOME not set"); return; }
     const std::string path = std::string(home) + "/doc/dwg2/Patterns-art-block.dwg";
     if (!std::filesystem::is_regular_file(path)) {
-        SUCCEED("~/doc/dwg2/Patterns-art-block.dwg not found"); return;
+        SKIP("~/doc/dwg2/Patterns-art-block.dwg not found"); return;
     }
 
     // Slurp the file for the section locator + original HEADER body.
@@ -583,4 +618,50 @@ TEST_CASE("DRW_Header::encodeDwg resolves $-prefixed (DXF-style) header keys",
     REQUIRE(dbl(dst, "LTSCALE") == 4.25);
     REQUIRE(i32(dst, "LUNITS")  == 4);
     REQUIRE(i32(dst, "LUPREC")  == 6);
+}
+
+TEST_CASE("DRW_Header copy and move preserve owned variants and DWG state",
+          "[dwg-read][header][ownership]") {
+    DRW_Header source;
+    source.addDouble("LTSCALE", 4.25, 40);
+    source.vars.emplace("NULL-VARIANT", nullptr);
+    source.addCustomVar("CUSTOM", "value");
+    HA::linetypeCtrl(source) = 0x11;
+    HA::blockCtrl(source) = 0x22;
+    HA::handSeed(source) = 0x33;
+
+    DRW_Header copy(source);
+    REQUIRE(copy.vars.at("LTSCALE") != source.vars.at("LTSCALE"));
+    REQUIRE(copy.vars.at("LTSCALE")->content.d == 4.25);
+    REQUIRE(copy.vars.at("NULL-VARIANT") == nullptr);
+    REQUIRE(copy.customVars.at("CUSTOM") != source.customVars.at("CUSTOM"));
+    REQUIRE(*copy.customVars.at("CUSTOM")->content.s == "value");
+    REQUIRE(HA::linetypeCtrl(copy) == 0x11u);
+    REQUIRE(HA::blockCtrl(copy) == 0x22u);
+    REQUIRE(HA::handSeed(copy) == 0x33u);
+
+    DRW_Header assigned;
+    assigned.addInt("OLD", 1, 70);
+    assigned = source;
+    REQUIRE(assigned.vars.find("OLD") == assigned.vars.end());
+    REQUIRE(assigned.vars.at("LTSCALE") != source.vars.at("LTSCALE"));
+    REQUIRE(assigned.vars.at("NULL-VARIANT") == nullptr);
+    REQUIRE(HA::handSeed(assigned) == 0x33u);
+
+    DRW_Header moved(std::move(copy));
+    REQUIRE(moved.vars.at("LTSCALE")->content.d == 4.25);
+    REQUIRE(moved.customVars.at("CUSTOM") != nullptr);
+    REQUIRE(copy.vars.empty());
+    REQUIRE(copy.customVars.empty());
+
+    auto truncatedBytes = encodeWithSizePrefix(source);
+    REQUIRE(truncatedBytes.size() > 1u);
+    truncatedBytes.pop_back();
+    dwgBuffer truncated(truncatedBytes.data(), truncatedBytes.size());
+    DRW_Header failed;
+    failed.addInt("OLD", 1, 70);
+    CHECK_FALSE(DrwHeaderEncodeTestAccess::parse(
+        failed, DRW::AC1015, &truncated, &truncated));
+    CHECK(failed.vars.empty());
+    CHECK(failed.customVars.empty());
 }

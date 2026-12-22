@@ -26,113 +26,180 @@
 #ifndef QG_DLGOPTIONSDRAWING_H
 #define QG_DLGOPTIONSDRAWING_H
 
-#include "ui_qg_dlgoptionsdrawing.h"
+#include <QByteArray>
+#include <QHash>
+#include <QSet>
+#include <QString>
+
+#include <vector>
+
 #include "lc_dialog.h"
 #include "lc_dimstylepreviewgraphicview.h"
-#include "lc_dimstyleslistmodel.h"
+#include "lc_linfile.h"
+#include "lc_linetype.h"
+#include "ui_qg_dlgoptionsdrawing.h"
 
 class LC_DimStyleTreeModel;
+class QTreeWidgetItem;
 class RS_Graphic;
 class RS_Vector;
 
-class QG_DlgOptionsDrawing : public LC_Dialog, public Ui::QG_DlgOptionsDrawing{
+class QG_DlgOptionsDrawing : public LC_Dialog, public Ui::QG_DlgOptionsDrawing {
     Q_OBJECT
 public:
     void connectPointsTab();
     void _to_remove_ConnectLegacyDimsTab();
+    /// The index of the Line Types tab once the constructor has removed the legacy
+    /// Dimensions tab, for actions that open the dialog on it.
+    static constexpr int kLineTypesTabIndex = 4;
+    /// The index of the Dimensions tab once the constructor has removed the legacy
+    /// Dimensions tab, for actions that open the dialog on it.
+    static constexpr int kDimensionsTabIndex = 3;
     explicit QG_DlgOptionsDrawing(QWidget* parent = nullptr);
-	~QG_DlgOptionsDrawing() override;
-    void showInitialTab(int tabIndex);
-    void setGraphic( RS_Graphic * g );
+    ~QG_DlgOptionsDrawing() override;
+    void showInitialTab(int tabIndex) const;
+    void setGraphic(RS_Graphic* g);
+    /// Reads a line type file; false when the file cannot be opened.
+    static bool readLineTypeFile(const QString& path, QByteArray& data);
+    /// Writes exportable entries; leaves the file untouched if there are none.
+    /// Returns false when the file cannot be written.
+    static bool writeLineTypeFile(const QString& path,
+                                  const std::vector<LC_LineType>& entries,
+                                  std::vector<LC_LinFile::Issue>* issues);
+    /// The drawing's own line types, with pending removals, renames and definitions applied.
+    std::vector<LC_LineType> drawingLineTypes() const;
+    /// Whether the definition still contains archived text or shape segments.
+    bool drawingLineTypeHasComplexElements(const LC_LineType& entry) const;
+    /// Stages new entries and replacements, with patterns expressed in the unit currently
+    /// selected; the latest wins.
+    void loadLineTypeEntries(const std::vector<LC_LineType>& entries, bool descriptionOnly = false);
+    /// Drops a pending new entry or marks a table entry for removal.
+    bool removeLineType(const QString& name);
+    /// Renames a pending new entry or marks a table entry for renaming.
+    bool renameLineType(const QString& oldName, const QString& newName, QString* error);
+    /// Whether entries wait for OK to join the drawing.
+    bool hasPendingLineTypes() const;
     static void fillLinearUnitsCombobox(QComboBox* combobox);
     static void fillAngleUnitsCombobox(QComboBox* combobox);
     static void updateLengthPrecisionCombobox(RS2::LinearFormat unit, QComboBox* p);
     static void updateAnglePrecisionCombobox(RS2::AngleFormat format, QComboBox* p);
-    static RS2::AngleFormat angleFormatFromUI(int current_index);
+    static RS2::AngleFormat angleFormatFromUI(int currentIndex);
     static RS2::LinearFormat linearFormatFromUI(int currentIndex);
-protected slots:
+protected
+    slots :
     void languageChange();
     void validate();
-    void updateLengthPrecision();
-    void updateAnglePrecision();
-    void updateUnitsPreview();
-    void updatePaperSize();
+    void updateLengthPrecision() const;
+    void updateAnglePrecision() const;
+    void updateUnitsPreview() const;
+    void updatePaperSize() const;
+    void updatePaperUnit();
     void updateUnitLabels();
-    void updateDimLengthPrecision();
-    void updateDimAnglePrecision();
-    void updatePaperPreview();
-    void onTabCurrentChanged(int index);
-    void on_cbGridOn_toggled(bool checked);
-	void onLandscapeToggled(bool checked);
-    void onDimFxLonToggled(bool checked);
+    void updateDimLengthPrecision() const;
+    void updateDimAnglePrecision() const;
+    void updatePaperPreview() const;
+    void onTabCurrentChanged(int index) const;
+    void on_cbGridOn_toggled(bool checked) const;
+    void onLandscapeToggled(bool checked);
+    void onDimFxLonToggled(bool checked) const;
     void onRelSizeToggled(bool checked);
-    void disableXSpacing(bool checked);
-    void enableXSpacing(bool checked);
+    void disableXSpacing(bool checked) const;
+    void enableXSpacing(bool checked) const;
 
     void onDimStyleNew(bool checked);
-    void expandStylesTree();
-    void onDimStyleEdit(bool checked=false);
+    void expandStylesTree() const;
+    void onDimStyleEdit(bool checked = false);
     void onDimStyleRename(bool checked);
     void onDimStyleRemove(bool checked);
     void onDimStyleExport(bool checked);
     void onDimStyleImport(bool checked);
-    void updateActiveStyleLabel(LC_DimStyleTreeModel* model);
+    void updateActiveStyleLabel(const LC_DimStyleTreeModel* model) const;
     void onDimStyleSetDefault(bool checked);
-    void updateActionButtons(LC_DimStyleItem* item);
-    void onDimCurrentChanged(const QModelIndex &current, const QModelIndex &previous);
+    void updateActionButtons(const LC_DimStyleItem* item) const;
+    void onDimCurrentChanged(const QModelIndex& current, const QModelIndex& previous);
 
-    void onDimStylesListMenuRequested(const QPoint &pos);
+    void onDimStylesListMenuRequested(const QPoint& pos);
     void onDimStyleDoubleClick();
 
     void onCustomVariableAdd(bool checked);
     void onCustomVariableDelete(bool checked);
-
     void reject() override;
 protected:
-    void setupPointsTab();
-    void setupSplinesTab();
-    void setupGridTab();
+    void setupPointsTab() const;
+    void setupSplinesTab() const;
+    void setupGridTab() const;
     void setupPaperTab();
-    void setupMetaTab();
-    void setupUserREditor(QLineEdit* edit, const QString &key);
-    void setupUserTab();
-    void _toRemoveSetupLegacyDimsTab(RS2::LinearFormat& linearFormat, int lunits, int luprec, int aunits, int auprec);
-    LC_DimStyleTreeModel* getDimStylesModel();
-    void doCreateDimStyle(const QString &newStyleName, LC_DimStyleTreeModel* model, LC_DimStyleItem* styleItemBasedOn, RS2::EntityType newDimType);
+    void setupMetaTab() const;
+    void setupUserREditor(QLineEdit* edit, const QString& key) const;
+    void setupUserTab() const;
+    void _toRemoveSetupLegacyDimsTab(RS2::LinearFormat& linearFormat, int lunits, int luprec, int aunits, int auprec) const;
+    LC_DimStyleTreeModel* getDimStylesModel() const;
+    void doCreateDimStyle(const QString& newStyleName, LC_DimStyleTreeModel* model, const LC_DimStyleItem* styleItemBasedOn,
+                          RS2::EntityType newDimType);
     void connectPaperTab();
     void connectUnitTab();
     void connectGridTab();
     void connectUserVarsTab();
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
-    void updateLPtSzUnits();
-    QString askForUniqueDimStyleName(const QString &caption, const QString& prompt, const QString &defaultText);
+    void updateLPtSzUnits() const;
+    QString askForUniqueDimStyleName(const QString& caption, const QString& prompt, const QString& defaultText);
     void updateDimStylePreview(LC_DimStyle* dimStyle, LC_DimStyleTreeModel* model) const;
+
 private:
     std::unique_ptr<QStringList> m_listPrec1;
-    RS_Graphic* m_graphic {nullptr};
-    QGraphicsScene* m_paperScene {nullptr};
+    RS_Graphic* m_graphic{nullptr};
+    // the unit of the paper size and margins on the Paper tab
+    RS2::Unit m_paperUnit{RS2::None};
+    QGraphicsScene* m_paperScene{nullptr};
     std::unique_ptr<RS_Vector> m_spacing;
-    LC_DimStylePreviewGraphicView* m_previewView {nullptr};
+    LC_DimStylePreviewGraphicView* m_previewView{nullptr};
     bool m_hasImportantModificationsToAskOnCancel = false;
+    struct PendingLineType {
+        LC_LineType entry;
+        RS2::Unit unit;
+        // Whether the entry was chosen over a definition the drawing had.
+        bool replaces;
+        bool descriptionOnly = false;
+    };
+    std::vector<PendingLineType> m_pendingLineTypes;
+    QSet<QString> m_usedKeys;
+    QSet<QString> m_pendingRemovals;
+    QHash<QString, QString> m_pendingRenames;
+    QSet<QString> m_pendingNewKeys;
 
     void init();
-    void prepareDimStyleItems(QList<LC_DimStyleItem*> &items);
-    void collectStylesUsage(QMap<QString, int>& map);
+    void loadLineTypesFromFile();
+    void exportLineTypes();
+    void updateExportEnabled() const;
+    void removeCurrentLineType();
+    void renameCurrentLineType();
+    void updateRowActions() const;
+    void newLineType();
+    void editLineType(const QTreeWidgetItem* item);
+    void updateEditEnabled() const;
+    bool isEditableItem(const QTreeWidgetItem* item) const;
+    bool isUnusedDrawingItem(const QTreeWidgetItem* item) const;
+    QString tableKeyForDisplayed(const QString& name) const;
+    QString nameError(const QString& name, const QString& oldKey) const;
+    int pendingIndex(const QString& name) const;
+    RS2::Unit selectedDrawingUnit() const;
+    std::vector<LC_LineType> pendingLineTypesInUnit(RS2::Unit unit) const;
+    void prepareDimStyleItems(QList<LC_DimStyleItem*>& items) const;
+    void collectStylesUsage(QMap<QString, int>& map) const;
     void setupDimStylesTab();
-    void setupVariablesTab();
-    void _toRemove_validateDimsOld();
-    bool validateDimensionsTab();
-    bool validatePointsTab();
-    void validateSplinesTab();
-    void validateGridTab();
-    void validatePaperTab();
-    void validateMetaTab();
-    void validateUserTab();
-    void validateUnitsTab();
-    QModelIndex getSelectedDimStyleIndex();
-
-
+    void setupLineTypesTab() const;
+    void setupVariablesTab() const;
+    void _toRemove_validateDimsOld() const;
+    bool validateDimensionsTab() const;
+    bool validatePointsTab() const;
+    void validateSplinesTab() const;
+    void validateGridTab() const;
+    void validatePaperTab() const;
+    void validateMetaTab() const;
+    void validateUserTab() const;
+    void validateUnitsTab() const;
+    QModelIndex getSelectedDimStyleIndex() const;
 };
 
-#endif // QG_DLGOPTIONSDRAWING_H
+#endif

@@ -26,26 +26,45 @@
 
 #include "qg_dlgoptionsdrawing.h"
 
-#include <QMessageBox>
+#include <QDir>
+#include <QFile>
+#include <QSaveFile>
+#include <QFont>
 #include <QListView>
 #include <QMenu>
+#include <QMessageBox>
+#include <QSet>
 #include <QStandardItemModel>
+#include <QStringList>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <algorithm>
 #include <cfloat>
+#include <utility>
+#include <vector>
 
-#include "lc_dimstyletovariablesmapper.h"
+#include "lc_colornumbers.h"
 #include "lc_defaults.h"
 #include "lc_dimstyleitem.h"
 #include "lc_dimstylepreviewgraphicview.h"
 #include "lc_dimstylepreviewpanel.h"
 #include "lc_dimstylesexporter.h"
-#include "lc_dimstyleslistmodel.h"
 #include "lc_dimstylestreemodel.h"
+#include "lc_dimstyletovariablesmapper.h"
 #include "lc_dlgdimstylemanager.h"
+#include "lc_dlgexportlinetypes.h"
+#include "lc_dlglinetypeeditor.h"
+#include "lc_dlgloadlinetypes.h"
 #include "lc_dlgnewcustomvariable.h"
 #include "lc_dlgnewdimstyle.h"
+#include "lc_filenameselectionservice.h"
 #include "lc_inputtextdialog.h"
+#include "lc_linfile.h"
+#include "lc_linetypelist.h"
+#include "lc_linetypenames.h"
 #include "lc_tolerance.h"
 #include "qc_applicationwindow.h"
+#include "qg_linetypebox.h"
 #include "rs_debug.h"
 #include "rs_filterdxfrw.h"
 #include "rs_font.h"
@@ -65,10 +84,8 @@
  */
 
 QG_DlgOptionsDrawing::QG_DlgOptionsDrawing(QWidget* parent)
-    : LC_Dialog(parent, "OptionsDrawing")
-      , m_listPrec1(std::make_unique<QStringList>())
-      ,m_paperScene{new QGraphicsScene(parent)}
-      ,m_spacing{std::make_unique<RS_Vector>()}{
+    : LC_Dialog(parent, "OptionsDrawing"), m_listPrec1(std::make_unique<QStringList>()), m_paperScene{new QGraphicsScene(parent)},
+      m_spacing{std::make_unique<RS_Vector>()} {
     setupUi(this);
 
     connect(tabWidget, &QTabWidget::currentChanged, this, &QG_DlgOptionsDrawing::onTabCurrentChanged);
@@ -86,12 +103,33 @@ QG_DlgOptionsDrawing::QG_DlgOptionsDrawing(QWidget* parent)
     connectPointsTab();
     connectUserVarsTab();
 
+    const bool autoRaise = LC_GET_ONE_BOOL("Widgets", "DockWidgetsFlatIcons", true);
+    tbNew->setAutoRaise(autoRaise);
+    tbRemove->setAutoRaise(autoRaise);
+    tbEdit->setAutoRaise(autoRaise);
+    tbRename->setAutoRaise(autoRaise);
+    tbExport->setAutoRaise(autoRaise);
+    tbLoad->setAutoRaise(autoRaise);
+    connect(tbNew, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::newLineType);
+    connect(tbRemove, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::removeCurrentLineType);
+    connect(tbEdit, &QToolButton::clicked, this, [this] { editLineType(twLineTypes->currentItem()); });
+    connect(tbRename, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::renameCurrentLineType);
+    connect(tbExport, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::exportLineTypes);
+    connect(tbLoad, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::loadLineTypesFromFile);
+    connect(twLineTypes, &QTreeWidget::currentItemChanged, this,
+            &QG_DlgOptionsDrawing::updateEditEnabled);
+    connect(twLineTypes, &QTreeWidget::itemDoubleClicked, this, &QG_DlgOptionsDrawing::editLineType);
+    tbNew->setEnabled(false);
+    tbLoad->setEnabled(false);
+    updateEditEnabled();
+    updateExportEnabled();
+
     tabWidget->setCurrentIndex(0);
     init();
 }
 
-void QG_DlgOptionsDrawing::onTabCurrentChanged(int index) {
-    if (index == 3) { // dimensions tab
+void QG_DlgOptionsDrawing::onTabCurrentChanged(const int index) const {
+    if (index == kDimensionsTabIndex) {
         if (m_previewView != nullptr) {
             m_previewView->zoomAuto();
         }
@@ -116,28 +154,28 @@ void QG_DlgOptionsDrawing::_to_remove_ConnectLegacyDimsTab() {
 /*
  *  Destroys the object and frees any allocated resources
  */
-QG_DlgOptionsDrawing::~QG_DlgOptionsDrawing(){
+QG_DlgOptionsDrawing::~QG_DlgOptionsDrawing() {
     // no need to delete child widgets, Qt does it all for us
-/*
-    // fixme - review and check what is affected by GridSpacingX, Y settings!!! it might be that they were used by previous grid drawing algorithm to set minimal grid spacing values!!!
-    LC_GROUP_GUARD("Appearance");
-    {
-        LC_SET("IsometricGrid", rbIsometricGrid->isChecked() ? QString("1") : QString("0"));
-        RS2::GridViewType chType(RS2::IsoTop);
-        if (rbCrosshairLeft->isChecked()) {
-            chType = RS2::IsoLeft;
-        } else if (rbCrosshairTop->isChecked()) {
-            chType = RS2::IsoTop;
-        } else if (rbCrosshairRight->isChecked()) {
-            chType = RS2::IsoRight;
+    /*
+        // fixme - review and check what is affected by GridSpacingX, Y settings!!! it might be that they were used by previous grid drawing algorithm to set minimal grid spacing values!!!
+        LC_GROUP_GUARD("Appearance");
+        {
+            LC_SET("IsometricGrid", rbIsometricGrid->isChecked() ? QString("1") : QString("0"));
+            RS2::GridViewType chType(RS2::IsoTop);
+            if (rbCrosshairLeft->isChecked()) {
+                chType = RS2::IsoLeft;
+            } else if (rbCrosshairTop->isChecked()) {
+                chType = RS2::IsoTop;
+            } else if (rbCrosshairRight->isChecked()) {
+                chType = RS2::IsoRight;
+            }
+            LC_SET("CrosshairType", QString::number(static_cast<int>(chType)));
+            if (spacing->valid) {
+                LC_SET("GridSpacingX", spacing->x);
+                LC_SET("GridSpacingY", spacing->y);
+            }
         }
-        LC_SET("CrosshairType", QString::number(static_cast<int>(chType)));
-        if (spacing->valid) {
-            LC_SET("GridSpacingX", spacing->x);
-            LC_SET("GridSpacingY", spacing->y);
-        }
-    }
-    */
+        */
 }
 
 void QG_DlgOptionsDrawing::connectPaperTab() {
@@ -153,6 +191,9 @@ void QG_DlgOptionsDrawing::connectPaperTab() {
 
 void QG_DlgOptionsDrawing::connectUnitTab() {
     connect(cbUnit, QOverload<int>::of(&QComboBox::activated), this, &QG_DlgOptionsDrawing::updateUnitsPreview);
+    // not only on a choice in the box: a length format can set the unit too
+    connect(cbUnit, &QComboBox::currentIndexChanged, this, &QG_DlgOptionsDrawing::updatePaperUnit);
+    connect(cbUnit, &QComboBox::currentIndexChanged, this, &QG_DlgOptionsDrawing::setupLineTypesTab);
     connect(cbLengthFormat, QOverload<int>::of(&QComboBox::activated), this, &QG_DlgOptionsDrawing::updateLengthPrecision);
     connect(cbLengthFormat, QOverload<int>::of(&QComboBox::activated), this, &QG_DlgOptionsDrawing::updateUnitsPreview);
     connect(cbLengthPrecision, QOverload<int>::of(&QComboBox::activated), this, &QG_DlgOptionsDrawing::updateUnitsPreview);
@@ -165,14 +206,14 @@ void QG_DlgOptionsDrawing::connectGridTab() {
     connect(rbIsoLeft, &QCheckBox::toggled, this, &QG_DlgOptionsDrawing::disableXSpacing);
     connect(rbIsoRight, &QCheckBox::toggled, this, &QG_DlgOptionsDrawing::disableXSpacing);
     connect(rbIsoTop, &QCheckBox::toggled, this, &QG_DlgOptionsDrawing::disableXSpacing);
-    connect(rbOrthogonalGrid,  &QCheckBox::toggled, this, &QG_DlgOptionsDrawing::enableXSpacing);
+    connect(rbOrthogonalGrid, &QCheckBox::toggled, this, &QG_DlgOptionsDrawing::enableXSpacing);
 }
 
 /*
  *  Sets the strings of the subwidgets using the current
  *  language.
  */
-void QG_DlgOptionsDrawing::languageChange(){
+void QG_DlgOptionsDrawing::languageChange() {
     retranslateUi(this);
 }
 
@@ -180,24 +221,24 @@ void QG_DlgOptionsDrawing::init() {
     m_graphic = nullptr;
 
     // precision list:
-    for (int i=0; i<=8; i++)
-        *m_listPrec1 << QString("%1").arg(0.0,0,'f', i);
+    for (int i = 0; i <= 8; i++) {
+        *m_listPrec1 << QString("%1").arg(0.0, 0, 'f', i);
+    }
 
     // Main drawing unit:
-    for (int i=RS2::None; i<RS2::LastUnit; i++) {
+    for (int i = RS2::None; i < RS2::LastUnit; i++) {
         cbUnit->addItem(RS_Units::unitToString(static_cast<RS2::Unit>(i)));
     }
 
     fillLinearUnitsCombobox(cbLengthFormat);
     fillAngleUnitsCombobox(cbAngleFormat);
 #ifdef ENABLE_LEGACY_DIMENSIONS_TAB
-    fillLinearUnitsCombobox(cbDimLUnit);
-    fillAngleUnitsCombobox(cbDimAUnit);
+    fillLinearUnitsCombobox(cbDimLUnit); fillAngleUnitsCombobox(cbDimAUnit);
 #endif
 
     // Paper format:
     for (RS2::PaperFormat i = RS2::FirstPaperFormat; RS2::NPageFormat > i; i = static_cast<RS2::PaperFormat>(i + 1)) {
-        cbPaperFormat->addItem( RS_Units::paperFormatToString( i));
+        cbPaperFormat->addItem(RS_Units::paperFormatToString(i));
     }
     // Paper preview:
     gvPaperPreview->setScene(m_paperScene);
@@ -209,18 +250,18 @@ void QG_DlgOptionsDrawing::init() {
 
 #define TO_MM(v) RS_Units::convert(v, RS2::Millimeter, unit)
 
-void QG_DlgOptionsDrawing::prepareDimStyleItems(QList<LC_DimStyleItem*> &items) {
-    QString defaultDimStyleName = m_graphic->getDefaultDimStyleName();
-    LC_DimStyle* styleThatIsDefault = m_graphic->getDimStyleByName(defaultDimStyleName);
+void QG_DlgOptionsDrawing::prepareDimStyleItems(QList<LC_DimStyleItem*>& items) const {
+    const QString defaultDimStyleName = m_graphic->getDefaultDimStyleName();
+    const LC_DimStyle* styleThatIsDefault = m_graphic->getDimStyleByName(defaultDimStyleName);
     QMap<QString, int> usages;
-    auto dimStylesList = m_graphic->getDimStyleList();
-    auto dimStyles = dimStylesList->getStylesList();
+    const auto dimStylesList = m_graphic->getDimStyleList();
+    const auto dimStyles = dimStylesList->getStylesList();
     collectStylesUsage(usages);
 
     for (const auto dimStyle : *dimStyles) {
         LC_DimStyle* ds = dimStyle->getCopy();
-        int usageCount = usages.value(dimStyle->getName(), 0);
-        auto item = new LC_DimStyleItem(ds, usageCount, styleThatIsDefault == dimStyle);
+        const int usageCount = usages.value(dimStyle->getName(), 0);
+        const auto item = new LC_DimStyleItem(ds, usageCount, styleThatIsDefault == dimStyle);
         items << item;
     }
 }
@@ -234,7 +275,7 @@ void QG_DlgOptionsDrawing::setupDimStylesTab() {
     gbDimStylesPreview->setLayout(layout);
     layout->addWidget(m_previewView);
 
-    auto previewToolbar = new LC_DimStylePreviewPanel(gbDimStylesPreview);
+    const auto previewToolbar = new LC_DimStylePreviewPanel(gbDimStylesPreview);
     previewToolbar->setGraphicView(m_previewView);
 
     layout->addWidget(previewToolbar);
@@ -258,7 +299,7 @@ void QG_DlgOptionsDrawing::setupDimStylesTab() {
     connect(tbDimImport, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::onDimStyleImport);
     connect(tbDimDefault, &QToolButton::clicked, this, &QG_DlgOptionsDrawing::onDimStyleSetDefault);
 
-    bool autoRaiseButtons = LC_GET_ONE_BOOL("Widgets", "DockWidgetsFlatIcons", true);
+    const bool autoRaiseButtons = LC_GET_ONE_BOOL("Widgets", "DockWidgetsFlatIcons", true);
     tbDimNew->setAutoRaise(autoRaiseButtons);
     tbDimEdit->setAutoRaise(autoRaiseButtons);
     tbDimRename->setAutoRaise(autoRaiseButtons);
@@ -269,14 +310,12 @@ void QG_DlgOptionsDrawing::setupDimStylesTab() {
 
     lvDimStyles->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    connect(lvDimStyles->selectionModel(), &QItemSelectionModel::currentChanged, this,
-            &QG_DlgOptionsDrawing::onDimCurrentChanged);
+    connect(lvDimStyles->selectionModel(), &QItemSelectionModel::currentChanged, this, &QG_DlgOptionsDrawing::onDimCurrentChanged);
 
-    QModelIndex indexOfSelected = model->index(0, 0, QModelIndex());
+    const QModelIndex indexOfSelected = model->index(0, 0, QModelIndex());
     lvDimStyles->setCurrentIndex(indexOfSelected);
 
-    connect(lvDimStyles, &QListView::customContextMenuRequested, this,
-            &QG_DlgOptionsDrawing::onDimStylesListMenuRequested);
+    connect(lvDimStyles, &QListView::customContextMenuRequested, this, &QG_DlgOptionsDrawing::onDimStylesListMenuRequested);
     connect(lvDimStyles, &QListView::doubleClicked, this, &QG_DlgOptionsDrawing::onDimStyleDoubleClick);
 
     // fixme - sand - hide for now, so far all blocks are created by default. Later, only requried blocks may be included
@@ -285,10 +324,10 @@ void QG_DlgOptionsDrawing::setupDimStylesTab() {
     dbDimEmbeddArrowBlocks->setVisible(false);
 }
 
-void QG_DlgOptionsDrawing::collectStylesUsage(QMap<QString, int>& map) {
+void QG_DlgOptionsDrawing::collectStylesUsage(QMap<QString, int>& map) const {
     for (RS_Entity* e : m_graphic->getEntityList()) {
         auto entityType = e->rtti();
-        if (e->isUndone()) {
+        if (e->isDeleted()) {
             continue;
         }
 
@@ -305,7 +344,7 @@ void QG_DlgOptionsDrawing::collectStylesUsage(QMap<QString, int>& map) {
             if (tolerance == nullptr) {
                 continue;
             }
-            styleName = tolerance->getData().m_dimStyleName;
+            styleName = tolerance->getData().dimStyleName;
         }
         else {
             continue;
@@ -319,17 +358,17 @@ void QG_DlgOptionsDrawing::collectStylesUsage(QMap<QString, int>& map) {
             map[resolvedStyleName] = value;
         }
         else {
-           // weird case - style is referenced in entity, but is not present in dim styles... looks like DXF error
+            // weird case - style is referenced in entity, but is not present in dim styles... looks like DXF error
         }
     }
 }
 
-void QG_DlgOptionsDrawing::setupMetaTab() {
-    QString title = m_graphic->getVariableString("$TITLE", "");
-    QString subject = m_graphic->getVariableString("$SUBJECT", "");
-    QString author = m_graphic->getVariableString("$AUTHOR", "");
-    QString keywords = m_graphic->getVariableString("$KEYWORDS", "");
-    QString comments = m_graphic->getVariableString("$COMMENTS", "");
+void QG_DlgOptionsDrawing::setupMetaTab() const {
+    const QString title = m_graphic->getVariableString("$TITLE", "");
+    const QString subject = m_graphic->getVariableString("$SUBJECT", "");
+    const QString author = m_graphic->getVariableString("$AUTHOR", "");
+    const QString keywords = m_graphic->getVariableString("$KEYWORDS", "");
+    const QString comments = m_graphic->getVariableString("$COMMENTS", "");
 
     leMetaTitle->setText(title);
     leMetaSubject->setText(subject);
@@ -338,13 +377,13 @@ void QG_DlgOptionsDrawing::setupMetaTab() {
     leMetaComments->setText(comments);
 }
 
-void QG_DlgOptionsDrawing::setupUserREditor(QLineEdit* edit, const QString &key) {
-    double rval = m_graphic->getVariableDouble(key, 0.0);
-    QString val = QString::number(rval, 'g', 12);
+void QG_DlgOptionsDrawing::setupUserREditor(QLineEdit* edit, const QString& key) const {
+    const double rval = m_graphic->getVariableDouble(key, 0.0);
+    const QString val = QString::number(rval, 'g', 12);
     edit->setText(val);
 }
 
-void QG_DlgOptionsDrawing::setupUserTab() {
+void QG_DlgOptionsDrawing::setupUserTab() const {
     sbUserI1->setValue(m_graphic->getVariableInt("$USERI1", 0));
     sbUserI2->setValue(m_graphic->getVariableInt("$USERI2", 0));
     sbUserI3->setValue(m_graphic->getVariableInt("$USERI3", 0));
@@ -360,18 +399,18 @@ void QG_DlgOptionsDrawing::setupUserTab() {
     twCustomVars->setColumnCount(2);
     twCustomVars->setHorizontalHeaderLabels({tr("Name"), tr("Value")});
 
-    auto customVars = m_graphic->getCustomProperties();
+    const auto customVars = m_graphic->getCustomProperties();
     int row = 0;
-    QHashIterator<QString,RS_Variable> it(customVars);
-    while (it.hasNext()){
+    QHashIterator<QString, RS_Variable> it(customVars);
+    while (it.hasNext()) {
         it.next();
         QString key = it.key();
         QString value = it.value().getString();
         twCustomVars->insertRow(row);
-        auto keyItem = new QTableWidgetItem(key);
-        keyItem->setFlags(Qt::ItemIsSelectable|Qt::ItemIsEnabled);
-        twCustomVars->setItem(row,0, keyItem);
-        twCustomVars->setItem(row,1, new QTableWidgetItem(value));
+        const auto keyItem = new QTableWidgetItem(key);
+        keyItem->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+        twCustomVars->setItem(row, 0, keyItem);
+        twCustomVars->setItem(row, 1, new QTableWidgetItem(value));
         row++;
     }
     if (row == 0) {
@@ -385,7 +424,7 @@ void QG_DlgOptionsDrawing::setupUserTab() {
     twCustomVars->verticalHeader()->hide();
 }
 
-void QG_DlgOptionsDrawing::onCustomVariableAdd([[maybe_unused]]bool checked) {
+void QG_DlgOptionsDrawing::onCustomVariableAdd([[maybe_unused]] bool checked) {
     LC_DlgNewCustomVariable dlg(this);
     QStringList propertyNames;
     int rowCount = twCustomVars->rowCount();
@@ -394,13 +433,13 @@ void QG_DlgOptionsDrawing::onCustomVariableAdd([[maybe_unused]]bool checked) {
         propertyNames.push_back(propertyName);
     }
     dlg.setPropertyNames(&propertyNames);
-    if (dlg.exec() == QDialog::Accepted) {
-        QString propertyName = dlg.getPropertyName();
-        QString propertyValue = dlg.getPropertyValue();
-        int rowCount = twCustomVars->rowCount();
+    if (dlg.exec() == Accepted) {
+        const QString propertyName = dlg.getPropertyName();
+        const QString propertyValue = dlg.getPropertyValue();
+        rowCount = twCustomVars->rowCount();
         twCustomVars->insertRow(rowCount);
-        twCustomVars->setItem(rowCount,0, new QTableWidgetItem(propertyName));
-        twCustomVars->setItem(rowCount,1, new QTableWidgetItem(propertyValue));
+        twCustomVars->setItem(rowCount, 0, new QTableWidgetItem(propertyName));
+        twCustomVars->setItem(rowCount, 1, new QTableWidgetItem(propertyValue));
         pbCustomVarDelete->setEnabled(true);
     }
     // twCustomVars->resizeColumnsToContents();
@@ -409,16 +448,13 @@ void QG_DlgOptionsDrawing::onCustomVariableAdd([[maybe_unused]]bool checked) {
     twCustomVars->update();
 }
 
-void QG_DlgOptionsDrawing::onCustomVariableDelete([[maybe_unused]]bool checked) {
-    int row = twCustomVars->currentRow();
+void QG_DlgOptionsDrawing::onCustomVariableDelete([[maybe_unused]] bool checked) {
+    const int row = twCustomVars->currentRow();
     if (row >= 0) {
-        QString propertyName = twCustomVars->item(row, 0)->text();
-        int response = QMessageBox::warning(
-                   this,
-                   tr("Delete Custom Property"),
-                   tr("Are you sure you'd like to delete property [%1]?").arg(propertyName),
-                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No
-                   );
+        const QString propertyName = twCustomVars->item(row, 0)->text();
+        const int response = QMessageBox::warning(this, tr("Delete Custom Property"),
+                                                  tr("Are you sure you'd like to delete property [%1]?").arg(propertyName),
+                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
 
         if (response != QMessageBox::Yes) {
             return;
@@ -435,23 +471,25 @@ void QG_DlgOptionsDrawing::onDimStyleDoubleClick() {
 }
 
 void QG_DlgOptionsDrawing::reject() {
-    if (m_hasImportantModificationsToAskOnCancel) {
-        int response = QMessageBox::warning(
-                   this,
-                   tr("Drawing Options"),
-                   tr("Settings were changed. Are you sure you'd like to skip saving changes (so they will not be saved)?"),
-                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No
-                   );
+    if (m_hasImportantModificationsToAskOnCancel || hasPendingLineTypes()) {
+        const int response = QMessageBox::warning(this, tr("Drawing Options"),
+                                                  tr(
+                                                      "Settings were changed. Are you sure you'd like to skip saving changes (so they will not be saved)?"),
+                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
 
         if (response != QMessageBox::Yes) {
             return;
         }
     }
+    m_pendingLineTypes.clear();
+    m_pendingRemovals.clear();
+    m_pendingRenames.clear();
+    m_pendingNewKeys.clear();
     LC_Dialog::reject();
 }
 
-LC_DimStyleTreeModel* QG_DlgOptionsDrawing::getDimStylesModel() {
-    return dynamic_cast<LC_DimStyleTreeModel*>(lvDimStyles->model());
+LC_DimStyleTreeModel* QG_DlgOptionsDrawing::getDimStylesModel() const {
+    return static_cast<LC_DimStyleTreeModel*>(lvDimStyles->model());
 }
 
 void QG_DlgOptionsDrawing::onDimStylesListMenuRequested(const QPoint& pos) {
@@ -463,16 +501,15 @@ void QG_DlgOptionsDrawing::onDimStylesListMenuRequested(const QPoint& pos) {
     caption->setPalette(palette);
     caption->setAlignment(Qt::AlignCenter);*/
 
-    QModelIndex index = lvDimStyles->indexAt(pos);
+    const QModelIndex index = lvDimStyles->indexAt(pos);
     using ActionMemberFunc = void (QG_DlgOptionsDrawing::*)(bool);
-    const auto addActionFunc = [this, &contextMenu](const QString& iconName, const QString& name, ActionMemberFunc func)
-    {
+    const auto addActionFunc = [this, &contextMenu](const QString& iconName, const QString& name, ActionMemberFunc func) {
         contextMenu->addAction(QIcon(":/icons/" + iconName + ".lci"), name, this, func);
     };
 
     if (index.isValid()) {
-        auto* model = getDimStylesModel();
-        LC_DimStyleItem* item = model->getItemForIndex(index);
+        const auto* model = getDimStylesModel();
+        const LC_DimStyleItem* item = model->getItemForIndex(index);
         if (!item->isActive() && item->isBaseStyle()) {
             addActionFunc("dim_default", tr("&Set as Active"), &QG_DlgOptionsDrawing::onDimStyleSetDefault);
         }
@@ -500,21 +537,21 @@ void QG_DlgOptionsDrawing::onDimStylesListMenuRequested(const QPoint& pos) {
     delete contextMenu;
 }
 
-QString QG_DlgOptionsDrawing::askForUniqueDimStyleName(const QString &caption, const QString &prompt, const QString &defaultText) {
-    bool ok;
+QString QG_DlgOptionsDrawing::askForUniqueDimStyleName(const QString& caption, const QString& prompt, const QString& defaultText) {
+    bool ok = false;
     bool styleNameNotUnique = false;
     QString styleName = "";
     QString value = defaultText;
-    auto* model = getDimStylesModel();
+    const auto* model = getDimStylesModel();
     int i = 1;
     do {
-        styleName = LC_InputTextDialog::getText(this, caption,prompt, {}, true, value, &ok);
+        styleName = LC_InputTextDialog::getText(this, caption, prompt, {}, true, value, &ok);
         styleName = styleName.trimmed();
         if (ok) {
-            auto foundStyle = model->findByName(styleName);
+            const auto foundStyle = model->findByName(styleName);
             styleNameNotUnique = foundStyle != nullptr;
             if (styleNameNotUnique) {
-                value = styleName+"_"+QString::number(i);
+                value = styleName + "_" + QString::number(i);
                 i++;
             }
         }
@@ -526,10 +563,10 @@ QString QG_DlgOptionsDrawing::askForUniqueDimStyleName(const QString &caption, c
     return styleName;
 }
 
-void QG_DlgOptionsDrawing::onDimStyleNew([[maybe_unused]]bool checked) {
-    QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
+void QG_DlgOptionsDrawing::onDimStyleNew([[maybe_unused]] bool checked) {
+    const QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
     auto* model = getDimStylesModel();
-    LC_DimStyleItem* defaultItem = nullptr;
+    const LC_DimStyleItem* defaultItem = nullptr;
     if (selectedItemIndex.isValid()) {
         defaultItem = model->getItemForIndex(selectedItemIndex);
     }
@@ -540,28 +577,29 @@ void QG_DlgOptionsDrawing::onDimStyleNew([[maybe_unused]]bool checked) {
         }
     }
 
-    QString newStyleName  = "";
     LC_DlgNewDimStyle dlgNewDimStyle(this);
     QList<LC_DimStyleItem*> styleItems;
     model->collectAllStyleItems(styleItems);
     dlgNewDimStyle.setup(defaultItem, styleItems);
     if (dlgNewDimStyle.exec() == Accepted) {
+        QString newStyleName = "";
         newStyleName = dlgNewDimStyle.getStyleName();
-        auto styleItemBaseOn = dlgNewDimStyle.getBaseDimStyle();
-        RS2::EntityType newDimType = dlgNewDimStyle.getDimensionType();
+        const auto styleItemBaseOn = dlgNewDimStyle.getBaseDimStyle();
+        const RS2::EntityType newDimType = dlgNewDimStyle.getDimensionType();
 
         doCreateDimStyle(newStyleName, model, styleItemBaseOn, newDimType);
     }
 }
 
-void QG_DlgOptionsDrawing::expandStylesTree() {
+void QG_DlgOptionsDrawing::expandStylesTree() const {
     lvDimStyles->expandAll();
     lvDimStyles->setItemsExpandable(false);
 }
 
-void QG_DlgOptionsDrawing::doCreateDimStyle(const QString &newStyleName, LC_DimStyleTreeModel* model, LC_DimStyleItem* styleItemBasedOn, RS2::EntityType newDimType) {
+void QG_DlgOptionsDrawing::doCreateDimStyle(const QString& newStyleName, LC_DimStyleTreeModel* model,
+                                            const LC_DimStyleItem* styleItemBasedOn, const RS2::EntityType newDimType) {
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    auto originalStyle = styleItemBasedOn->dimStyle();
+    const auto originalStyle = styleItemBasedOn->dimStyle();
 
     // prepare copy used during editing
     LC_DimStyle* styleCopyToEdit = originalStyle->getCopy();
@@ -574,8 +612,8 @@ void QG_DlgOptionsDrawing::doCreateDimStyle(const QString &newStyleName, LC_DimS
     // add relevant styles to the dialog
     QList<LC_DimStyleItem*> itemsMatchedStyle;
     model->collectAllItemsForStyle(styleCopyToEdit, &itemsMatchedStyle);
-    for (auto dsi: itemsMatchedStyle) {
-        auto styleToAdd = dsi->dimStyle();
+    for (const auto dsi : std::as_const(itemsMatchedStyle)) {
+        const auto styleToAdd = dsi->dimStyle();
         if (styleToAdd->getName() != newStyleName) {
             dimStyleManager.addDimStyle(styleToAdd);
         }
@@ -586,7 +624,7 @@ void QG_DlgOptionsDrawing::doCreateDimStyle(const QString &newStyleName, LC_DimS
     dimStyleManager.refreshPreview();
 
     if (dimStyleManager.exec() == QDialog::Accepted) {
-        auto item = new LC_DimStyleItem(styleCopyToEdit, 0, false);
+        const auto item = new LC_DimStyleItem(styleCopyToEdit, 0, false);
         model->addItem(item);
         expandStylesTree();
         updateDimStylePreview(originalStyle, model);
@@ -597,24 +635,24 @@ void QG_DlgOptionsDrawing::doCreateDimStyle(const QString &newStyleName, LC_DimS
     }
 }
 
-void QG_DlgOptionsDrawing::onDimStyleEdit([[maybe_unused]]bool checked) {
-    QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
+void QG_DlgOptionsDrawing::onDimStyleEdit([[maybe_unused]] bool checked) {
+    const QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
     if (selectedItemIndex.isValid()) {
-        auto model = getDimStylesModel();
-        LC_DimStyleItem* itemToEdit = model->getItemForIndex(selectedItemIndex);
+        const auto model = getDimStylesModel();
+        const LC_DimStyleItem* itemToEdit = model->getItemForIndex(selectedItemIndex);
 
-        auto originalStyleToEdit = itemToEdit->dimStyle();
+        const auto originalStyleToEdit = itemToEdit->dimStyle();
 
-        QString baseName = itemToEdit->baseName();
-        RS2::EntityType dimType = itemToEdit->forDimensionType();
+        const QString baseName = itemToEdit->baseName();
+        const RS2::EntityType dimType = itemToEdit->forDimensionType();
 
-        LC_DimStyle* styleCopyToEdit =  originalStyleToEdit->getCopy();
+        LC_DimStyle* styleCopyToEdit = originalStyleToEdit->getCopy();
 
         if (dimType != RS2::EntityUnknown) {
             // this is substyle for specific dim type
-            auto baseStyleItem = model->findByName(baseName);
+            const auto baseStyleItem = model->findByName(baseName);
             if (baseStyleItem != nullptr) {
-                LC_DimStyle* baseStyle = baseStyleItem->dimStyle();
+                const LC_DimStyle* baseStyle = baseStyleItem->dimStyle();
                 if (baseStyle != nullptr) {
                     styleCopyToEdit->mergeWith(baseStyle, LC_DimStyle::ModificationAware::UNSET, LC_DimStyle::ModificationAware::SET);
                 }
@@ -625,9 +663,9 @@ void QG_DlgOptionsDrawing::onDimStyleEdit([[maybe_unused]]bool checked) {
         LC_DlgDimStyleManager dimStyleManager(this, styleCopyToEdit, m_graphic, dimType);
         QList<LC_DimStyleItem*> itemsMatchedStyle;
         model->collectItemsForBaseStyleName(baseName, &itemsMatchedStyle);
-        for (auto dsi: itemsMatchedStyle) {
-            auto styleToAdd = dsi->dimStyle();
-            if (itemToEdit != dsi){
+        for (const auto dsi : std::as_const(itemsMatchedStyle)) {
+            const auto styleToAdd = dsi->dimStyle();
+            if (itemToEdit != dsi) {
                 dimStyleManager.addDimStyle(styleToAdd);
             }
         }
@@ -640,27 +678,28 @@ void QG_DlgOptionsDrawing::onDimStyleEdit([[maybe_unused]]bool checked) {
             styleCopyToEdit->copyTo(originalStyleToEdit);
             m_hasImportantModificationsToAskOnCancel = true;
             updateDimStylePreview(originalStyleToEdit, model);
-        };
+        }
         delete styleCopyToEdit;
     }
 }
 
-QModelIndex QG_DlgOptionsDrawing::getSelectedDimStyleIndex() {
+QModelIndex QG_DlgOptionsDrawing::getSelectedDimStyleIndex() const {
     return lvDimStyles->selectionModel()->currentIndex();
 }
 
-void QG_DlgOptionsDrawing::onDimStyleRename([[maybe_unused]]bool checked) {
-    QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
+void QG_DlgOptionsDrawing::onDimStyleRename([[maybe_unused]] bool checked) {
+    const QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
     if (selectedItemIndex.isValid()) {
         auto* model = getDimStylesModel();
         LC_DimStyleItem* item = model->getItemForIndex(selectedItemIndex);
         if (item->isBaseStyle() && item->isNotUsedInDrawing()) {
-            auto style = item->dimStyle();
-            QString originalStyleName = style->getName();
-            QString styleName = askForUniqueDimStyleName(tr("Rename Dimension Style"),
-            tr("Enter new unique name of dimension style (was \"%1\"):").arg(originalStyleName), originalStyleName);
+            const auto style = item->dimStyle();
+            const QString originalStyleName = style->getName();
+            const QString styleName = askForUniqueDimStyleName(tr("Rename Dimension Style"),
+                                                               tr("Enter new unique name of dimension style (was \"%1\"):").arg(
+                                                                   originalStyleName), originalStyleName);
             if (!styleName.isEmpty()) {
-               item->setNewBaseName(styleName);
+                item->setNewBaseName(styleName);
             }
             model->emitDataChanged();
             expandStylesTree();
@@ -669,45 +708,42 @@ void QG_DlgOptionsDrawing::onDimStyleRename([[maybe_unused]]bool checked) {
     }
 }
 
-
-void QG_DlgOptionsDrawing::onDimStyleRemove([[maybe_unused]]bool checked) {
-    QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
+void QG_DlgOptionsDrawing::onDimStyleRemove([[maybe_unused]] bool checked) {
+    const QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
     if (selectedItemIndex.isValid()) {
         auto* model = getDimStylesModel();
         LC_DimStyleItem* item = model->getItemForIndex(selectedItemIndex);
-        int itemsCount = model->itemsCount();
+        const int itemsCount = model->itemsCount();
         if (itemsCount == 1) {
-            QMessageBox msgBox(QMessageBox::Critical,
-                              tr("Removing Dimension Style"),
-                              tr("Can't delete last dimension style. At least one should be present! "),
-                              QMessageBox::Ok);
+            QMessageBox msgBox(QMessageBox::Critical, tr("Removing Dimension Style"),
+                               tr("Can't delete last dimension style. At least one should be present! "), QMessageBox::Ok);
+            msgBox.exec();
             return;
         }
 
         if (item->usageCount() == 0) {
-            QString styleName = item->dimStyle()->getName();
+            const QString styleName = item->dimStyle()->getName();
             bool allowRemoval = false;
 
             if (item->childCount() > 0) {
-                bool hasUsedChildren = item->hasUsedChildren();
+                const bool hasUsedChildren = item->hasUsedChildren();
                 if (hasUsedChildren) {
-                    QMessageBox msgBox(QMessageBox::Critical,
-                              tr("Removing Dimension Style"),
-                              tr("Can't delete dimension style as it's children is used in drawing. Only unused style may be deleted."),
-                              QMessageBox::Ok);
+                    QMessageBox msgBox(QMessageBox::Critical, tr("Removing Dimension Style"),
+                                       tr(
+                                           "Can't delete dimension style as it's children is used in drawing. Only unused style may be deleted."),
+                                       QMessageBox::Ok);
+                    msgBox.exec();
                     allowRemoval = false;
                 }
                 else {
-                    QMessageBox msgBox(QMessageBox::Warning,
-                                       tr("Removing Dimension Style"),
-                                       tr("Are you sure you want to remove the dimension style \"%1\" together with child styles?").arg(styleName),
-                                       QMessageBox::Yes | QMessageBox::No);
+                    QMessageBox msgBox(QMessageBox::Warning, tr("Removing Dimension Style"),
+                                       tr("Are you sure you want to remove the dimension style \"%1\" together with child styles?").
+                                       arg(styleName), QMessageBox::Yes | QMessageBox::No);
                     allowRemoval = msgBox.exec() == QMessageBox::Yes;
                 }
             }
             else {
-                QMessageBox msgBox(QMessageBox::Warning,
-                                   tr("Removing Dimension Style"),
+                QMessageBox msgBox(QMessageBox::Warning, tr("Removing Dimension Style"),
                                    tr("Are you sure you want to remove the dimension style \"%1\"?").arg(styleName),
                                    QMessageBox::Yes | QMessageBox::No);
                 allowRemoval = msgBox.exec() == QMessageBox::Yes;
@@ -722,68 +758,68 @@ void QG_DlgOptionsDrawing::onDimStyleRemove([[maybe_unused]]bool checked) {
     }
 }
 
-void QG_DlgOptionsDrawing::onDimStyleExport([[maybe_unused]]bool checked) {
+void QG_DlgOptionsDrawing::onDimStyleExport([[maybe_unused]] bool checked) {
     LC_DimStylesExporter exporter;
     // here we export styles from the dialog, not from the document!!!
-    auto model = getDimStylesModel();
+    const auto model = getDimStylesModel();
     QList<LC_DimStyleItem*> dimStyleItems;
     model->collectAllStyleItems(dimStyleItems);
     exporter.exportStyles(this, dimStyleItems, m_graphic->getFilename());
 }
 
-void QG_DlgOptionsDrawing::onDimStyleImport([[maybe_unused]]bool checked) {
+void QG_DlgOptionsDrawing::onDimStyleImport([[maybe_unused]] bool checked) {
     LC_DimStylesExporter exporter;
     QList<LC_DimStyle*> items;
     if (exporter.importStyles(this, items)) {
-        auto model = getDimStylesModel();
+        const auto model = getDimStylesModel();
         model->mergeWith(items);
         items.clear();
-        QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
-        LC_DimStyleItem* itemToRefresh{nullptr};
+        const QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
+        const LC_DimStyleItem* itemToRefresh{nullptr};
         if (selectedItemIndex.isValid()) {
             itemToRefresh = model->getItemForIndex(selectedItemIndex);
         }
-        else{
+        else {
             itemToRefresh = model->getStandardItem();
         }
-        m_hasImportantModificationsToAskOnCancel= true;
+        m_hasImportantModificationsToAskOnCancel = true;
         updateDimStylePreview(itemToRefresh->dimStyle(), model);
     }
 }
 
-void QG_DlgOptionsDrawing::updateActiveStyleLabel(LC_DimStyleTreeModel* model) {
-    auto activeStyleItem = model->getActiveStyleItem();
+void QG_DlgOptionsDrawing::updateActiveStyleLabel(const LC_DimStyleTreeModel* model) const {
+    const auto activeStyleItem = model->getActiveStyleItem();
     QString styleName = "";
-    if (activeStyleItem != nullptr){
+    if (activeStyleItem != nullptr) {
         styleName = activeStyleItem->baseName();
     }
     lblActiveStyle->setText(styleName);
 }
 
-void QG_DlgOptionsDrawing::onDimStyleSetDefault([[maybe_unused]]bool checked) {
-    QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
+void QG_DlgOptionsDrawing::onDimStyleSetDefault([[maybe_unused]] bool checked) {
+    const QModelIndex selectedItemIndex = getSelectedDimStyleIndex();
     if (selectedItemIndex.isValid()) {
-        auto model = getDimStylesModel();
+        const auto model = getDimStylesModel();
         model->setActiveStyleItem(selectedItemIndex);
         expandStylesTree();
         updateActiveStyleLabel(model);
     }
 }
 
-void QG_DlgOptionsDrawing::updateActionButtons(LC_DimStyleItem* item) {
-    auto model = getDimStylesModel();
-    int itemsCount = model->itemsCount();
+void QG_DlgOptionsDrawing::updateActionButtons(const LC_DimStyleItem* item) const {
+    const auto model = getDimStylesModel();
+    const int itemsCount = model->itemsCount();
     tbDimDefault->setEnabled(!item->isActive() && item->isBaseStyle());
-    bool notUsed = item->isNotUsedInDrawing();
+    const bool notUsed = item->isNotUsedInDrawing();
     tbDimRemove->setEnabled(itemsCount > 1 && notUsed);
     // fixme - sand - dims - should we allow renaming if there are usages?
     tbDimRename->setEnabled(item->isBaseStyle() && notUsed);
 }
 
-void QG_DlgOptionsDrawing::onDimCurrentChanged(const QModelIndex &current, [[maybe_unused]]const QModelIndex &previous){
+void QG_DlgOptionsDrawing::onDimCurrentChanged(const QModelIndex& current, [[maybe_unused]] const QModelIndex& previous) {
     if (current.isValid()) {
-        auto model = getDimStylesModel();
-        LC_DimStyleItem* item = model->getItemForIndex(current);
+        const auto model = getDimStylesModel();
+        const LC_DimStyleItem* item = model->getItemForIndex(current);
         updateActionButtons(item);
         updateDimStylePreview(item->dimStyle(), model);
     }
@@ -793,9 +829,9 @@ void QG_DlgOptionsDrawing::updateDimStylePreview(LC_DimStyle* dimStyle, LC_DimSt
     m_previewView->setDimStyle(dimStyle);
     QList<LC_DimStyleItem*> itemsMatchedStyle;
     model->collectAllItemsForStyle(dimStyle, &itemsMatchedStyle);
-    QString dimStyleName = dimStyle->getName();
-    for (auto dsi: itemsMatchedStyle) {
-        auto styleToAdd = dsi->dimStyle();
+    const QString dimStyleName = dimStyle->getName();
+    for (const auto dsi : std::as_const(itemsMatchedStyle)) {
+        const auto styleToAdd = dsi->dimStyle();
         if (styleToAdd->getName() != dimStyleName) {
             m_previewView->addDimStyle(styleToAdd);
         }
@@ -804,15 +840,14 @@ void QG_DlgOptionsDrawing::updateDimStylePreview(LC_DimStyle* dimStyle, LC_DimSt
     m_previewView->refresh();
 }
 
-void QG_DlgOptionsDrawing::setupPointsTab() {
+void QG_DlgOptionsDrawing::setupPointsTab() const {
     // Points drawing style:
-    int pdmode = m_graphic->getVariableInt("$PDMODE", LC_DEFAULTS_PDMode);
-    double pdsize = m_graphic->getVariableDouble("$PDSIZE", LC_DEFAULTS_PDSize);
+    const int pdmode = m_graphic->getVariableInt("$PDMODE", LC_DEFAULTS_PDMode);
+    const double pdsize = m_graphic->getVariableDouble("$PDSIZE", LC_DEFAULTS_PDSize);
 
     // Set button checked for the currently selected point style
     switch (pdmode) {
-        case DXF_FORMAT_PDMode_CentreDot:
-        default:
+        case DXF_FORMAT_PDMode_CentreDot: default:
             bDot->setChecked(true);
             break;
         case DXF_FORMAT_PDMode_CentreBlank:
@@ -880,38 +915,39 @@ void QG_DlgOptionsDrawing::setupPointsTab() {
     // gives points size as percent of screen size; positive pdsize => value gives
     // points size in absolute drawing units; pdsize == 0 implies points size to be
     // 5% relative to screen size.
-    if (pdsize <= 0.0)
+    if (pdsize <= 0.0) {
         rbRelSize->setChecked(true);
-    else
+    }
+    else {
         rbAbsSize->setChecked(true);
+    }
     lePointSize->setText(QString::number(pdsize >= 0.0 ? pdsize : -pdsize));
 
     // Set the appropriate text for the display size value label
     updateLPtSzUnits();
 }
 
-void QG_DlgOptionsDrawing::setupSplinesTab() {
+void QG_DlgOptionsDrawing::setupSplinesTab() const {
     // spline line segments per patch:
-    int splinesegs = m_graphic->getVariableInt("$SPLINESEGS", 8);
+    const int splinesegs = m_graphic->getVariableInt("$SPLINESEGS", 8);
     //RLZ    cbSplineSegs->setCurrentText(QString("%1").arg(splinesegs));
     cbSplineSegs->setEditText(QString("%1").arg(splinesegs));
 
-    RS_DEBUG->print("QG_DlgOptionsDrawing::setGraphic: splinesegs is: %d",
-                    splinesegs);
-    int lineCaps = m_graphic->getGraphicVariableInt("$ENDCAPS", 1);
+    RS_DEBUG->print("QG_DlgOptionsDrawing::setGraphic: splinesegs is: %d", splinesegs);
+    const int lineCaps = m_graphic->getGraphicVariableInt("$ENDCAPS", 1);
     cbLineCap->setCurrentIndex(lineCaps);
 
-    int joinStyle = m_graphic->getGraphicVariableInt("$JOINSTYLE", 1);
-    cbLineJoin ->setCurrentIndex(joinStyle);
+    const int joinStyle = m_graphic->getGraphicVariableInt("$JOINSTYLE", 1);
+    cbLineJoin->setCurrentIndex(joinStyle);
 }
 
-void QG_DlgOptionsDrawing::setupGridTab() {
+void QG_DlgOptionsDrawing::setupGridTab() const {
     // Grid:
     cbGridOn->setChecked(m_graphic->isGridOn());
-    bool isometricGrid = m_graphic->isIsometricGrid();
-    if (isometricGrid){
-        rbOrthogonalGrid ->setChecked(false);
-        RS2::IsoGridViewType chType = m_graphic->getIsoView();
+    const bool isometricGrid = m_graphic->isIsometricGrid();
+    if (isometricGrid) {
+        rbOrthogonalGrid->setChecked(false);
+        const RS2::IsoGridViewType chType = m_graphic->getIsoView();
         switch (chType) {
             case RS2::IsoLeft:
                 rbIsoLeft->setChecked(true);
@@ -926,12 +962,11 @@ void QG_DlgOptionsDrawing::setupGridTab() {
                 break;
         }
     }
-    else{
+    else {
         rbOrthogonalGrid->setChecked(true);
     }
 
-    *m_spacing = m_graphic->getVariableVector("$GRIDUNIT",
-                                              {0.0, 0.0});
+    *m_spacing = m_graphic->getUserGridSpacing();
 
     cbXSpacing->setEditText(QString("%1").arg(m_spacing->x));
     cbYSpacing->setEditText(QString("%1").arg(m_spacing->y));
@@ -945,16 +980,16 @@ void QG_DlgOptionsDrawing::setupGridTab() {
     LC_GROUP("Appearance");
     {
         bool state = LC_GET_BOOL("ScaleGrid");
-        lGridStateScaling->setText(state? tr("ON"): tr("OFF"));
+        lGridStateScaling->setText(state ? tr("ON") : tr("OFF"));
 
         state = LC_GET_BOOL("UnitlessGrid");
-        lGridStateUnitless->setText(state? tr("ON"): tr("OFF"));
+        lGridStateUnitless->setText(state ? tr("ON") : tr("OFF"));
 
         state = LC_GET_BOOL("GridDraw");
-        lGridStateDrawGrid->setText(state? tr("ON"): tr("OFF"));
+        lGridStateDrawGrid->setText(state ? tr("ON") : tr("OFF"));
 
         state = LC_GET_BOOL("metaGridDraw");
-        lGridStateDrawMetaGrid->setText(state? tr("ON"): tr("OFF"));
+        lGridStateDrawMetaGrid->setText(state ? tr("ON") : tr("OFF"));
     }
 
     cbXSpacing->setEnabled(cbGridOn->isChecked() && rbOrthogonalGrid->isChecked());
@@ -963,23 +998,25 @@ void QG_DlgOptionsDrawing::setupGridTab() {
 
 void QG_DlgOptionsDrawing::setupPaperTab() {
     // paper format:
-    bool landscape;
-    RS2::PaperFormat format = m_graphic->getPaperFormat(&landscape);
-    RS_DEBUG->print("QG_DlgOptionsDrawing::setGraphic: paper format is: %d", (int) format);
-    cbPaperFormat->setCurrentIndex((int) format);
+    bool landscape = false;
+    const LC_PlotSettings* ps = m_graphic->getPlotSettings();
+    const RS2::PaperFormat format = ps->getPaperFormat(&landscape);
+    RS_DEBUG->print("QG_DlgOptionsDrawing::setGraphic: paper format is: %d", format);
+    cbPaperFormat->setCurrentIndex(format);
 
     // paper orientation:
     rbLandscape->blockSignals(true);
     if (landscape) {
         rbLandscape->setChecked(true);
-    } else {
+    }
+    else {
         rbPortrait->setChecked(true);
     }
     rbLandscape->blockSignals(false);
     if (format == RS2::Custom) {
-        RS_Vector s = m_graphic->getPaperSize();
-        auto widthStr = QString("%1").setNum(s.x, 'g', 5);
-        auto heightStr = QString("%1").setNum(s.y, 'g', 5);
+        const RS_Vector s = ps->getPaperSize();
+        const auto widthStr = QString("%1").setNum(s.x, 'g', 5);
+        const auto heightStr = QString("%1").setNum(s.y, 'g', 5);
 
         lePaperWidth->blockSignals(true);
         lePaperHeight->blockSignals(true);
@@ -990,7 +1027,8 @@ void QG_DlgOptionsDrawing::setupPaperTab() {
 
         lePaperWidth->setEnabled(true);
         lePaperHeight->setEnabled(true);
-    } else {
+    }
+    else {
         lePaperWidth->setEnabled(false);
         lePaperHeight->setEnabled(false);
     }
@@ -1027,47 +1065,47 @@ void QG_DlgOptionsDrawing::setupPaperTab() {
     updatePaperPreview();
 
     // Number of pages
-    sbPagesNumH->setValue(m_graphic->getPagesNumHoriz());
-    sbPagesNumV->setValue(m_graphic->getPagesNumVert());
+    sbPagesNumH->setValue(ps->getPagesNumHoriz());
+    sbPagesNumV->setValue(ps->getPagesNumVert());
 }
 
-void QG_DlgOptionsDrawing::_toRemoveSetupLegacyDimsTab(RS2::LinearFormat& linearFormat, int lunits, int luprec, int aunits, int auprec) {
+void QG_DlgOptionsDrawing::_toRemoveSetupLegacyDimsTab(RS2::LinearFormat& linearFormat, const int lunits, const int luprec,
+                                                       const int aunits, const int auprec) const {
     // dimension text height:
-    auto unit = static_cast<RS2::Unit>(cbUnit->currentIndex());
+    const auto unit = static_cast<RS2::Unit>(cbUnit->currentIndex());
 
     // dimension general factor:
-    double dimfactor = m_graphic->getVariableDouble("$DIMLFAC", 1.0);
+    const double dimfactor = m_graphic->getVariableDouble("$DIMLFAC", 1.0);
     cbDimFactor->setEditText(QString("%1").arg(dimfactor));
 
     // dimension general scale:
-    double dimscale = m_graphic->getVariableDouble("$DIMSCALE", 1.0);
+    const double dimscale = m_graphic->getVariableDouble("$DIMSCALE", 1.0);
     cbDimScale->setEditText(QString("%1").arg(dimscale));
 
-    double dimtxt = m_graphic->getVariableDouble("$DIMTXT", TO_MM(2.5));
+    const double dimtxt = m_graphic->getVariableDouble("$DIMTXT", TO_MM(2.5));
     cbDimTextHeight->setEditText(QString("%1").arg(dimtxt));
 
     // dimension extension line extension:
-    double dimexe = m_graphic->getVariableDouble("$DIMEXE", TO_MM(1.25));
+    const double dimexe = m_graphic->getVariableDouble("$DIMEXE", TO_MM(1.25));
     cbDimExe->setEditText(QString("%1").arg(dimexe));
 
     // dimension extension line offset:
-    double dimexo = m_graphic->getVariableDouble("$DIMEXO", TO_MM(0.625));
+    const double dimexo = m_graphic->getVariableDouble("$DIMEXO", TO_MM(0.625));
     cbDimExo->setEditText(QString("%1").arg(dimexo));
 
     // dimension line gap:
-    double dimgap = m_graphic->getVariableDouble("$DIMGAP", TO_MM(0.625));
+    const double dimgap = m_graphic->getVariableDouble("$DIMGAP", TO_MM(0.625));
     cbDimGap->setEditText(QString("%1").arg(dimgap));
 
-
     // dimension arrow size:
-    double dimasz = m_graphic->getVariableDouble("$DIMASZ", TO_MM(2.5));
+    const double dimasz = m_graphic->getVariableDouble("$DIMASZ", TO_MM(2.5));
     cbDimAsz->setEditText(QString("%1").arg(dimasz));
 
     // dimension tick size:
-    double dimtsz = m_graphic->getVariableDouble("$DIMTSZ", 0.);
+    const double dimtsz = m_graphic->getVariableDouble("$DIMTSZ", 0.);
     cbDimTsz->setEditText(QString("%1").arg(dimtsz));
     // dimension alignment:
-    int dimtih = m_graphic->getVariableInt("$DIMTIH", 0);
+    const int dimtih = m_graphic->getVariableInt("$DIMTIH", 0);
     cbDimTih->setCurrentIndex(dimtih);
     //RLZ todo add more options for dimensions
     cbDimClrT->init(true, false);
@@ -1076,107 +1114,121 @@ void QG_DlgOptionsDrawing::_toRemoveSetupLegacyDimsTab(RS2::LinearFormat& linear
     cbDimLwD->init(true, false);
     cbDimLwE->init(true, false);
     // fixed extension length:
-    double dimfxl = m_graphic->getVariableDouble("$DIMFXL",TO_MM(1.0));
+    const double dimfxl = m_graphic->getVariableDouble("$DIMFXL",TO_MM(1.0));
     cbDimFxL->setValue(dimfxl);
-    int dimfxlon = m_graphic->getVariableInt("$DIMFXLON", 0);
+    const int dimfxlon = m_graphic->getVariableInt("$DIMFXLON", 0);
     if (dimfxlon > 0) {
         cbDimFxL->setEnabled(true);
         cbDimFxLon->setChecked(true);
-    } else {
+    }
+    else {
         cbDimFxL->setEnabled(false);
         cbDimFxLon->setChecked(false);
     }
-    int dimlwd = m_graphic->getVariableInt("$DIMLWD", -2); //default ByBlock
+    const int dimlwd = m_graphic->getVariableInt("$DIMLWD", -2); //default ByBlock
     //    LC_ERR<<__func__<<"() line "<<__LINE__<<": DIMLWD="<<dimlwd;
-    RS2::LineWidth lineWidth = RS2::intToLineWidth(dimlwd);
+    const RS2::LineWidth lineWidth = RS2::intToLineWidth(dimlwd);
     cbDimLwD->setWidth(lineWidth);
-    int dimlwe = m_graphic->getVariableInt("$DIMLWE", -2); //default ByBlock
+    const int dimlwe = m_graphic->getVariableInt("$DIMLWE", -2); //default ByBlock
     cbDimLwE->setWidth(RS2::intToLineWidth(dimlwe));
     //    LC_ERR<<__func__<<"() line "<<__LINE__<<": DIMLwe="<<dimlwe;
 
-
     // Dimensions / length format:
-    int dimlunit = m_graphic->getVariableInt("$DIMLUNIT", lunits);
+    const int dimlunit = m_graphic->getVariableInt("$DIMLUNIT", lunits);
     cbDimLUnit->setCurrentIndex(dimlunit - 1);
 
     // Dimensions length precision:
-    int dimdec = m_graphic->getVariableInt("$DIMDEC", luprec);
+    const int dimdec = m_graphic->getVariableInt("$DIMDEC", luprec);
 
     linearFormat = linearFormatFromUI(cbDimLUnit->currentIndex());
     updateLengthPrecisionCombobox(linearFormat, cbDimDec);
     cbDimDec->setCurrentIndex(dimdec);
     // Dimensions length zeros:
-    int dimzin = m_graphic->getVariableInt("$DIMZIN", 1);
+    const int dimzin = m_graphic->getVariableInt("$DIMZIN", 1);
     cbDimZin->setLinear();
     cbDimZin->setData(dimzin);
 
     // Dimensions / angle format:
-    int dimaunit = m_graphic->getVariableInt("$DIMAUNIT", aunits);
+    const int dimaunit = m_graphic->getVariableInt("$DIMAUNIT", aunits);
     cbDimAUnit->setCurrentIndex(dimaunit);
 
     // Dimensions angle precision:
-    int dimadec = m_graphic->getVariableInt("$DIMADEC", auprec);
+    const int dimadec = m_graphic->getVariableInt("$DIMADEC", auprec);
     updateAnglePrecisionCombobox(angleFormatFromUI(dimaunit), cbDimADec);
     cbDimADec->setCurrentIndex(dimadec);
     // Dimensions angle zeros:
-    int dimazin = m_graphic->getVariableInt("$DIMAZIN", 0);
+    const int dimazin = m_graphic->getVariableInt("$DIMAZIN", 0);
     //    cbDimAZin->setCurrentIndex(dimazin);
     cbDimAZin->setData(dimazin);
 
-    int dimclrd = m_graphic->getVariableInt("$DIMCLRD", 0);
-    int dimclre = m_graphic->getVariableInt("$DIMCLRE", 0);
-    int dimclrt = m_graphic->getVariableInt("$DIMCLRT", 0);
-    cbDimClrD->setColor(RS_FilterDXFRW::numberToColor(dimclrd));
-    cbDimClrE->setColor(RS_FilterDXFRW::numberToColor(dimclre));
-    cbDimClrT->setColor(RS_FilterDXFRW::numberToColor(dimclrt));
+    const int dimclrd = m_graphic->getVariableInt("$DIMCLRD", 0);
+    const int dimclre = m_graphic->getVariableInt("$DIMCLRE", 0);
+    const int dimclrt = m_graphic->getVariableInt("$DIMCLRT", 0);
+    cbDimClrD->setColor(LC_ColorNumbers::numberToColor(dimclrd));
+    cbDimClrE->setColor(LC_ColorNumbers::numberToColor(dimclre));
+    cbDimClrT->setColor(LC_ColorNumbers::numberToColor(dimclrt));
 
-    QString dimtxsty = m_graphic->getVariableString("$DIMTXSTY", "standard");
+    const QString dimtxsty = m_graphic->getVariableString("$DIMTXSTY", "standard");
     cbDimTxSty->setFont(dimtxsty);
-    int dimdsep = m_graphic->getVariableInt("$DIMDSEP", 0);
+    const int dimdsep = m_graphic->getVariableInt("$DIMDSEP", 0);
     (dimdsep == 44) ? cbDimDSep->setCurrentIndex(1) : cbDimDSep->setCurrentIndex(0);
 }
 
 /**
  * Sets the graphic and updates the GUI to match the drawing.
  */
-void QG_DlgOptionsDrawing::setGraphic(RS_Graphic *g) {
+void QG_DlgOptionsDrawing::setGraphic(RS_Graphic* g) {
+    if (m_graphic != g) {
+        m_pendingLineTypes.clear();
+        m_pendingRemovals.clear();
+        m_pendingRenames.clear();
+        m_pendingNewKeys.clear();
+    }
     m_graphic = g;
+    tbNew->setEnabled(m_graphic != nullptr);
+    tbLoad->setEnabled(m_graphic != nullptr);
 
+    m_usedKeys.clear();
     if (m_graphic == nullptr) {
+        twLineTypes->clear();
+        updateExportEnabled();
         RS_DEBUG->print(" QG_DlgOptionsDrawing::setGraphic(nullptr)\n");
         return;
     }
+    for (const QString& name : m_graphic->referencedLineTypeNames()) {
+        m_usedKeys.insert(LC_LineTypeNames::foldName(name.trimmed()));
+    }
 
     // main drawing unit:
-    int insunits = m_graphic->getVariableInt("$INSUNITS", 0);
-    cbUnit->setCurrentIndex(cbUnit->findText(
-        RS_Units::unitToString(RS_FilterDXFRW::numberToUnit(insunits))));
+    m_paperUnit = m_graphic->getUnit();
+    const int insunits = m_graphic->getVariableInt("$INSUNITS", 0);
+    cbUnit->setCurrentIndex(cbUnit->findText(RS_Units::unitToString(RS_FilterDXFRW::numberToUnit(insunits))));
 
     // units / length format:
-    int lunits = m_graphic->getVariableInt("$LUNITS", 2);
+    const int lunits = m_graphic->getVariableInt("$LUNITS", 2);
     cbLengthFormat->setCurrentIndex(lunits - 1);
 
     // units length precision:
-    int luprec = m_graphic->getVariableInt("$LUPREC", 4);
+    const int luprec = m_graphic->getVariableInt("$LUPREC", 4);
 
     RS2::LinearFormat linearFormat = linearFormatFromUI(cbLengthFormat->currentIndex());
     updateLengthPrecisionCombobox(linearFormat, cbLengthPrecision);
     cbLengthPrecision->setCurrentIndex(luprec);
 
     // units / angle format:
-    int aunits = m_graphic->getVariableInt("$AUNITS", 0);
+    const int aunits = m_graphic->getAngleFormat();
     cbAngleFormat->setCurrentIndex(aunits);
 
     // units angle precision:
-    int auprec = m_graphic->getVariableInt("$AUPREC", 2);
+    const int auprec = m_graphic->getVariableInt("$AUPREC", 2);
     updateAnglePrecisionCombobox(angleFormatFromUI(aunits), cbAnglePrecision);
     cbAnglePrecision->setCurrentIndex(auprec);
 
     // angles system setup
-    double baseAngle = m_graphic->getAnglesBase();
+    const double baseAngle = m_graphic->getAnglesBase();
     leAngleBaseZero->setText(QString("%1").arg(RS_Math::rad2deg(baseAngle)));
 
-    bool anglesAreCounterClockwise = m_graphic->areAnglesCounterClockWise();
+    const bool anglesAreCounterClockwise = m_graphic->areAnglesCounterClockWise();
     rbAngleBasePositive->setChecked(anglesAreCounterClockwise);
     rbAngleBaseNegative->setChecked(!anglesAreCounterClockwise);
 
@@ -1201,19 +1253,622 @@ void QG_DlgOptionsDrawing::setGraphic(RS_Graphic *g) {
     setupMetaTab();
     setupUserTab();
     setupVariablesTab();
+    setupLineTypesTab();
 }
 
-void QG_DlgOptionsDrawing::setupVariablesTab(){
-    QHash<QString, RS_Variable>vars = m_graphic->getVariableDict();
+void QG_DlgOptionsDrawing::setupLineTypesTab() const {
+    twLineTypes->clear();
+    if (m_graphic == nullptr) {
+        return;
+    }
+    twLineTypes->setIconSize(QG_LineTypeBox::sampleIconSize());
+    const auto addGroup = [this](const QString& title) {
+        auto* group = new QTreeWidgetItem(twLineTypes, {title});
+        group->setFlags(Qt::ItemIsEnabled);
+        group->setFirstColumnSpanned(true);
+        QFont font = group->font(0);
+        font.setBold(true);
+        group->setFont(0, font);
+        return group;
+    };
+    auto* drawingGroup = addGroup(tr("This drawing"));
+    auto* builtInGroup = addGroup(tr("Built-in"));
+
+    const auto iconSize = twLineTypes->iconSize();
+    const RS2::Unit unit = selectedDrawingUnit();
+    const double pixelsPerUnit = QG_LineTypeBox::samplePixelsPerUnit(unit);
+    const auto addEntry = [this, iconSize, pixelsPerUnit](QTreeWidgetItem* group, const LC_LineType& entry) {
+        auto* item = new QTreeWidgetItem(group, {entry.name, QString(), entry.description});
+        item->setIcon(1, QG_LineTypeBox::patternIcon(entry.pattern, pixelsPerUnit, iconSize,
+                                                    tabLineTypes->devicePixelRatioF(), tabLineTypes->palette()));
+        item->setData(0, Qt::UserRole, entry.name);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        return item;
+    };
+
+    const LC_LineTypeList& list = m_graphic->getLineTypeList();
+    for (unsigned i = 0; i < list.count(); ++i) {
+        const LC_LineType* entry = list.at(i);
+        if (entry == nullptr || QG_LineTypeBox::isDrawingEntry(*entry)) {
+            continue;
+        }
+        const auto type = LC_LineTypeNames::nameToLineType(entry->name);
+        if (type != RS2::LineByLayer && type != RS2::LineByBlock) {
+            addEntry(builtInGroup, *entry);
+        }
+    }
+    for (const LC_LineType& entry : drawingLineTypes()) {
+        QTreeWidgetItem* item = addEntry(drawingGroup, entry);
+        const QString tableKey = tableKeyForDisplayed(entry.name);
+        if (!tableKey.isEmpty() && m_usedKeys.contains(tableKey)) {
+            item->setToolTip(0, tr("In use in the drawing, so it cannot be renamed or removed."));
+        }
+    }
+
+    twLineTypes->expandAll();
+    twLineTypes->resizeColumnToContents(0);
+    twLineTypes->resizeColumnToContents(1);
+    updateEditEnabled();
+    updateExportEnabled();
+}
+
+bool QG_DlgOptionsDrawing::isEditableItem(const QTreeWidgetItem* item) const {
+    if (item == nullptr || item->parent() != twLineTypes->topLevelItem(0)) {
+        return false;
+    }
+    const QString name = item->data(0, Qt::UserRole).toString().trimmed();
+    return !name.isEmpty() && !LC_LineTypeList::isBuiltInName(name);
+}
+
+bool QG_DlgOptionsDrawing::isUnusedDrawingItem(const QTreeWidgetItem* item) const {
+    if (!isEditableItem(item)) {
+        return false;
+    }
+    const QString tableKey = tableKeyForDisplayed(item->data(0, Qt::UserRole).toString());
+    return tableKey.isEmpty() || !m_usedKeys.contains(tableKey);
+}
+
+void QG_DlgOptionsDrawing::updateRowActions() const {
+    const bool enabled = isUnusedDrawingItem(twLineTypes->currentItem());
+    tbRemove->setEnabled(enabled);
+    tbRename->setEnabled(enabled);
+}
+
+void QG_DlgOptionsDrawing::updateEditEnabled() const {
+    tbEdit->setEnabled(isEditableItem(twLineTypes->currentItem()));
+    updateRowActions();
+}
+
+void QG_DlgOptionsDrawing::updateExportEnabled() const {
+    const QTreeWidgetItem* drawingGroup = twLineTypes->topLevelItem(0);
+    tbExport->setEnabled(drawingGroup != nullptr && drawingGroup->childCount() > 0);
+}
+
+QString QG_DlgOptionsDrawing::tableKeyForDisplayed(const QString& name) const {
+    if (m_graphic == nullptr) {
+        return QString();
+    }
+    const QString key = LC_LineTypeNames::foldName(name.trimmed());
+    const LC_LineTypeList& list = m_graphic->getLineTypeList();
+    for (unsigned i = 0; i < list.count(); ++i) {
+        const LC_LineType* entry = list.at(i);
+        if (entry == nullptr || !QG_LineTypeBox::isDrawingEntry(*entry)) {
+            continue;
+        }
+        const QString tableKey = entry->key();
+        if (m_pendingRemovals.contains(tableKey)) {
+            continue;
+        }
+        QString shown = entry->name;
+        const auto rename = m_pendingRenames.constFind(tableKey);
+        if (rename != m_pendingRenames.constEnd()) {
+            shown = rename.value();
+        }
+        if (LC_LineTypeNames::foldName(shown.trimmed()) == key) {
+            return tableKey;
+        }
+    }
+    return QString();
+}
+
+std::vector<LC_LineType> QG_DlgOptionsDrawing::drawingLineTypes() const {
+    std::vector<LC_LineType> rows;
+    if (m_graphic == nullptr) {
+        return rows;
+    }
+    const LC_LineTypeList& list = m_graphic->getLineTypeList();
+    for (unsigned i = 0; i < list.count(); ++i) {
+        const LC_LineType* entry = list.at(i);
+        if (entry == nullptr || !QG_LineTypeBox::isDrawingEntry(*entry)) {
+            continue;
+        }
+        const QString tableKey = entry->key();
+        if (m_pendingRemovals.contains(tableKey)) {
+            continue;
+        }
+        LC_LineType row = *entry;
+        const auto rename = m_pendingRenames.constFind(tableKey);
+        if (rename != m_pendingRenames.constEnd()) {
+            row.name = rename.value();
+        }
+        rows.push_back(row);
+    }
+    const auto pending = pendingLineTypesInUnit(selectedDrawingUnit());
+    for (const LC_LineType& entry : pending) {
+        auto existing = std::find_if(rows.begin(), rows.end(),
+                                     [&entry](const LC_LineType& row) {
+                                         return row.key() == entry.key();
+                                     });
+        if (existing != rows.end()) {
+            // The row keeps the spelling the drawing gives the name.
+            const QString name = existing->name;
+            *existing = entry;
+            existing->name = name;
+        } else {
+            rows.push_back(entry);
+        }
+    }
+    // The combo lists the drawing's own line types in this order too.
+    std::sort(rows.begin(), rows.end(),
+              [](const LC_LineType& left, const LC_LineType& right) {
+                  return left.key() < right.key();
+              });
+    return rows;
+}
+
+bool QG_DlgOptionsDrawing::drawingLineTypeHasComplexElements(const LC_LineType& entry) const {
+    if (m_graphic == nullptr) {
+        return false;
+    }
+    const int index = pendingIndex(entry.name);
+    if (index >= 0 && !m_pendingLineTypes[static_cast<std::size_t>(index)].descriptionOnly) {
+        return false;
+    }
+    // A renamed row still carries the segments archived under its table name.
+    const QString tableKey = tableKeyForDisplayed(entry.name);
+    const LC_LineType* current =
+        tableKey.isEmpty() ? nullptr : m_graphic->getLineTypeList().find(tableKey);
+    if (current == nullptr || !current->hasImportedRecord || current->definitionReplaced) {
+        return false;
+    }
+    const auto* source = m_graphic->dwgAdvancedMetadata().findLineTypeTableEntryByName(
+        current->name.toStdString());
+    if (source == nullptr || source->path != current->pattern) {
+        return false;
+    }
+    return std::any_of(source->segments.begin(), source->segments.end(),
+                       [](const DRW_LTypeSegment& segment) { return segment.shapeFlags != 0; });
+}
+
+QString QG_DlgOptionsDrawing::nameError(const QString& name, const QString& oldKey) const {
+    switch (LC_LineType::checkName(name)) {
+        case LC_LineType::NameCheck::Ok:
+            break;
+        case LC_LineType::NameCheck::Empty:
+            return tr("Enter a name.");
+        case LC_LineType::NameCheck::TooLong:
+            return tr("A name has at most 255 characters.");
+        case LC_LineType::NameCheck::ControlCharacter:
+            return tr("A name cannot hold control characters.");
+        case LC_LineType::NameCheck::ReservedCharacter:
+            return tr("A name cannot hold any of these characters: %1")
+                .arg(QStringLiteral("<>/\\\":;?*|,=`"));
+    }
+    if (LC_LineTypeList::isBuiltInName(name)) {
+        return tr("LibreCAD has a built-in line type of that name.");
+    }
+    const QString key = LC_LineTypeNames::foldName(name.trimmed());
+    if (key == oldKey) {
+        return tr("The drawing already has a line type of that name.");
+    }
+    for (const LC_LineType& row : drawingLineTypes()) {
+        if (row.key() != oldKey && row.key() == key) {
+            return tr("The drawing already has a line type of that name.");
+        }
+    }
+    return QString();
+}
+
+bool QG_DlgOptionsDrawing::removeLineType(const QString& name) {
+    const QString key = LC_LineTypeNames::foldName(name.trimmed());
+    if (m_pendingNewKeys.contains(key)) {
+        const int index = pendingIndex(name);
+        if (index < 0) {
+            return false;
+        }
+        m_pendingLineTypes.erase(m_pendingLineTypes.begin() + index);
+        m_pendingNewKeys.remove(key);
+        setupLineTypesTab();
+        return true;
+    }
+    const QString tableKey = tableKeyForDisplayed(name);
+    if (tableKey.isEmpty() || m_graphic == nullptr) {
+        return false;
+    }
+    const LC_LineType* entry = m_graphic->getLineTypeList().find(tableKey);
+    if (entry == nullptr || LC_LineTypeList::isBuiltInName(entry->name) ||
+        m_usedKeys.contains(tableKey)) {
+        return false;
+    }
+    m_pendingRemovals.insert(tableKey);
+    m_pendingRenames.remove(tableKey);
+    const int index = pendingIndex(name);
+    if (index >= 0) {
+        m_pendingNewKeys.remove(m_pendingLineTypes[static_cast<std::size_t>(index)].entry.key());
+        m_pendingLineTypes.erase(m_pendingLineTypes.begin() + index);
+    }
+    setupLineTypesTab();
+    return true;
+}
+
+bool QG_DlgOptionsDrawing::renameLineType(const QString& oldName, const QString& newName,
+                                          QString* error) {
+    const QString trimmed = newName.trimmed();
+    const QString oldKey = LC_LineTypeNames::foldName(oldName.trimmed());
+    const int newIndex = m_pendingNewKeys.contains(oldKey) ? pendingIndex(oldName) : -1;
+    QString tableKey;
+    if (newIndex < 0) {
+        tableKey = tableKeyForDisplayed(oldName);
+        if (tableKey.isEmpty() || m_graphic == nullptr) {
+            return false;
+        }
+        const LC_LineType* entry = m_graphic->getLineTypeList().find(tableKey);
+        if (entry == nullptr || LC_LineTypeList::isBuiltInName(entry->name) ||
+            m_usedKeys.contains(tableKey)) {
+            return false;
+        }
+    }
+    const QString message = nameError(trimmed, oldKey);
+    if (!message.isEmpty()) {
+        if (error != nullptr) {
+            *error = message;
+        }
+        return false;
+    }
+    if (newIndex >= 0) {
+        m_pendingLineTypes[static_cast<std::size_t>(newIndex)].entry.name = trimmed;
+        m_pendingNewKeys.remove(oldKey);
+        m_pendingNewKeys.insert(LC_LineTypeNames::foldName(trimmed));
+    } else {
+        m_pendingRenames.insert(tableKey, trimmed);
+        const int index = pendingIndex(oldName);
+        if (index >= 0) {
+            m_pendingLineTypes[static_cast<std::size_t>(index)].entry.name = trimmed;
+        }
+    }
+    setupLineTypesTab();
+    const QString newKey = LC_LineTypeNames::foldName(trimmed);
+    QTreeWidgetItem* drawingGroup = twLineTypes->topLevelItem(0);
+    if (drawingGroup != nullptr) {
+        for (int i = 0; i < drawingGroup->childCount(); ++i) {
+            QTreeWidgetItem* item = drawingGroup->child(i);
+            const QString shown = item->data(0, Qt::UserRole).toString();
+            if (LC_LineTypeNames::foldName(shown.trimmed()) == newKey) {
+                twLineTypes->setCurrentItem(item);
+                twLineTypes->scrollToItem(item);
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+void QG_DlgOptionsDrawing::removeCurrentLineType() {
+    const QTreeWidgetItem* item = twLineTypes->currentItem();
+    if (!isUnusedDrawingItem(item)) {
+        return;
+    }
+    removeLineType(item->data(0, Qt::UserRole).toString());
+}
+
+void QG_DlgOptionsDrawing::renameCurrentLineType() {
+    const QTreeWidgetItem* item = twLineTypes->currentItem();
+    if (!isUnusedDrawingItem(item)) {
+        return;
+    }
+    const QString currentName = item->data(0, Qt::UserRole).toString();
+    bool ok = false;
+    QString value = currentName;
+    QString error;
+    for (;;) {
+        const QString candidate = LC_InputTextDialog::getText(
+            this, tr("Rename Line Type"), tr("New name:"), {}, true, value, &ok);
+        if (!ok) {
+            return;
+        }
+        if (renameLineType(currentName, candidate, &error)) {
+            return;
+        }
+        if (error.isEmpty()) {
+            return;
+        }
+        value = candidate.trimmed();
+        QMessageBox::warning(this, tr("Rename Line Type"), error);
+    }
+}
+
+void QG_DlgOptionsDrawing::newLineType() {
+    if (m_graphic == nullptr) {
+        return;
+    }
+    const auto rows = drawingLineTypes();
+    LC_DlgLineTypeEditor editor(this, nullptr, rows, selectedDrawingUnit());
+    if (editor.exec() == QDialog::Accepted) {
+        loadLineTypeEntries({editor.result()});
+    }
+}
+
+void QG_DlgOptionsDrawing::editLineType(const QTreeWidgetItem* item) {
+    if (!isEditableItem(item) || m_graphic == nullptr) {
+        return;
+    }
+    const QString name = item->data(0, Qt::UserRole).toString();
+    const QString key = LC_LineTypeNames::foldName(name.trimmed());
+    const auto rows = drawingLineTypes();
+    const LC_LineType* entry = nullptr;
+    for (const LC_LineType& candidate : rows) {
+        if (candidate.key() == key) {
+            entry = &candidate;
+            break;
+        }
+    }
+    if (entry == nullptr) {
+        return;
+    }
+    LC_DlgLineTypeEditor editor(this, nullptr, rows, selectedDrawingUnit(), entry);
+    if (editor.exec() == QDialog::Accepted) {
+        const auto updated = editor.result();
+        const bool samePattern = updated.pattern == entry->pattern;
+        if (!samePattern || updated.description != entry->description) {
+            loadLineTypeEntries({updated}, samePattern);
+        }
+    }
+}
+
+bool QG_DlgOptionsDrawing::readLineTypeFile(const QString& path, QByteArray& data) {
+    QFile file(path);
+    if (!file.open(QFile::ReadOnly)) {
+        return false;
+    }
+    QByteArray contents = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return false;
+    }
+    data = std::move(contents);
+    return true;
+}
+
+bool QG_DlgOptionsDrawing::writeLineTypeFile(const QString& path,
+                                             const std::vector<LC_LineType>& entries,
+                                             std::vector<LC_LinFile::Issue>* issues) {
+    // The file carries the drawing's values in its own unit; the reader asks
+    // the unit when the file is loaded again.
+    const QByteArray data = LC_LinFile::write(entries, issues);
+    if (data.isEmpty()) {
+        return true;
+    }
+    QSaveFile file(path);
+    if (!file.open(QFile::WriteOnly)) {
+        return false;
+    }
+    return file.write(data) == data.size() && file.commit();
+}
+
+int QG_DlgOptionsDrawing::pendingIndex(const QString& name) const {
+    const QString key = LC_LineTypeNames::foldName(name.trimmed());
+    for (std::size_t i = 0; i < m_pendingLineTypes.size(); ++i) {
+        if (m_pendingLineTypes[i].entry.key() == key) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void QG_DlgOptionsDrawing::loadLineTypeEntries(const std::vector<LC_LineType>& entries,
+                                                bool descriptionOnly) {
+    if (m_graphic == nullptr) {
+        return;
+    }
+    const RS2::Unit unit = selectedDrawingUnit();
+    QString firstLoadedKey;
+    for (const LC_LineType& entry : entries) {
+        const bool replaces = !tableKeyForDisplayed(entry.name).isEmpty() ||
+                              m_graphic->findLineType(entry.name) != nullptr;
+        const int index = pendingIndex(entry.name);
+        if (index >= 0) {
+            PendingLineType& pending = m_pendingLineTypes[static_cast<std::size_t>(index)];
+            if (descriptionOnly) {
+                pending.entry.description = entry.description;
+            } else {
+                pending = {entry, unit, replaces || pending.replaces};
+            }
+        } else {
+            m_pendingLineTypes.push_back({entry, unit, replaces, descriptionOnly && replaces});
+            if (tableKeyForDisplayed(entry.name).isEmpty()) {
+                m_pendingNewKeys.insert(entry.key());
+            }
+        }
+        if (firstLoadedKey.isEmpty()) {
+            firstLoadedKey = entry.key();
+        }
+    }
+    if (firstLoadedKey.isEmpty()) {
+        return;
+    }
+    setupLineTypesTab();
+    QTreeWidgetItem* drawingGroup = twLineTypes->topLevelItem(0);
+    if (drawingGroup != nullptr) {
+        for (int i = 0; i < drawingGroup->childCount(); ++i) {
+            QTreeWidgetItem* item = drawingGroup->child(i);
+            const QString name = item->data(0, Qt::UserRole).toString();
+            if (LC_LineTypeNames::foldName(name.trimmed()) == firstLoadedKey) {
+                twLineTypes->setCurrentItem(item);
+                twLineTypes->scrollToItem(item);
+                break;
+            }
+        }
+    }
+}
+
+bool QG_DlgOptionsDrawing::hasPendingLineTypes() const {
+    return !m_pendingLineTypes.empty() || !m_pendingRemovals.empty() ||
+           !m_pendingRenames.empty();
+}
+
+RS2::Unit QG_DlgOptionsDrawing::selectedDrawingUnit() const {
+    return static_cast<RS2::Unit>(cbUnit->currentIndex());
+}
+
+std::vector<LC_LineType> QG_DlgOptionsDrawing::pendingLineTypesInUnit(const RS2::Unit unit) const {
+    std::vector<LC_LineType> entries;
+    entries.reserve(m_pendingLineTypes.size());
+    for (const PendingLineType& pending : m_pendingLineTypes) {
+        entries.push_back(pending.entry);
+        if (pending.unit == unit || pending.descriptionOnly) {
+            continue;
+        }
+        // Always convert from the unit used by the chooser, even after repeated changes.
+        const double factor = RS_Units::convert(1.0, pending.unit, unit);
+        auto& pattern = entries.back().pattern;
+        for (double& element : pattern) {
+            element *= factor;
+        }
+        if (LC_LineTypeNames::canonicalDashes(pattern).empty()) {
+            pattern.clear();
+        }
+    }
+    return entries;
+}
+
+void QG_DlgOptionsDrawing::loadLineTypesFromFile() {
+    if (m_graphic == nullptr) {
+        return;
+    }
+    QString fileName;
+    if (!LC_FileNameSelectionService::doObtainFileName(
+            this, fileName, true, "lin", QStringLiteral("line_types"), tr("Load Line Types"),
+            tr("Load Line Types"), tr("Line type file (*.%1)"))) {
+        return;
+    }
+    QByteArray data;
+    if (!readLineTypeFile(fileName, data)) {
+        QMessageBox message(QMessageBox::Critical, tr("Load Line Types"),
+                            tr("Cannot open %1.").arg(QDir::toNativeSeparators(fileName)),
+                            QMessageBox::Ok, this);
+        message.setTextFormat(Qt::PlainText);
+        message.exec();
+        return;
+    }
+    QSet<QString> pendingKeys;
+    for (const LC_LineType& row : drawingLineTypes()) {
+        pendingKeys.insert(row.key());
+    }
+    LC_DlgLoadLineTypes dialog(this, fileName, data, nullptr, pendingKeys,
+                               selectedDrawingUnit());
+    if (dialog.isEmpty()) {
+        QMessageBox::information(this, tr("Load Line Types"), tr("The file holds no line types."));
+        return;
+    }
+    if (dialog.exec() == QDialog::Accepted) {
+        loadLineTypeEntries(dialog.chosenEntries());
+    }
+}
+
+void QG_DlgOptionsDrawing::exportLineTypes() {
+    const std::vector<LC_LineType> rows = drawingLineTypes();
+    LC_DlgExportLineTypes dialog(this, rows, selectedDrawingUnit());
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const std::vector<LC_LineType> chosen = dialog.chosenEntries();
+    QString fileName;
+    if (!LC_FileNameSelectionService::doObtainFileName(
+            this, fileName, false, "lin", QStringLiteral("line_types"),
+            tr("Export Line Types"), tr("Export Line Types"), tr("Line type file (*.%1)"))) {
+        return;
+    }
+    std::vector<LC_LinFile::Issue> issues;
+    if (!writeLineTypeFile(fileName, chosen, &issues)) {
+        QMessageBox::critical(this, tr("Export Line Types"),
+                              tr("Cannot write %1.").arg(QDir::toNativeSeparators(fileName)));
+        return;
+    }
+    const int written = static_cast<int>(chosen.size()) - static_cast<int>(issues.size());
+    QString message = tr("Line types exported: %1.").arg(written);
+    if (written == 0) {
+        message += QStringLiteral("\n") + tr("No file was written.");
+    }
+    QSet<int> skipped;
+    for (const LC_LinFile::Issue& issue : issues) {
+        skipped.insert(issue.line);
+    }
+    QStringList builtInNames;
+    QStringList complexNames;
+    int builtInCount = 0;
+    int complexCount = 0;
+    for (std::size_t i = 0; i < chosen.size(); ++i) {
+        if (skipped.contains(static_cast<int>(i) + 1)) {
+            continue;
+        }
+        if (LC_LineTypeList::isBuiltInName(chosen[i].name.trimmed())) {
+            ++builtInCount;
+            if (builtInNames.size() < 20) {
+                builtInNames << chosen[i].name;
+            }
+        }
+        if (drawingLineTypeHasComplexElements(chosen[i])) {
+            ++complexCount;
+            if (complexNames.size() < 20) {
+                complexNames << chosen[i].name;
+            }
+        }
+    }
+    if (builtInCount > 20) {
+        builtInNames << QStringLiteral("...");
+    }
+    if (!builtInNames.isEmpty()) {
+        message += QStringLiteral("\n\n") +
+                   tr("LibreCAD cannot load these exported line types because their names are built in:") +
+                   QStringLiteral("\n") + builtInNames.join(QStringLiteral("\n"));
+    }
+    if (complexCount > 20) {
+        complexNames << QStringLiteral("...");
+    }
+    if (!complexNames.isEmpty()) {
+        message += QStringLiteral("\n\n") +
+                   tr("Text or shapes were omitted from these exported line types:") +
+                   QStringLiteral("\n") + complexNames.join(QStringLiteral("\n"));
+    }
+    if (!issues.empty()) {
+        QStringList lines;
+        const int shown = std::min(20, static_cast<int>(issues.size()));
+        for (int i = 0; i < shown; ++i) {
+            const LC_LinFile::Issue& issue = issues[static_cast<std::size_t>(i)];
+            lines << issue.name + QStringLiteral(": ") + LC_DlgLoadLineTypes::reasonFor(issue.kind);
+        }
+        if (static_cast<int>(issues.size()) > shown) {
+            lines << QStringLiteral("...");
+        }
+        message += QStringLiteral("\n\n") + tr("Left out:") + QStringLiteral("\n") +
+                   lines.join(QStringLiteral("\n"));
+    }
+    QMessageBox result(QMessageBox::Information, tr("Export Line Types"), message,
+                       QMessageBox::Ok, this);
+    result.setTextFormat(Qt::PlainText);
+    result.exec();
+}
+
+void QG_DlgOptionsDrawing::setupVariablesTab() const {
+    QHash<QString, RS_Variable> vars = m_graphic->getVariableDict();
     tabVariables->setRowCount(vars.count());
     QHash<QString, RS_Variable>::iterator it = vars.begin();
     int row = 0;
     while (it != vars.end()) {
         QString name = it.key();
-        if (name.startsWith("$")){
+        if (name.startsWith("$")) {
             name = name.mid(1);
         }
-        auto *nameItem = new QTableWidgetItem(name);
+        auto* nameItem = new QTableWidgetItem(name);
         tabVariables->setItem(row, 0, nameItem);
 
         auto* codeItem = new QTableWidgetItem(QString("%1").arg(it.value().getCode()));
@@ -1238,15 +1893,14 @@ void QG_DlgOptionsDrawing::setupVariablesTab(){
                 break;
             case RS2::VariableVector:
                 tabVariables->setItem(row, 2, new QTableWidgetItem(tr("VECTOR")));
-                str = QString("%1/%2")
-                    .arg(it.value().getVector().x)
-                    .arg(it.value().getVector().y);
-                if (RS_FilterDXFRW::isVariableTwoDimensional(it.key())==false) {
-                    str+= QString("/%1").arg(it.value().getVector().z);
+                const auto rsVector = it.value().getVector();
+                str = QString("%1/%2").arg(rsVector.x).arg(rsVector.y);
+                if (!RS_FilterDXFRW::isVariableTwoDimensional(it.key())) {
+                    str += QString("/%1").arg(rsVector.z);
                 }
                 break;
         }
-        auto *valueItem = new QTableWidgetItem(str);
+        auto* valueItem = new QTableWidgetItem(str);
         tabVariables->setItem(row, 3, valueItem);
         row++;
         ++it;
@@ -1255,7 +1909,7 @@ void QG_DlgOptionsDrawing::setupVariablesTab(){
     tabVariables->setSortingEnabled(true);
 }
 
-void QG_DlgOptionsDrawing::_toRemove_validateDimsOld() {
+void QG_DlgOptionsDrawing::_toRemove_validateDimsOld() const {
     // dim:
     bool ok1 = true;
     double oldValue = m_graphic->getVariableDouble("$DIMTXT", 1.);
@@ -1264,36 +1918,32 @@ void QG_DlgOptionsDrawing::_toRemove_validateDimsOld() {
     if (ok1 && (std::abs(oldValue - newValue) > RS_TOLERANCE)) {
         m_graphic->addVariable("$DIMTXT", newValue, 40);
     }
-    m_graphic->addVariable("$DIMEXE",
-                           RS_Math::eval(cbDimExe->currentText()), 40);
-    m_graphic->addVariable("$DIMEXO",
-                           RS_Math::eval(cbDimExo->currentText()), 40);
+    m_graphic->addVariable("$DIMEXE", RS_Math::eval(cbDimExe->currentText()), 40);
+    m_graphic->addVariable("$DIMEXO", RS_Math::eval(cbDimExo->currentText()), 40);
     bool ok2 = true;
     oldValue = m_graphic->getVariableDouble("$DIMGAP", 1);
     newValue = RS_Math::eval(cbDimGap->currentText(), &ok2);
     //only update text position if a valid new position is specified, bug#3470605
-    ok2 &= (std::abs(oldValue - newValue) > RS_TOLERANCE);
+    ok2 &= std::abs(oldValue - newValue) > RS_TOLERANCE;
     if (ok2) {
         m_graphic->addVariable("$DIMGAP", newValue, 40);
     }
     ok1 = ok1 || ok2;
     oldValue = m_graphic->getVariableDouble("$DIMLFAC", 1);
     newValue = RS_Math::eval(cbDimFactor->currentText(), &ok2);
-    ok2 &= (std::abs(oldValue - newValue) > RS_TOLERANCE);
+    ok2 &= std::abs(oldValue - newValue) > RS_TOLERANCE;
     ok1 = ok1 || ok2;
     oldValue = m_graphic->getVariableDouble("$DIMSCALE", 1);
     newValue = RS_Math::eval(cbDimScale->currentText(), &ok2);
-    ok2 &= (std::abs(oldValue - newValue) > RS_TOLERANCE);
+    ok2 &= std::abs(oldValue - newValue) > RS_TOLERANCE;
     ok1 = ok1 || ok2;
 
-    m_graphic->addVariable("$DIMASZ",
-                           RS_Math::eval(cbDimAsz->currentText()), 40);
+    m_graphic->addVariable("$DIMASZ", RS_Math::eval(cbDimAsz->currentText()), 40);
     //dimension tick size, 0 for no tick
-    m_graphic->addVariable("$DIMTSZ",
-                           RS_Math::eval(cbDimTsz->currentText()), 40);
+    m_graphic->addVariable("$DIMTSZ", RS_Math::eval(cbDimTsz->currentText()), 40);
     //DIMTIH, dimension text, horizontal or aligned
-    int iOldIndex = m_graphic->getVariableInt("$DIMTIH", 0);
-    int iNewIndex = cbDimTih->currentIndex();
+    const int iOldIndex = m_graphic->getVariableInt("$DIMTIH", 0);
+    const int iNewIndex = cbDimTih->currentIndex();
     if (iOldIndex != iNewIndex) {
         ok1 = true;
         m_graphic->addVariable("$DIMTIH", iNewIndex, 70);
@@ -1306,17 +1956,18 @@ void QG_DlgOptionsDrawing::_toRemove_validateDimsOld() {
     m_graphic->addVariable("$DIMLFAC", dimFactor, 40);
     //DIMSCALE, general scale for dimensions
     double dimScale = RS_Math::eval(cbDimScale->currentText());
-    if (dimScale <= DBL_EPSILON)
+    if (dimScale <= DBL_EPSILON) {
         dimScale = 1.0;
+    }
     m_graphic->addVariable("$DIMSCALE", dimScale, 40);
 
-    RS2::LineWidth dimLwDLineWidth = cbDimLwD->getWidth();
-    int lineWidthDValue = RS2::lineWidthToInt(dimLwDLineWidth);
+    const RS2::LineWidth dimLwDLineWidth = cbDimLwD->getWidth();
+    const int lineWidthDValue = RS2::lineWidthToInt(dimLwDLineWidth);
     m_graphic->addVariable("$DIMLWD", lineWidthDValue, 70);
     //    LC_ERR<<__func__<<"() line "<<__LINE__<<": DIMLWD="<<lineWidthDValue;
 
-    RS2::LineWidth dimLwELineWidth = cbDimLwE->getWidth();
-    int lineWidthEValue = RS2::lineWidthToInt(dimLwELineWidth);
+    const RS2::LineWidth dimLwELineWidth = cbDimLwE->getWidth();
+    const int lineWidthEValue = RS2::lineWidthToInt(dimLwELineWidth);
     m_graphic->addVariable("$DIMLWE", lineWidthEValue, 70);
     //    LC_ERR<<__func__<<"() line "<<__LINE__<<": DIMLWE="<<lineWidthEValue;
 
@@ -1329,32 +1980,33 @@ void QG_DlgOptionsDrawing::_toRemove_validateDimsOld() {
     m_graphic->addVariable("$DIMADEC", cbDimADec->currentIndex(), 70);
     //        graphic->addVariable("$DIMAZIN", cbDimAZin->currentIndex(), 70);
     m_graphic->addVariable("$DIMAZIN", cbDimAZin->getData(), 70);
-    int colNum, colRGB;
-    colNum = RS_FilterDXFRW::colorToNumber(cbDimClrD->getColor(), &colRGB);
+    int colRGB = 0;
+    int colNum = LC_ColorNumbers::colorToNumber(cbDimClrD->getColor(), &colRGB);
     m_graphic->addVariable("$DIMCLRD", colNum, 70);
-    colNum = RS_FilterDXFRW::colorToNumber(cbDimClrE->getColor(), &colRGB);
+    colNum = LC_ColorNumbers::colorToNumber(cbDimClrE->getColor(), &colRGB);
     m_graphic->addVariable("$DIMCLRE", colNum, 70);
-    colNum = RS_FilterDXFRW::colorToNumber(cbDimClrT->getColor(), &colRGB);
+    colNum = LC_ColorNumbers::colorToNumber(cbDimClrT->getColor(), &colRGB);
     m_graphic->addVariable("$DIMCLRT", colNum, 70);
-    if (cbDimTxSty->getFont())
+    if (cbDimTxSty->getFont() != nullptr) {
         m_graphic->addVariable("$DIMTXSTY", cbDimTxSty->getFont()->getFileName(), 2);
+    }
     m_graphic->addVariable("$DIMDSEP", (cbDimDSep->currentIndex() == 1) ? 44 : 0, 70);
     m_graphic->updateDimensions(ok1);
 }
 
-bool QG_DlgOptionsDrawing::validateDimensionsTab() {
+bool QG_DlgOptionsDrawing::validateDimensionsTab() const {
     LC_DimStyleTreeModel* model = getDimStylesModel();
     QList<LC_DimStyleItem*> items;
     model->collectAllStyleItems(items);
 
     QList<LC_DimStyle*> newDimStyles;
     QString currentDimStyleName;
-    for (LC_DimStyleItem* item: items) {
-        auto editedStyle = item->dimStyle();
+    for (const LC_DimStyleItem* item : std::as_const(items)) {
+        const auto editedStyle = item->dimStyle();
         newDimStyles.push_back(editedStyle->getCopy());
         if (item->isActive()) {
-           currentDimStyleName = editedStyle->getName();
-           m_graphic->updateFallbackDimStyle(editedStyle);
+            currentDimStyleName = editedStyle->getName();
+            m_graphic->updateFallbackDimStyle(editedStyle);
         }
     }
 
@@ -1366,7 +2018,7 @@ bool QG_DlgOptionsDrawing::validateDimensionsTab() {
     return true;
 }
 
-bool QG_DlgOptionsDrawing::validatePointsTab() {
+bool QG_DlgOptionsDrawing::validatePointsTab() const {
     // Points drawing style:
     // Get currently selected point style from which button is checked
     int pdmode = LC_DEFAULTS_PDMode;
@@ -1448,20 +2100,19 @@ bool QG_DlgOptionsDrawing::validatePointsTab() {
     return true;
 }
 
-void QG_DlgOptionsDrawing::validateSplinesTab() {
+void QG_DlgOptionsDrawing::validateSplinesTab() const {
     // splines:
-    m_graphic->addVariable("$SPLINESEGS",(int) RS_Math::eval(cbSplineSegs->currentText()), 70);
+    m_graphic->addVariable("$SPLINESEGS", static_cast<int>(RS_Math::eval(cbSplineSegs->currentText())), 70);
 
-    RS_DEBUG->print("QG_DlgOptionsDrawing::validate: splinesegs is: %s",
-                    cbSplineSegs->currentText().toLatin1().data());
+    RS_DEBUG->print("QG_DlgOptionsDrawing::validate: splinesegs is: %s", cbSplineSegs->currentText().toLatin1().data());
 
-    m_graphic->addVariable("$JOINSTYLE", cbLineJoin ->currentIndex(), DXF_FORMAT_GC_JoinStyle);
+    m_graphic->addVariable("$JOINSTYLE", cbLineJoin->currentIndex(), DXF_FORMAT_GC_JoinStyle);
     m_graphic->addVariable("$ENDCAPS", cbLineCap->currentIndex(), DXF_FORMAT_GC_Endcaps);
     // update all spline entities in the graphic to match the new settings:
     m_graphic->updateSplines();
 }
 
-void QG_DlgOptionsDrawing::validateGridTab() {
+void QG_DlgOptionsDrawing::validateGridTab() const {
     // grid:
     //graphic->addVariable("$GRIDMODE", (int)cbGridOn->isChecked() , 70);
 
@@ -1472,45 +2123,47 @@ void QG_DlgOptionsDrawing::validateGridTab() {
     *m_spacing = RS_Vector{0.0, 0.0};
     if (cbXSpacing->currentText() == tr("auto")) {
         m_spacing->x = 0.0;
-    } else {
+    }
+    else {
         m_spacing->x = cbXSpacing->currentText().toDouble();
     }
     if (cbYSpacing->currentText() == tr("auto")) {
         m_spacing->y = 0.0;
-    } else {
+    }
+    else {
         m_spacing->y = cbYSpacing->currentText().toDouble();
     }
-    m_graphic->addVariable("$GRIDUNIT", *m_spacing, 10);
+    m_graphic->setUserGridSpacing(*m_spacing);
 
-    bool isometricGrid = !rbOrthogonalGrid->isChecked();
+    const bool isometricGrid = !rbOrthogonalGrid->isChecked();
 
     m_graphic->setIsometricGrid(isometricGrid);
 
     RS2::IsoGridViewType isoView = RS2::IsoGridViewType::IsoTop;
-    if (isometricGrid){
-        if (rbIsoLeft->isChecked()){
+    if (isometricGrid) {
+        if (rbIsoLeft->isChecked()) {
             isoView = RS2::IsoGridViewType::IsoLeft;
         }
-        else if (rbIsoTop->isChecked()){
+        else if (rbIsoTop->isChecked()) {
             isoView = RS2::IsoGridViewType::IsoTop;
         }
-        else if (rbIsoRight->isChecked()){
+        else if (rbIsoRight->isChecked()) {
             isoView = RS2::IsoGridViewType::IsoRight;
         }
         m_graphic->setIsoView(isoView);
     }
 }
 
-void QG_DlgOptionsDrawing::validatePaperTab() {
-    RS2::PaperFormat currentFormat{static_cast<RS2::PaperFormat>(cbPaperFormat->currentIndex())};
+void QG_DlgOptionsDrawing::validatePaperTab() const {
+    const auto currentFormat{static_cast<RS2::PaperFormat>(cbPaperFormat->currentIndex())};
     // paper:
-    m_graphic->setPaperFormat(currentFormat, rbLandscape->isChecked());
+    LC_PlotSettings* ps = m_graphic->getPlotSettings();
+    ps->setPaperFormat(currentFormat, rbLandscape->isChecked());
     // custom paper size:
     if (RS2::Custom == currentFormat) {
-        m_graphic->setPaperSize(RS_Vector(RS_Math::eval(lePaperWidth->text()),
-                                          RS_Math::eval(lePaperHeight->text())));
-        bool landscape;
-        m_graphic->getPaperFormat(&landscape);
+        ps->setPaperSize(RS_Vector(RS_Math::eval(lePaperWidth->text()), RS_Math::eval(lePaperHeight->text())));
+        bool landscape = false;
+        ps->getPaperFormat(&landscape);
         rbLandscape->setChecked(landscape);
     }
 
@@ -1531,11 +2184,10 @@ void QG_DlgOptionsDrawing::validatePaperTab() {
         m_graphic->setActiveLayoutMargins(leftMm, topMm, rightMm, bottomMm);
     }
     // Number of pages:
-    m_graphic->setPagesNum(sbPagesNumH->value(),
-                           sbPagesNumV->value());
+    ps->setPagesNum(sbPagesNumH->value(), sbPagesNumV->value());
 }
 
-void QG_DlgOptionsDrawing::validateMetaTab() {
+void QG_DlgOptionsDrawing::validateMetaTab() const {
     m_graphic->addVariable("$TITLE", leMetaTitle->text(), 1);
     m_graphic->addVariable("$SUBJECT", leMetaSubject->text(), 1);
     m_graphic->addVariable("$AUTHOR", leMetaAuthor->text(), 1);
@@ -1543,20 +2195,20 @@ void QG_DlgOptionsDrawing::validateMetaTab() {
     m_graphic->addVariable("$COMMENTS", leMetaComments->toPlainText(), 1);
 }
 
-void QG_DlgOptionsDrawing::validateUserTab() {
-    m_graphic->addVariable("$USERI1", sbUserI1->value(),70);
-    m_graphic->addVariable("$USERI2", sbUserI2->value(),70);
-    m_graphic->addVariable("$USERI3", sbUserI3->value(),70);
-    m_graphic->addVariable("$USERI4", sbUserI4->value(),70);
-    m_graphic->addVariable("$USERI5", sbUserI5->value(),70);
+void QG_DlgOptionsDrawing::validateUserTab() const {
+    m_graphic->addVariable("$USERI1", sbUserI1->value(), 70);
+    m_graphic->addVariable("$USERI2", sbUserI2->value(), 70);
+    m_graphic->addVariable("$USERI3", sbUserI3->value(), 70);
+    m_graphic->addVariable("$USERI4", sbUserI4->value(), 70);
+    m_graphic->addVariable("$USERI5", sbUserI5->value(), 70);
 
-    m_graphic->addVariable("$USERR1", RS_Math::eval(leUserR1->text(),0.0),40);
-    m_graphic->addVariable("$USERR2", RS_Math::eval(leUserR2->text(),0.0),40);
-    m_graphic->addVariable("$USERR3", RS_Math::eval(leUserR3->text(),0.0),40);
-    m_graphic->addVariable("$USERR4", RS_Math::eval(leUserR4->text(),0.0),40);
-    m_graphic->addVariable("$USERR5", RS_Math::eval(leUserR5->text(),0.0),40);
+    m_graphic->addVariable("$USERR1", RS_Math::eval(leUserR1->text(), 0.0), 40);
+    m_graphic->addVariable("$USERR2", RS_Math::eval(leUserR2->text(), 0.0), 40);
+    m_graphic->addVariable("$USERR3", RS_Math::eval(leUserR3->text(), 0.0), 40);
+    m_graphic->addVariable("$USERR4", RS_Math::eval(leUserR4->text(), 0.0), 40);
+    m_graphic->addVariable("$USERR5", RS_Math::eval(leUserR5->text(), 0.0), 40);
 
-    int row_count = twCustomVars->rowCount();
+    const int row_count = twCustomVars->rowCount();
 
     QHash<QString, QString> newCustomVars;
     for (int i = 0; i < row_count; i++) {
@@ -1567,9 +2219,9 @@ void QG_DlgOptionsDrawing::validateUserTab() {
     m_graphic->replaceCustomVars(newCustomVars);
 }
 
-void QG_DlgOptionsDrawing::validateUnitsTab() {
+void QG_DlgOptionsDrawing::validateUnitsTab() const {
     // units:
-    auto unit = static_cast<RS2::Unit>(cbUnit->currentIndex());
+    const RS2::Unit unit = selectedDrawingUnit();
     m_graphic->setUnit(unit);
 
     RS_Units::setCurrentDrawingUnits(unit);
@@ -1581,12 +2233,12 @@ void QG_DlgOptionsDrawing::validateUnitsTab() {
 
     // angles system
     bool ok{false};
-    double baseAngle = RS_Math::eval(leAngleBaseZero->text(), &ok);
-    if (ok){
-        double baseAngleRad = RS_Math::deg2rad(baseAngle);
+    const double baseAngle = RS_Math::eval(leAngleBaseZero->text(), &ok);
+    if (ok) {
+        const double baseAngleRad = RS_Math::deg2rad(baseAngle);
         m_graphic->setAnglesBase(baseAngleRad);
     }
-    bool anglesCounterClockwise = rbAngleBasePositive->isChecked();
+    const bool anglesCounterClockwise = rbAngleBasePositive->isChecked();
     m_graphic->setAnglesCounterClockwise(anglesCounterClockwise);
 }
 
@@ -1594,27 +2246,36 @@ void QG_DlgOptionsDrawing::validateUnitsTab() {
  * Called when OK is clicked.
  */
 void QG_DlgOptionsDrawing::validate() {
-    auto f = (RS2::LinearFormat) cbLengthFormat->currentIndex();
+    const auto f = static_cast<RS2::LinearFormat>(cbLengthFormat->currentIndex());
     if (f == RS2::Engineering || f == RS2::Architectural) {
         if (static_cast<RS2::Unit>(cbUnit->currentIndex()) != RS2::Inch) {
             QMessageBox::warning(this, tr("Options"),
-                                 tr("For the length formats 'Engineering' and 'Architectural', the "
-                                    "unit must be set to Inch."));
+                                 tr("For the length formats 'Engineering' and 'Architectural', the " "unit must be set to Inch."));
             return;
         }
     }
     if (f == RS2::ArchitecturalMetric) {
         if (static_cast<RS2::Unit>(cbUnit->currentIndex()) != RS2::Meter) {
             QMessageBox::warning(this, tr("Options"),
-                                 tr("For the length format 'Architectural (metric)', the "
-                                    "unit must be set to Meter."));
+                                 tr("For the length format 'Architectural (metric)', the " "unit must be set to Meter."));
             return;
         }
     }
 
     if (m_graphic != nullptr) {
-        validatePaperTab();
+        const auto lineTypes = pendingLineTypesInUnit(selectedDrawingUnit());
+        for (std::size_t i = 0; i < lineTypes.size(); ++i) {
+            const LC_LineType& entry = lineTypes[i];
+            if (entry.pattern.empty() && !m_pendingLineTypes[i].descriptionOnly) {
+                QMessageBox::warning(this, tr("Options"),
+                                     tr("Line type '%1' is out of range in the selected drawing unit.")
+                                         .arg(entry.name));
+                return;
+            }
+        }
+        // the Paper tab shows sizes in the new unit
         validateUnitsTab();
+        validatePaperTab();
         validateGridTab();
         validateSplinesTab();
 
@@ -1624,6 +2285,42 @@ void QG_DlgOptionsDrawing::validate() {
         _toRemove_validateDimsOld();
 #endif
         validateDimensionsTab();
+        for (const QString& name : m_pendingRemovals) {
+            m_graphic->removeLineType(name);
+        }
+        // Renames go through temporary names, so one may take a name another
+        // frees (B to C, then A to B) whatever order the hash gives them in.
+        std::vector<std::pair<QString, QString>> stagedRenames;
+        int counter = 0;
+        for (auto it = m_pendingRenames.constBegin(); it != m_pendingRenames.constEnd(); ++it) {
+            QString temporary;
+            do {
+                temporary = QStringLiteral("LC_RENAMING_%1").arg(++counter);
+            } while (m_graphic->findLineType(temporary) != nullptr);
+            if (m_graphic->renameLineType(it.key(), temporary)) {
+                stagedRenames.emplace_back(temporary, it.value());
+            }
+        }
+        for (const auto& step : stagedRenames) {
+            m_graphic->renameLineType(step.first, step.second);
+        }
+        for (std::size_t i = 0; i < lineTypes.size(); ++i) {
+            const LC_LineType& entry = lineTypes[i];
+            const auto& pending = m_pendingLineTypes[i];
+            if (pending.descriptionOnly) {
+                m_graphic->redefineLineType(entry.name, entry.pattern, entry.description, false);
+            } else if (m_graphic->findLineType(entry.name) == nullptr) {
+                m_graphic->addLineType(new LC_LineType(entry));
+            } else if (pending.replaces) {
+                // The writer saves the table's definition over the record the
+                // drawing's file had, so the new definition survives a save.
+                m_graphic->redefineLineType(entry.name, entry.pattern, entry.description);
+            }
+        }
+        m_pendingLineTypes.clear();
+        m_pendingRemovals.clear();
+        m_pendingRenames.clear();
+        m_pendingNewKeys.clear();
         validatePointsTab();
         validateMetaTab();
         validateUserTab();
@@ -1637,8 +2334,8 @@ void QG_DlgOptionsDrawing::validate() {
 /**
  * Updates the length precision combobox
  */
-void QG_DlgOptionsDrawing::updateLengthPrecision() {
-    RS2::LinearFormat linearFormat = linearFormatFromUI(cbLengthFormat->currentIndex());
+void QG_DlgOptionsDrawing::updateLengthPrecision() const {
+    const RS2::LinearFormat linearFormat = linearFormatFromUI(cbLengthFormat->currentIndex());
     updateLengthPrecisionCombobox(linearFormat, cbLengthPrecision);
 
     switch (linearFormat) {
@@ -1652,8 +2349,9 @@ void QG_DlgOptionsDrawing::updateLengthPrecision() {
             break;
         }
         case RS2::Decimal: {
-            auto unit = static_cast<RS2::Unit>(cbUnit->currentIndex());
-            if (unit == RS2::Foot || unit == RS2::Inch || unit == RS2::Microinch || unit == RS2::Mil || unit == RS2::Mile || unit == RS2::Yard) {
+            const auto unit = static_cast<RS2::Unit>(cbUnit->currentIndex());
+            if (unit == RS2::Foot || unit == RS2::Inch || unit == RS2::Microinch || unit == RS2::Mil || unit == RS2::Mile || unit ==
+                RS2::Yard) {
                 cbUnit->setCurrentIndex(RS2::Millimeter);
             }
             break;
@@ -1666,13 +2364,12 @@ void QG_DlgOptionsDrawing::updateLengthPrecision() {
 /**
  * Updates the Dimension length precision combobox
  */
-void QG_DlgOptionsDrawing::updateDimLengthPrecision() {
-    RS2::LinearFormat linearFormat = linearFormatFromUI(cbDimLUnit->currentIndex());
+void QG_DlgOptionsDrawing::updateDimLengthPrecision() const {
+    const RS2::LinearFormat linearFormat = linearFormatFromUI(cbDimLUnit->currentIndex());
     updateLengthPrecisionCombobox(linearFormat, cbDimDec);
 }
 
-void QG_DlgOptionsDrawing::updateLengthPrecisionCombobox(RS2::LinearFormat unit, QComboBox* p){
-
+void QG_DlgOptionsDrawing::updateLengthPrecisionCombobox(const RS2::LinearFormat unit, QComboBox* p) {
     p->clear();
 
     switch (unit) {
@@ -1749,8 +2446,7 @@ void QG_DlgOptionsDrawing::updateLengthPrecisionCombobox(RS2::LinearFormat unit,
             p->setCurrentIndex(2); // fixme - which precision is default for which unit type?
             break;
         }
-        default:
-            LC_ERR << "QG_DlgOptionsDrawing::updateLengthPrecisionCombobox: error";
+        default: LC_ERR << "QG_DlgOptionsDrawing::updateLengthPrecisionCombobox: error";
             break;
     }
 }
@@ -1758,32 +2454,29 @@ void QG_DlgOptionsDrawing::updateLengthPrecisionCombobox(RS2::LinearFormat unit,
 /**
  * Updates the angle precision combobox
  */
-void QG_DlgOptionsDrawing::updateAnglePrecision() {
-    RS2::AngleFormat angleFormat = angleFormatFromUI(cbAngleFormat->currentIndex());
+void QG_DlgOptionsDrawing::updateAnglePrecision() const {
+    const RS2::AngleFormat angleFormat = angleFormatFromUI(cbAngleFormat->currentIndex());
     updateAnglePrecisionCombobox(angleFormat, cbAnglePrecision);
 }
 
 /**
  * Updates the dimension angle precision combobox
  */
-void QG_DlgOptionsDrawing::updateDimAnglePrecision() {
-    RS2::AngleFormat angleFormat = angleFormatFromUI(cbDimAUnit->currentIndex());
+void QG_DlgOptionsDrawing::updateDimAnglePrecision() const {
+    const RS2::AngleFormat angleFormat = angleFormatFromUI(cbDimAUnit->currentIndex());
     updateAnglePrecisionCombobox(angleFormat, cbDimADec);
 }
 
 /**
  * Updates the preview of unit display.
  */
-void QG_DlgOptionsDrawing::updateUnitsPreview() {
-    QString prev = RS_Units::formatLinear(14.43112351,
-								  static_cast<RS2::Unit>(cbUnit->currentIndex()),
-								  static_cast<RS2::LinearFormat>(cbLengthFormat->currentIndex()),
-                                  cbLengthPrecision->currentIndex());
+void QG_DlgOptionsDrawing::updateUnitsPreview() const {
+    QString prev = RS_Units::formatLinear(14.43112351, static_cast<RS2::Unit>(cbUnit->currentIndex()),
+                                          static_cast<RS2::LinearFormat>(cbLengthFormat->currentIndex()),
+                                          cbLengthPrecision->currentIndex());
     lLinear->setText(prev);
 
-    prev = RS_Units::formatAngle(0.5327714,
-								 static_cast<RS2::AngleFormat>(cbAngleFormat->currentIndex()),
-                                 cbAnglePrecision->currentIndex());
+    prev = RS_Units::formatAngle(0.5327714, static_cast<RS2::AngleFormat>(cbAngleFormat->currentIndex()), cbAnglePrecision->currentIndex());
     lAngular->setText(prev);
 }
 
@@ -1791,55 +2484,79 @@ void QG_DlgOptionsDrawing::updateUnitsPreview() {
  * Updates the paper size. Called for initialisation as well as when the
  * paper format changes.
  */
-void  QG_DlgOptionsDrawing::updatePaperSize() {
-    auto format = (RS2::PaperFormat)cbPaperFormat->currentIndex();
+void QG_DlgOptionsDrawing::updatePaperSize() const {
+    const auto format = static_cast<RS2::PaperFormat>(cbPaperFormat->currentIndex());
 
     RS_Vector s; //paper size: width, height
-    if (format==RS2::Custom) {
+    if (format == RS2::Custom) {
         s.x = RS_Math::eval(lePaperWidth->text());
         s.y = RS_Math::eval(lePaperHeight->text());
     }
     else {
         //display paper size according to current units
-        s = RS_Units::convert(
-            RS_Units::paperFormatToSize(format),
-            RS2::Millimeter,
-            static_cast<RS2::Unit>(cbUnit->currentIndex())
-        );
+        s = RS_Units::convert(RS_Units::paperFormatToSize(format), RS2::Millimeter, static_cast<RS2::Unit>(cbUnit->currentIndex()));
     }
 
     if (rbLandscape->isChecked() != (s.x > s.y)) {
         std::swap(s.x, s.y);
     }
-    m_graphic->setPaperSize(s);
 
     lePaperWidth->blockSignals(true);
-    lePaperWidth->setText(QString("%1").setNum(s.x,'g',5));
+    lePaperWidth->setText(QString("%1").setNum(s.x, 'g', 5));
     lePaperWidth->blockSignals(false);
 
     lePaperHeight->blockSignals(true);
-    lePaperHeight->setText(QString("%1").setNum(s.y,'g',5));
+    lePaperHeight->setText(QString("%1").setNum(s.y, 'g', 5));
     lePaperHeight->blockSignals(false);
 
     if (RS2::Custom == cbPaperFormat->currentIndex()) {
         lePaperWidth->setEnabled(true);
         lePaperHeight->setEnabled(true);
-    } else {
+    }
+    else {
         lePaperWidth->setEnabled(false);
         lePaperHeight->setEnabled(false);
     }
+    // the unit the sizes are in
+    const QString unit = m_paperUnit == RS2::None ? QString() : QString(" (%1)").arg(RS_Units::unitToString(m_paperUnit));
+    formatGroupBox->setTitle(tr("Format") + unit);
+    marginsGroupBox->setTitle(tr("Margins") + unit);
     updateUnitsPreview();
     updatePaperPreview();
+}
+
+/**
+ * Shows the paper size and margins in the unit chosen on the Units tab, the unit
+ * OK applies them in. The paper keeps its size, as it does when the drawing's
+ * unit changes.
+ */
+void QG_DlgOptionsDrawing::updatePaperUnit() {
+    const auto unit = static_cast<RS2::Unit>(cbUnit->currentIndex());
+    if (m_graphic == nullptr || unit == m_paperUnit) {
+        return;
+    }
+    const auto convert = [this, unit](QLineEdit* edit) {
+        return RS_Units::convert(RS_Math::eval(edit->text()), m_paperUnit, unit);
+    };
+    if (cbPaperFormat->currentIndex() == RS2::Custom) {
+        lePaperWidth->setText(QString("%1").setNum(convert(lePaperWidth), 'g', 5));
+        lePaperHeight->setText(QString("%1").setNum(convert(lePaperHeight), 'g', 5));
+    }
+    for (QLineEdit* margin : {leMarginLeft, leMarginTop, leMarginRight, leMarginBottom}) {
+        margin->setText(QString::number(convert(margin)));
+    }
+    m_paperUnit = unit;
+    updatePaperSize();
 }
 
 /**
  * Updates all unit labels that depend on the global unit.
  */
 void QG_DlgOptionsDrawing::updateUnitLabels() {
-    auto u = static_cast<RS2::Unit>(cbUnit->currentIndex());
-    QString unitSign = RS_Units::unitToSign(u);
-    auto labels = {lDimUnit1, lDimUnit2, lDimUnit3, lDimUnit4, lDimUnit5, lDimUnit6, lDimUnit7};
-    for(QLabel* unitLabel : labels) {
+    const auto u = static_cast<RS2::Unit>(cbUnit->currentIndex());
+    const QString unitSign = RS_Units::unitToSign(u);
+    const auto labels = {lDimUnit1, lDimUnit2, lDimUnit3, lDimUnit4, lDimUnit5, lDimUnit6, lDimUnit7};
+    for (QLabel* unitLabel : labels) {
         unitLabel->setText(unitSign);
     }
     //have to update paper size when unit changes
@@ -1849,17 +2566,18 @@ void QG_DlgOptionsDrawing::updateUnitLabels() {
 /**
  * Updates paper preview with specified size and margins.
  */
-void QG_DlgOptionsDrawing::updatePaperPreview() {
-    auto paperWidthText = lePaperWidth->text();
-    auto paperHeightText = lePaperHeight->text();
+void QG_DlgOptionsDrawing::updatePaperPreview() const {
+    const auto paperWidthText = lePaperWidth->text();
+    const auto paperHeightText = lePaperHeight->text();
 
-    double paperW = RS_Math::eval(paperWidthText);
-    double paperH = RS_Math::eval(paperHeightText);
+    const double paperW = RS_Math::eval(paperWidthText);
+    const double paperH = RS_Math::eval(paperHeightText);
 
     rbLandscape->blockSignals(true);
     if (paperW > paperH) {
         rbLandscape->setChecked(true);
-    } else {
+    }
+    else {
         rbPortrait->setChecked(true);
     }
     rbLandscape->blockSignals(false);
@@ -1872,26 +2590,24 @@ void QG_DlgOptionsDrawing::updatePaperPreview() {
     // the read path above already populated.
     const auto previewMargins = m_graphic->activeLayoutMargins();
     const RS2::Unit previewUnit = m_graphic->getUnit();
-    int lMargin = qRound(RS_Math::eval(leMarginLeft->text(),-1) * scale);
+    int lMargin = qRound(RS_Math::eval(leMarginLeft->text(), -1) * scale);
     if (lMargin < 0.0)
         lMargin = RS_Units::convert(previewMargins[0], RS2::Millimeter, previewUnit);
-    int tMargin = qRound(RS_Math::eval(leMarginTop->text(),-1) * scale);
+    int tMargin = qRound(RS_Math::eval(leMarginTop->text(), -1) * scale);
     if (tMargin < 0.0)
         tMargin = RS_Units::convert(previewMargins[1], RS2::Millimeter, previewUnit);
-    int rMargin = qRound(RS_Math::eval(leMarginRight->text(),-1) * scale);
+    int rMargin = qRound(RS_Math::eval(leMarginRight->text(), -1) * scale);
     if (rMargin < 0.0)
         rMargin = RS_Units::convert(previewMargins[2], RS2::Millimeter, previewUnit);
-    int bMargin = qRound(RS_Math::eval(leMarginBottom->text(),-1) * scale);
+    int bMargin = qRound(RS_Math::eval(leMarginBottom->text(), -1) * scale);
     if (bMargin < 0.0)
         bMargin = RS_Units::convert(previewMargins[3], RS2::Millimeter, previewUnit);
     int printAreaW = qRound(paperW*scale) - lMargin - rMargin;
     int printAreaH = qRound(paperH*scale) - tMargin - bMargin;
     m_paperScene->clear();
-    m_paperScene->setSceneRect(0, 0, qRound(paperW*scale), qRound(paperH*scale));
-    m_paperScene->addRect(0, 0, qRound(paperW*scale), qRound(paperH*scale),
-                        QPen(Qt::black), QBrush(Qt::lightGray));
-    m_paperScene->addRect(lMargin+1, tMargin+1, printAreaW-1, printAreaH-1,
-                        QPen(Qt::NoPen), QBrush(Qt::white));
+    m_paperScene->setSceneRect(0, 0, qRound(paperW * scale), qRound(paperH * scale));
+    m_paperScene->addRect(0, 0, qRound(paperW * scale), qRound(paperH * scale), QPen(Qt::black), QBrush(Qt::lightGray));
+    m_paperScene->addRect(lMargin + 1, tMargin + 1, printAreaW - 1, printAreaH - 1, QPen(Qt::NoPen), QBrush(Qt::white));
 }
 
 void QG_DlgOptionsDrawing::resizeEvent(QResizeEvent* event) {
@@ -1908,7 +2624,7 @@ void QG_DlgOptionsDrawing::showEvent(QShowEvent* event) {
 }
 
 // fixme - sand - review and probably remove after investigating GridSpacingX setting
-void QG_DlgOptionsDrawing::on_cbGridOn_toggled(bool checked){
+void QG_DlgOptionsDrawing::on_cbGridOn_toggled(const bool checked) const {
     rbIsoTop->setEnabled(checked);
     rbOrthogonalGrid->setEnabled(checked);
     rbIsoLeft->setEnabled(checked);
@@ -1921,50 +2637,48 @@ void QG_DlgOptionsDrawing::onLandscapeToggled(bool /*checked*/) {
     updatePaperSize();
 }
 
-void QG_DlgOptionsDrawing::disableXSpacing(bool checked) {
-    if (checked){
+void QG_DlgOptionsDrawing::disableXSpacing(const bool checked) const {
+    if (checked) {
         cbXSpacing->setEnabled(false);
     }
 }
 
-void QG_DlgOptionsDrawing::enableXSpacing(bool checked) {
-    if (checked){
-        cbXSpacing ->setEnabled(true);
+void QG_DlgOptionsDrawing::enableXSpacing(const bool checked) const {
+    if (checked) {
+        cbXSpacing->setEnabled(true);
     }
 }
 
-void QG_DlgOptionsDrawing::onDimFxLonToggled(bool checked) {
+void QG_DlgOptionsDrawing::onDimFxLonToggled(const bool checked) const {
     cbDimFxL->setEnabled(checked);
 }
 
 void QG_DlgOptionsDrawing::onRelSizeToggled([[maybe_unused]] bool checked) {
-//	RS_DEBUG->print(RS_Debug::D_ERROR,"QG_DlgOptionsDrawing::on_rbRelSize_toggled, checked = %d",checked);
+    //	RS_DEBUG->print(RS_Debug::D_ERROR,"QG_DlgOptionsDrawing::on_rbRelSize_toggled, checked = %d",checked);
     updateLPtSzUnits();
 }
 
 /*	Updates the text string for the point size units label  */
-void QG_DlgOptionsDrawing::updateLPtSzUnits() {
-//	RS_DEBUG->print(RS_Debug::D_ERROR,"QG_DlgOptionsDrawing::updateLPtSzUnits, rbRelSize->isChecked() = %d",rbRelSize->isChecked());
-    if (rbRelSize->isChecked())
+void QG_DlgOptionsDrawing::updateLPtSzUnits() const {
+    //	RS_DEBUG->print(RS_Debug::D_ERROR,"QG_DlgOptionsDrawing::updateLPtSzUnits, rbRelSize->isChecked() = %d",rbRelSize->isChecked());
+    if (rbRelSize->isChecked()) {
         lPtSzUnits->setText(QApplication::translate("QG_DlgOptionsDrawing", "Screen %", nullptr));
-    else
+    }
+    else {
         lPtSzUnits->setText(QApplication::translate("QG_DlgOptionsDrawing", "Dwg Units", nullptr));
+    }
 }
 
-void QG_DlgOptionsDrawing::showInitialTab(int tabIndex) {
-    if (tabIndex > 0){
+void QG_DlgOptionsDrawing::showInitialTab(const int tabIndex) const {
+    if (tabIndex > 0) {
         tabWidget->setCurrentIndex(tabIndex);
     }
 }
 
 void QG_DlgOptionsDrawing::fillLinearUnitsCombobox(QComboBox* combobox) {
     QStringList unitList;
-    unitList << tr("Scientific")
-        << tr("Decimal")
-        << tr("Engineering")
-        << tr("Architectural")
-        << tr("Fractional")
-        << tr("Architectural (metric)");
+    unitList << tr("Scientific") << tr("Decimal") << tr("Engineering") << tr("Architectural") << tr("Fractional") << tr(
+        "Architectural (metric)");
 
     combobox->insertItems(0, unitList);
 }
@@ -1972,16 +2686,12 @@ void QG_DlgOptionsDrawing::fillLinearUnitsCombobox(QComboBox* combobox) {
 void QG_DlgOptionsDrawing::fillAngleUnitsCombobox(QComboBox* combobox) {
     // init angle units combobox:
     QStringList aunitList;
-    aunitList << tr("Decimal Degrees")
-        << tr("Deg/min/sec")
-        << tr("Gradians")
-        << tr("Radians")
-        << tr("Surveyor's units");
+    aunitList << tr("Decimal Degrees") << tr("Deg/min/sec") << tr("Gradians") << tr("Radians") << tr("Surveyor's units");
     combobox->insertItems(0, aunitList);
 }
 
-RS2::AngleFormat QG_DlgOptionsDrawing::angleFormatFromUI(int current_index) {
-    switch (current_index) {
+RS2::AngleFormat QG_DlgOptionsDrawing::angleFormatFromUI(const int currentIndex) {
+    switch (currentIndex) {
         case 0:
             return RS2::DegreesDecimal;
         case 1:
@@ -1997,7 +2707,7 @@ RS2::AngleFormat QG_DlgOptionsDrawing::angleFormatFromUI(int current_index) {
     }
 }
 
-RS2::LinearFormat QG_DlgOptionsDrawing::linearFormatFromUI(int currentIndex) {
+RS2::LinearFormat QG_DlgOptionsDrawing::linearFormatFromUI(const int currentIndex) {
     switch (currentIndex) {
         case 0:
             return RS2::Scientific;
@@ -2011,8 +2721,7 @@ RS2::LinearFormat QG_DlgOptionsDrawing::linearFormatFromUI(int currentIndex) {
             return RS2::Fractional;
         case 5:
             return RS2::ArchitecturalMetric;
-        default:
-            LC_ERR << QString("QG_DlgOptionsDrawing::linearFormatFromUI: error. Value: %1").arg(currentIndex);
+        default: LC_ERR << QString("QG_DlgOptionsDrawing::linearFormatFromUI: error. Value: %1").arg(currentIndex);
             return RS2::Decimal;
     }
 }
@@ -2020,8 +2729,8 @@ RS2::LinearFormat QG_DlgOptionsDrawing::linearFormatFromUI(int currentIndex) {
 /**
  * Updates the angle precision combobox
  */
-void QG_DlgOptionsDrawing::updateAnglePrecisionCombobox(RS2::AngleFormat format, QComboBox* p)  {
-    int index = p->currentIndex();
+void QG_DlgOptionsDrawing::updateAnglePrecisionCombobox(const RS2::AngleFormat format, QComboBox* p) {
+    const int index = p->currentIndex();
     p->clear();
     switch (format) {
         case RS2::DegreesDecimal: {
@@ -2064,8 +2773,7 @@ void QG_DlgOptionsDrawing::updateAnglePrecisionCombobox(RS2::AngleFormat format,
             p->addItem("0.00000000r");
             break;
         }
-        case RS2::AngleFormat::Surveyors:{
-
+        case RS2::AngleFormat::Surveyors: {
             p->addItem("N 0d E");
             p->addItem("N 0d00' E");
             p->addItem("N 0d00'00\" E");

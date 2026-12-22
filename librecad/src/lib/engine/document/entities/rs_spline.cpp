@@ -25,25 +25,175 @@
 ** This copyright notice MUST APPEAR in all copies of the script!
 **
 **********************************************************************/
-// File: rs_spline.cpp
+
+#include "rs_spline.h"
+#include "lc_splinedetail.h"
 
 #include <algorithm>
+#include <cstring>
+#include <cmath>
 #include <iostream>
+#include <limits>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <optional>
+#include <type_traits>
+#include <utility>
 
+#include <boost/multiprecision/cpp_int.hpp>
+
+#include "lc_curveoffset.h"
+#include "lc_scaledtolerance.h"
 #include "lc_splinehelper.h"
 #include "rs_debug.h"
 #include "rs_line.h"
 #include "rs_math.h"
 #include "rs_painter.h"
-#include "rs_spline.h"
+#include "rs_pen.h"
+
+using namespace LC_SplineDetail;
 
 namespace {
 constexpr double g_knotTolerance = 5e-6;
 
-bool compareVector(const RS_Vector &va, const RS_Vector &vb,
-                   double tol = RS_TOLERANCE) {
-  return va.distanceTo(vb) <= tol;
+bool sameDoubleBits(double a, double b) noexcept {
+  return std::memcmp(&a, &b, sizeof(double)) == 0;
 }
+
+bool sameNumberBits(const std::vector<double> &a, const std::vector<double> &b) noexcept {
+  return a.size() == b.size() &&
+      std::equal(a.begin(), a.end(), b.begin(), sameDoubleBits);
+}
+
+bool samePointBits(const RS_Vector &a, const RS_Vector &b) noexcept {
+  return a.valid == b.valid && sameDoubleBits(a.x, b.x) && sameDoubleBits(a.y, b.y) && sameDoubleBits(a.z, b.z);
+}
+
+bool finitePoint(const RS_Vector &point) noexcept {
+  return point.valid && std::isfinite(point.x) && std::isfinite(point.y) &&
+         std::isfinite(point.z);
+}
+
+double coordinateUlp(const double value) noexcept {
+  const double above = std::nextafter(value, std::numeric_limits<double>::infinity());
+  const double below = std::nextafter(value, -std::numeric_limits<double>::infinity());
+  double step = 0.0;
+  if (std::isfinite(above)) step = std::max(step, std::abs(above - value));
+  if (std::isfinite(below)) step = std::max(step, std::abs(value - below));
+  return step;
+}
+
+double evaluationSeamTolerance(const std::vector<RS_Vector> &controls,
+                               const RS_Vector &first,
+                               const RS_Vector &last) noexcept {
+  if (controls.empty()) return std::numeric_limits<double>::quiet_NaN();
+  RS_Vector low = controls.front();
+  RS_Vector high = low;
+  for (const RS_Vector &control : controls) {
+    low = RS_Vector::minimum(low, control);
+    high = RS_Vector::maximum(high, control);
+  }
+  const double extent = low.distanceTo(high);
+  if (!std::isfinite(extent)) return std::numeric_limits<double>::quiet_NaN();
+  const double pointUlp = std::max(
+      {coordinateUlp(first.x), coordinateUlp(first.y),
+       coordinateUlp(last.x), coordinateUlp(last.y)});
+  return 2.0 * std::max(std::numeric_limits<double>::epsilon() * extent,
+                        pointUlp);
+}
+
+std::optional<bool> geometricSeamStatus(const RS_Spline &spline) {
+  const auto classify = [&](const RS_Vector &first,
+                            const RS_Vector &last) -> std::optional<bool> {
+    if (!finitePoint(first) || !finitePoint(last)) return std::nullopt;
+    const double gap = first.distanceTo(last);
+    const double tolerance = evaluationSeamTolerance(
+        spline.getData().controlPoints, first, last);
+    if (!std::isfinite(gap) || !std::isfinite(tolerance)) return std::nullopt;
+    return gap <= tolerance;
+  };
+  const auto displayedStatus = [&](const RS_Spline &displayed)
+      -> std::optional<bool> {
+    if (displayed.count() == 0) return std::nullopt;
+    const RS_Entity *firstEntity = displayed.entityAt(0);
+    const RS_Entity *lastEntity = displayed.entityAt(displayed.count() - 1);
+    if (!firstEntity || !lastEntity) return std::nullopt;
+    return classify(firstEntity->getStartpoint(), lastEntity->getEndpoint());
+  };
+
+  if (const auto displayed = displayedStatus(spline); displayed)
+    return displayed;
+
+  double startParameter = 0.0;
+  double endParameter = 0.0;
+  if (spline.getParameterDomain(startParameter, endParameter)) {
+    if (const auto evaluated = classify(spline.getPointAt(startParameter),
+                                        spline.getPointAt(endParameter));
+        evaluated)
+      return evaluated;
+  }
+
+  // update() may have been called by a client to clear the current display.
+  // Rebuild a disposable source view so the seam check uses the same endpoints
+  // as normal display generation, even for legacy layouts whose direct endpoint
+  // evaluation is not available.
+  RS_Spline rebuilt(nullptr, spline.getData());
+  return displayedStatus(rebuilt);
+}
+
+bool hasFiniteSplineData(const RS_SplineData &data) noexcept {
+  return std::all_of(data.controlPoints.begin(), data.controlPoints.end(), finitePoint) &&
+         std::all_of(data.weights.begin(), data.weights.end(),
+                     [](const double weight) {
+                       return std::isfinite(weight) && weight > 0.0;
+                     }) &&
+         std::all_of(data.knotslist.begin(), data.knotslist.end(),
+                     [](const double knot) { return std::isfinite(knot); });
+}
+
+bool isPeriodicKnotExtension(const RS_SplineData &data) noexcept {
+  if (data.degree == 0 || data.controlPoints.size() <= data.degree)
+    return false;
+  const size_t periodKnotCount = data.controlPoints.size() - data.degree;
+  if (periodKnotCount == 0 ||
+      data.knotslist.size() != periodKnotCount + 2 * data.degree + 1)
+    return false;
+  const double period = data.knotslist[periodKnotCount] - data.knotslist[0];
+  if (!std::isfinite(period) || !(period > 0.0)) return false;
+  for (size_t i = 0; i + periodKnotCount < data.knotslist.size(); ++i) {
+    const double expected = data.knotslist[i] + period;
+    const double actual = data.knotslist[i + periodKnotCount];
+    if (!std::isfinite(expected) || !std::isfinite(actual)) return false;
+    const double tolerance = 2.0 * std::max(
+        {coordinateUlp(expected), coordinateUlp(actual),
+         std::numeric_limits<double>::epsilon() * std::abs(period)});
+    if (std::abs(actual - expected) > tolerance) return false;
+  }
+  return true;
+}
+
+void transformTangentByMirror(RS_Vector &tangent, const RS_Vector &axisStart,
+                              const RS_Vector &axisEnd) {
+  RS_Vector origin{0.0, 0.0, 0.0};
+  RS_Vector mirroredOrigin = origin;
+  mirroredOrigin.mirror(axisStart, axisEnd);
+  tangent.mirror(axisStart, axisEnd);
+  tangent -= mirroredOrigin;
+}
+
+void transformTangentByScale(RS_Vector &tangent, const RS_Vector &factor) {
+  tangent.x *= factor.x;
+  tangent.y *= factor.y;
+  tangent.z *= factor.z;
+}
+
+// Display polylines use at least this many segments when space permits and
+// refine where the curvature exceeds the relative tolerance. Every component
+// consumes part of the single hard segment budget; excess spans are not joined
+// by a coarse global fallback.
+constexpr int g_minimumDisplaySegments = 32;
+constexpr double g_displayRelativeTolerance = 1e-3;
 
 /// Solves the dense linear system for spline interpolation (internal control
 /// points). Wraps RS_Math::linearSolver with proper augmented matrix
@@ -52,8 +202,9 @@ bool compareVector(const RS_Vector &va, const RS_Vector &vb,
 bool solveSystem(const std::vector<std::vector<double>> &coef,
                  const std::vector<double> &rhs, std::vector<double> &sol) {
   const size_t n = coef.size();
-  if (n == 0)
+  if (n == 0){
     return true; // trivial case, nothing to solve
+  }
 
   std::vector<std::vector<double>> aug(n, std::vector<double>(n + 1));
 
@@ -64,317 +215,1128 @@ bool solveSystem(const std::vector<std::vector<double>> &coef,
 
   return RS_Math::linearSolver(aug, sol);
 }
+
+/**
+ * Arc length of the curve from the start of its domain, tabulated at knots and
+ * at subdivisions of each knot span (5-point Gauss-Legendre per piece).
+ */
+using ArcLengthTable = RS_Spline::ArcLengthTable;
+
+/**
+ * A fingerprint of the data a table is built for. RS_Spline::getData() hands
+ * out a mutable reference, so a cache cannot rely on being told about a
+ * change; this walk over the data is a thousandth of the cost of the table.
+ */
+std::uint64_t splineGeometryFingerprint(const RS_SplineData &data) noexcept {
+  std::uint64_t hash = 1469598103934665603ULL;
+  const auto integer = [&hash](const std::uint64_t value) {
+    hash = (hash ^ value) * 1099511628211ULL;
+  };
+  const auto mix = [&integer](const double value) {
+    std::uint64_t bits = 0;
+    static_assert(sizeof bits == sizeof value);
+    std::memcpy(&bits, &value, sizeof bits);
+    integer(bits);
+  };
+  const auto point = [&integer, &mix](const RS_Vector &value) {
+    mix(value.x); mix(value.y); mix(value.z); integer(value.valid);
+  };
+  const auto points = [&integer, &point](const auto &values) {
+    integer(values.size());
+    for (const RS_Vector &value : values) point(value);
+  };
+  const auto numbers = [&integer, &mix](const auto &values) {
+    integer(values.size());
+    for (const double value : values) mix(value);
+  };
+  integer(data.degree);
+  integer(static_cast<unsigned>(data.type));
+  integer(static_cast<unsigned>(data.savedOpenType));
+  integer(data.m_closedFlag); integer(data.m_periodicFlag);
+  points(data.controlPoints); points(data.fitPoints);
+  numbers(data.knotslist); numbers(data.weights); numbers(data.savedOpenKnots);
+  mix(data.fitTolerance);
+  integer(data.fitTangentsConstrained);
+  point(data.fitStartTangent); point(data.fitEndTangent);
+  return hash;
+}
+
+double speedAt(const RS_Spline &spline, const double t) {
+  LC_CurveJet jet;
+  return spline.tryEvaluateJet(t, LC_CurveEvaluationSide::Interior, jet) ? jet.first.magnitude()
+                                                                          : std::numeric_limits<double>::quiet_NaN();
+}
+
+/** Arc length over [a, b] inside one knot span. */
+double pieceLength(const RS_Spline &spline, const double a, const double b) {
+  static constexpr double nodes[] = {-0.9061798459386640, -0.5384693101056831, 0.0, 0.5384693101056831,
+                                     0.9061798459386640};
+  static constexpr double weights[] = {0.2369268850561891, 0.4786286704993665, 0.5688888888888889,
+                                       0.4786286704993665, 0.2369268850561891};
+  const double half = 0.5 * (b - a);
+  const double middle = 0.5 * (a + b);
+  double sum = 0.0;
+  for (int i = 0; i < 5; ++i) {
+    sum += weights[i] * speedAt(spline, middle + half * nodes[i]);
+  }
+  return sum * half;
+}
+
+bool buildArcLengthTable(const RS_Spline &spline, ArcLengthTable &table) { // uncached
+  const std::vector<double> breaks = spline.getBreakParameters();
+  if (breaks.size() < 2) {
+    return false;
+  }
+  constexpr int piecesPerSpan = 8;
+  table.t = {breaks.front()};
+  table.length = {0.0};
+  for (size_t i = 0; i + 1 < breaks.size(); ++i) {
+    for (int k = 1; k <= piecesPerSpan; ++k) {
+      const double a = table.t.back();
+      const double b = (k == piecesPerSpan) ? breaks[i + 1] : breaks[i] + (breaks[i + 1] - breaks[i]) * k / piecesPerSpan;
+      const double length = pieceLength(spline, a, b);
+      if (!std::isfinite(length)) {
+        return false;
+      }
+      table.t.push_back(b);
+      table.length.push_back(table.length.back() + length);
+    }
+  }
+  return table.length.back() > 0.0;
+}
+
+/** The parameter at arc length s from the start, refined by Newton steps. */
+double parameterAtLength(const RS_Spline &spline, const ArcLengthTable &table, const double s) {
+  const auto upper = std::upper_bound(table.length.begin(), table.length.end(), s);
+  if (upper == table.length.begin()) {
+    return table.t.front();
+  }
+  if (upper == table.length.end()) {
+    return table.t.back();
+  }
+  const auto i = static_cast<size_t>(std::distance(table.length.begin(), upper)) - 1;
+  const double a = table.t[i];
+  const double b = table.t[i + 1];
+  const double span = table.length[i + 1] - table.length[i];
+  double t = (span > 0.0) ? a + (b - a) * (s - table.length[i]) / span : a;
+  for (int iteration = 0; iteration < 4; ++iteration) {
+    const double speed = speedAt(spline, t);
+    if (!(speed > 0.0)) {
+      break;
+    }
+    t = std::clamp(t - (table.length[i] + pieceLength(spline, a, t) - s) / speed, a, b);
+  }
+  return t;
+}
+
 } // namespace
 
+bool RS_SplineFitBudget::allows(const std::size_t pointCount,
+                                const std::size_t systemSize) noexcept {
+  if (pointCount > MaxPointCount || systemSize > MaxSystemSize) return false;
+  if (systemSize == 0) return true;
+  if (systemSize > MaxMatrixCells / systemSize) return false;
+
+  const std::size_t matrixCells = systemSize * systemSize;
+  if (matrixCells > MaxMatrixCells ||
+      systemSize > MaxWorkUnits / systemSize / systemSize / 2)
+    return false;
+
+  const std::size_t workspaceValues = MaxWorkspaceBytes / sizeof(double);
+  const std::size_t augmentedColumns = 2 * systemSize;
+  const std::size_t solverVectors = 4 * systemSize;
+  if (augmentedColumns > workspaceValues ||
+      solverVectors > workspaceValues - augmentedColumns ||
+      matrixCells >
+          (workspaceValues - augmentedColumns - solverVectors) / 3)
+    return false;
+  const std::size_t matrixBytes =
+      (3 * matrixCells + augmentedColumns + solverVectors) * sizeof(double);
+  const std::size_t rowMetadataBytes =
+      3 * systemSize * sizeof(std::vector<double>);
+  return rowMetadataBytes <= MaxWorkspaceBytes - matrixBytes;
+}
+
 /** Constructor for RS_SplineData */
-RS_SplineData::RS_SplineData(int _degree, bool _closed) : degree(_degree) {
-  type = _closed ? SplineType::WrappedClosed : SplineType::ClampedOpen;
+RS_SplineData::RS_SplineData(const int degree, const bool closed) : degree(degree) {
+  type = closed ? SplineType::WrappedClosed : SplineType::ClampedOpen;
   savedOpenType = type;
 }
 
 /** Stream operator for RS_SplineData */
 std::ostream &operator<<(std::ostream &os, const RS_SplineData &ld) {
   os << "(degree:" << ld.degree << " type:" << static_cast<int>(ld.type);
-  if (!ld.controlPoints.empty())
-    os << " cps:" << ld.controlPoints.size();
-  if (!ld.knotslist.empty())
-    os << " knots:" << ld.knotslist.size();
-  if (!ld.weights.empty())
-    os << " weights:" << ld.weights.size();
-  if (!ld.fitPoints.empty())
-    os << " fit:" << ld.fitPoints.size();
+  if (!ld.controlPoints.empty()) {
+      os << " cps:" << ld.controlPoints.size();
+  }
+  if (!ld.knotslist.empty()) {
+      os << " knots:" << ld.knotslist.size();
+  }
+  if (!ld.weights.empty()) {
+      os << " weights:" << ld.weights.size();
+  }
+  if (!ld.fitPoints.empty()) {
+      os << " fit:" << ld.fitPoints.size();
+  }
   os << ")";
   return os;
 }
 
 /** Constructor */
 RS_Spline::RS_Spline(RS_EntityContainer *parent, const RS_SplineData &d)
-    : RS_EntityContainer(parent), data(d) {
-  if (data.type == RS_SplineData::SplineType::WrappedClosed &&
+    : RS_EntityContainer(parent), m_data(d) {
+  if (m_data.type == RS_SplineData::SplineType::WrappedClosed &&
+      m_data.weights.size() == m_data.controlPoints.size() &&
       !hasWrappedControlPoints()) {
     addWrapping();
   }
+  bindFitDefinitionToCurrentData();
   RS_Spline::calculateBorders();
   RS_Spline::update();
 }
 
 /** Clone */
 RS_Entity *RS_Spline::clone() const {
-  auto *l = new RS_Spline(*this);
-  l->setOwner(isOwner());
-  l->detach();
-  return l;
+  return new RS_Spline(*this);
 }
 
-/** Data access */
-RS_SplineData &RS_Spline::getData() { return data; }
-const RS_SplineData &RS_Spline::getData() const { return data; }
+std::optional<std::size_t> RS_Spline::displayEntityUpperBound(const RS_SplineData& data) noexcept {
+    (void)data;
+    return g_maximumDisplaySegments;
+}
+
+/** M_Data access */
+RS_SplineData &RS_Spline::getData() { return m_data; }
+const RS_SplineData &RS_Spline::getData() const { return m_data; }
+
+std::uint64_t RS_Spline::geometryFingerprint(const RS_SplineData &data) noexcept {
+  return splineGeometryFingerprint(data);
+}
+
+bool RS_Spline::hasCurrentFitDefinition() const noexcept {
+  return m_fitDefinitionBound &&
+      (!m_data.fitPoints.empty() || m_data.fitTangentsConstrained) &&
+      m_fitDefinitionFingerprint == geometryFingerprint(m_data);
+}
+
+void RS_Spline::bindFitDefinitionToCurrentData() noexcept {
+  m_fitDefinitionBound = !m_data.fitPoints.empty() ||
+                         m_data.fitTangentsConstrained;
+  m_fitDefinitionFingerprint = m_fitDefinitionBound
+      ? geometryFingerprint(m_data)
+      : 0;
+}
+
+void RS_Spline::updateFitDefinitionFreshnessAfterTransform(bool wasCurrent) noexcept {
+  if (wasCurrent) {
+    bindFitDefinitionToCurrentData();
+  } else {
+    // A stale fingerprint can match again after an inverse transform.
+    m_fitDefinitionBound = false;
+    m_fitDefinitionFingerprint = 0;
+  }
+}
+
+void RS_Spline::preserveFitDefinitionFreshness(RS_Spline &prepared) const noexcept {
+  if (!hasCurrentFitDefinition()) {
+    prepared.m_fitDefinitionBound = false;
+    prepared.m_fitDefinitionFingerprint = 0;
+  }
+}
+
+RS_EntityContainer::OwnedReplacement RS_Spline::replacePreparedSpline(RS_Spline &prepared) {
+  static_assert(std::is_nothrow_swappable_v<RS_SplineData>);
+  const auto minimum = prepared.getMin(), maximum = prepared.getMax();
+  auto children = prepared.takeEntities();
+  // Keep document-domain refusal, but retire old display children only after
+  // the definition, freshness state and bounds have all been published.
+  auto notification = replaceOwnedEntities(std::move(children), RetiredDocumentPolicy::Reject,
+                                            RetiredEntityPolicy::Defer);
+  using std::swap;
+  swap(m_data, prepared.m_data);
+  swap(m_fitDefinitionFingerprint, prepared.m_fitDefinitionFingerprint);
+  swap(m_fitDefinitionBound, prepared.m_fitDefinitionBound);
+  m_arcLength.t.clear(); m_arcLength.length.clear(); m_arcLengthBuilt = false;
+  m_minV = minimum; m_maxV = maximum;
+  return notification;
+}
 
 /** Unwrapped size */
 size_t RS_Spline::getUnwrappedSize() const {
-  size_t s = data.controlPoints.size();
-  if (s <= data.degree)
-    return s;
-  if (data.type == RS_SplineData::SplineType::WrappedClosed) {
-    s -= (s > data.degree) ? data.degree : s;
+  size_t s = m_data.controlPoints.size();
+  if (s <= m_data.degree) {
+      return s;
+  }
+  if (m_data.type == RS_SplineData::SplineType::WrappedClosed) {
+    s -= (s > m_data.degree) ? m_data.degree : s;
   }
   return s;
 }
 
 /** Unwrapped vectors */
 std::vector<RS_Vector> RS_Spline::getUnwrappedControlPoints() const {
-  size_t s = getUnwrappedSize();
-  return s ? std::vector<RS_Vector>(data.controlPoints.begin(),
-                                    data.controlPoints.begin() + s)
+  const size_t s = getUnwrappedSize();
+  return (s != 0u) ? std::vector<RS_Vector>(m_data.controlPoints.begin(),
+                                    m_data.controlPoints.begin() + s)
            : std::vector<RS_Vector>{};
 }
 
 std::vector<double> RS_Spline::getUnwrappedWeights() const {
-  size_t s = getUnwrappedSize();
-  return s ? std::vector<double>(data.weights.begin(), data.weights.begin() + s)
+  const size_t s = getUnwrappedSize();
+  if (m_data.weights.size() != m_data.controlPoints.size()) return {};
+  return (s != 0u) ? std::vector<double>(m_data.weights.begin(), m_data.weights.begin() + s)
            : std::vector<double>{};
 }
 
 std::vector<double> RS_Spline::getUnwrappedKnotVector() const {
-  size_t s = getUnwrappedSize();
-  if (!s)
-    return {};
-  size_t bs = s + data.degree + 1;
-  return bs <= data.knotslist.size()
-             ? std::vector<double>(data.knotslist.begin(),
-                                   data.knotslist.begin() + bs)
+  const size_t s = getUnwrappedSize();
+  if (s == 0) {
+      return {};
+  }
+  const size_t bs = s + m_data.degree + 1;
+  return bs <= m_data.knotslist.size()
+             ? std::vector<double>(m_data.knotslist.begin(),
+                                   m_data.knotslist.begin() + bs)
              : std::vector<double>{};
 }
 
 /** Wrapping helpers */
-void RS_Spline::removeWrapping() { LC_SplineHelper::removeWrapping(data); }
+void RS_Spline::removeWrapping() { LC_SplineHelper::removeWrapping(m_data); }
 
-void RS_Spline::addWrapping() { LC_SplineHelper::addWrapping(data); }
+void RS_Spline::addWrapping() { LC_SplineHelper::addWrapping(m_data); }
 
 void RS_Spline::updateControlAndWeightWrapping() {
-  LC_SplineHelper::updateControlAndWeightWrapping(data, isClosed(),
+  LC_SplineHelper::updateControlAndWeightWrapping(m_data, isClosed(),
                                                   getUnwrappedSize());
 }
 
 void RS_Spline::updateKnotWrapping() {
-  LC_SplineHelper::updateKnotWrapping(data, isClosed(), getUnwrappedSize());
+  LC_SplineHelper::updateKnotWrapping(m_data, isClosed(), getUnwrappedSize());
 }
 
 /** Borders */
 void RS_Spline::calculateBorders() {
   resetBorders();
-  size_t s = getUnwrappedSize();
-  if (!s)
-    return;
+  const size_t s = getUnwrappedSize();
   for (size_t i = 0; i < s; ++i) {
-    minV = RS_Vector::minimum(data.controlPoints[i], minV);
-    maxV = RS_Vector::maximum(data.controlPoints[i], maxV);
+    m_minV = RS_Vector::minimum(m_data.controlPoints[i], m_minV);
+    m_maxV = RS_Vector::maximum(m_data.controlPoints[i], m_maxV);
+  }
+  // Cached display lines can intentionally outlive the source net (for
+  // example in a disabled INSERT). Parent bounds recalculation must include
+  // that visible geometry as well as the control hull. Use each child's
+  // existing bounds without recursively rebuilding its cache.
+  for (const auto *child : *this) {
+    if (!child || child == this || !child->getFlag(RS2::FlagVisible) || child->isDeleted()) continue;
+    // Without a graphic there is no layer table against which to validate a
+    // copied layer pointer; include the flagged-visible child conservatively.
+    if (child->getGraphic() && !child->isVisible()) continue;
+    const RS_Vector low = child->getMin();
+    const RS_Vector high = child->getMax();
+    if (!low.valid || !high.valid || !std::isfinite(low.x) || !std::isfinite(low.y) ||
+        !std::isfinite(high.x) || !std::isfinite(high.y) || low.x > high.x || low.y > high.y)
+      continue;
+    adjustBorders(child);
   }
 }
 
 /** Degree */
-void RS_Spline::setDegree(int d) {
-  if (d < 1 || d > 3)
-    throw std::invalid_argument("Degree must be 1-3");
-  data.degree = d;
+void RS_Spline::setDegree(const int degree) {
+  if (degree < 1 || degree > MaxSupportedDegree) {
+      throw std::invalid_argument("Degree must be 1-6");
+  }
+  if (m_data.degree == static_cast<size_t>(degree)) {
+      return;
+  }
+  m_data.clearFitDefinition();
+  // The knot vector, and the control points a closed spline wraps, are sized by the degree: a closed
+  // spline is unwrapped with its old degree and wrapped again with the new one, and knots made for
+  // the old degree are replaced by uniform knots for the spline's type. Setting the degree alone left
+  // a spline that failed validate(), so update() drew nothing.
+  const bool closed = isClosed();
+  if (closed) {
+      removeWrapping();
+  }
+  m_data.degree = degree;
+  const size_t count = m_data.controlPoints.size();
+  if (count < m_data.degree + 1) {
+      m_data.knotslist.clear();
+  }
+  else if (m_data.type == RS_SplineData::SplineType::Standard) {
+      m_data.knotslist = LC_SplineHelper::generateOpenUniformKnotVector(count, m_data.degree + 1);
+  }
+  else {
+      m_data.knotslist = LC_SplineHelper::knot(count, m_data.degree + 1);
+  }
+  if (closed) {
+      addWrapping();
+  }
+  update();
 }
-int RS_Spline::getDegree() const { return data.degree; }
+int RS_Spline::getDegree() const { return m_data.degree; }
 
 /** Counts */
 size_t RS_Spline::getNumberOfControlPoints() const {
   return getUnwrappedSize();
 }
-size_t RS_Spline::getNumberOfKnots() const { return data.knotslist.size(); }
+size_t RS_Spline::getNumberOfKnots() const { return m_data.knotslist.size(); }
 
 /** Closed */
 bool RS_Spline::isClosed() const {
-  return data.type == RS_SplineData::SplineType::WrappedClosed;
+  return m_data.type == RS_SplineData::SplineType::WrappedClosed;
 }
 
 /** Set closed */
-void RS_Spline::setClosed(bool c) {
-  if (c == isClosed())
-    return;
-  if (getUnwrappedSize() <= data.degree) {
+void RS_Spline::setClosed(const bool c) {
+  if (c == isClosed()) {
+      return;
+  }
+  if (getUnwrappedSize() <= m_data.degree) {
     RS_DEBUG->print(RS_Debug::D_WARNING,
                     "RS_Spline::setClosed: insufficient points");
-    data.type = c ? RS_SplineData::SplineType::WrappedClosed
+    m_data.type = c ? RS_SplineData::SplineType::WrappedClosed
                   : RS_SplineData::SplineType::ClampedOpen;
     return;
   }
+  // LC_SplineHelper can accept a conversion that validate() rejects, such as the periodic knots it
+  // makes from a clamped knot vector whose first inner knot is repeated; keep such a spline as it was
+  // rather than one that update() draws nothing for.
+  const RS_SplineData previous = m_data;
+  const bool wasValid = validate();
   if (c) {
-    if (data.type == RS_SplineData::SplineType::ClampedOpen)
-      LC_SplineHelper::toWrappedClosedFromClampedOpen(data);
-    else if (data.type == RS_SplineData::SplineType::Standard)
-      LC_SplineHelper::toWrappedClosedFromStandard(data);
-    else
-      assert(false && "unknown spline type for closing");
+    if (m_data.type == RS_SplineData::SplineType::ClampedOpen) {
+        LC_SplineHelper::toWrappedClosedFromClampedOpen(m_data);
+    }
+    else if (m_data.type == RS_SplineData::SplineType::Standard) {
+        LC_SplineHelper::toWrappedClosedFromStandard(m_data);
+    }
+    else {
+        assert(false && "unknown spline type for closing");
+    }
   } else {
-    if (data.type == RS_SplineData::SplineType::WrappedClosed)
-      LC_SplineHelper::toClampedOpenFromWrappedClosed(data);
-    else if (data.type == RS_SplineData::SplineType::Standard)
-      LC_SplineHelper::toClampedOpenFromStandard(data);
-    else
-      assert(false && "unknown spline type for closing");
+    if (m_data.type == RS_SplineData::SplineType::WrappedClosed) {
+        LC_SplineHelper::toClampedOpenFromWrappedClosed(m_data);
+    }
+    else if (m_data.type == RS_SplineData::SplineType::Standard) {
+        LC_SplineHelper::toClampedOpenFromStandard(m_data);
+    }
+    else {
+        assert(false && "unknown spline type for closing");
+    }
+  }
+  if (wasValid && !validate()) {
+    RS_DEBUG->print(RS_Debug::D_WARNING, "RS_Spline::setClosed: conversion gives an invalid spline");
+    m_data = previous;
   }
   update();
 }
 
 /** Change type */
-void RS_Spline::changeType(RS_SplineData::SplineType newType) {
-  if (data.type == newType)
-    return;
-  RS_SplineData::SplineType oldType = data.type;
-  if (data.controlPoints.size() < data.degree + 1) {
+void RS_Spline::changeType(const RS_SplineData::SplineType newType) {
+  if (m_data.type == newType) {
+      return;
+  }
+  const RS_SplineData::SplineType oldType = m_data.type;
+  if (m_data.controlPoints.size() < m_data.degree + 1) {
     RS_DEBUG->print(RS_Debug::D_DEBUGGING,
                     "RS_Spline::changeType: insufficient points");
-    data.type = newType;
+    m_data.type = newType;
     return;
   }
+  const RS_SplineData previous = m_data;
+  const bool wasValid = validate();
 
   if (newType == RS_SplineData::SplineType::Standard) {
-    if (oldType == RS_SplineData::SplineType::ClampedOpen)
-      LC_SplineHelper::toStandardFromClampedOpen(data);
-    else if (oldType == RS_SplineData::SplineType::WrappedClosed)
-      LC_SplineHelper::toStandardFromWrappedClosed(data);
+    if (oldType == RS_SplineData::SplineType::ClampedOpen) {
+        LC_SplineHelper::toStandardFromClampedOpen(m_data);
+    }
+    else if (oldType == RS_SplineData::SplineType::WrappedClosed) {
+        LC_SplineHelper::toStandardFromWrappedClosed(m_data);
+    }
   } else if (newType == RS_SplineData::SplineType::ClampedOpen) {
-    if (oldType == RS_SplineData::SplineType::Standard)
-      LC_SplineHelper::toClampedOpenFromStandard(data);
-    else if (oldType == RS_SplineData::SplineType::WrappedClosed)
-      LC_SplineHelper::toClampedOpenFromWrappedClosed(data);
+    if (oldType == RS_SplineData::SplineType::Standard) {
+        LC_SplineHelper::toClampedOpenFromStandard(m_data);
+    }
+    else if (oldType == RS_SplineData::SplineType::WrappedClosed) {
+        LC_SplineHelper::toClampedOpenFromWrappedClosed(m_data);
+    }
   } else if (newType == RS_SplineData::SplineType::WrappedClosed) {
-    if (oldType == RS_SplineData::SplineType::Standard)
-      LC_SplineHelper::toWrappedClosedFromStandard(data);
-    else if (oldType == RS_SplineData::SplineType::ClampedOpen)
-      LC_SplineHelper::toWrappedClosedFromClampedOpen(data);
+    if (oldType == RS_SplineData::SplineType::Standard) {
+        LC_SplineHelper::toWrappedClosedFromStandard(m_data);
+    }
+    else if (oldType == RS_SplineData::SplineType::ClampedOpen) {
+        LC_SplineHelper::toWrappedClosedFromClampedOpen(m_data);
+    }
   }
 
-  // even if LC_SplineHelper fails to change the type, still change the enum
-  data.type = newType;
+  // LC_SplineHelper keeps the data and the type when it cannot convert them. Setting the type anyway
+  // gave data of another type, such as control points that are not wrapped for WrappedClosed, which
+  // validate() rejects, so that update() drew nothing; so does a conversion LC_SplineHelper accepts
+  // but validate() does not.
+  if (wasValid && !validate()) {
+    m_data = previous;
+  }
+  if (m_data.type != newType) {
+    RS_DEBUG->print(RS_Debug::D_WARNING, "RS_Spline::changeType: cannot convert the spline to type %d",
+                    static_cast<int>(newType));
+  }
 }
 
 /** Clamped knot adjustment */
 std::vector<double>
-RS_Spline::adjustToOpenClamped(const std::vector<double> &knots,
-                               size_t num_control, size_t order, bool) const {
-  return LC_SplineHelper::clampKnotVector(knots, num_control, order);
+RS_Spline::adjustToOpenClamped(const std::vector<double> &knots, const size_t numControl, const size_t order, bool) const {
+  return LC_SplineHelper::clampKnotVector(knots, numControl, order);
 }
 
 /** Reference points */
 RS_VectorSolutions RS_Spline::getRefPoints() const {
   return RS_VectorSolutions(getControlPoints());
 }
-RS_Vector RS_Spline::getNearestRef(const RS_Vector &coord, double *dist) const {
-  return RS_EntityContainer::getNearestRef(coord, dist);
+// the nearest of the reference points above, not of the ends of the drawn lines, which moveRef() does not move
+RS_Vector RS_Spline::doGetNearestRef(const RS_Vector &coord, double *dist) const {
+  return RS_Entity::doGetNearestRef(coord, dist);
 }
-RS_Vector RS_Spline::getNearestSelectedRef(const RS_Vector &coord,
-                                           double *dist) const {
-  return RS_EntityContainer::getNearestSelectedRef(coord, dist);
+
+RS_Vector RS_Spline::doGetNearestSelectedRef(const RS_Vector& coord, double* dist) const {
+    return RS_Entity::doGetNearestSelectedRef(coord, dist);
 }
 
 /** Update approximation */
 void RS_Spline::update() {
   clear();
-  if (!validate())
+  if (!validate()) {
+      return;
+  }
+  std::vector<std::vector<RS_Vector>> components;
+  fillDisplayComponents(components);
+
+  size_t segmentCount = 0;
+  for (const auto& component : components) {
+      if (component.size() > 1) {
+          segmentCount += component.size() - 1;
+      }
+  }
+
+  // A wrapped spline may close at the parameter-domain seam. Connect only
+  // endpoints that agree to floating-point evaluation precision; the closed
+  // flag alone must not create a chord across an unrelated component gap.
+  if (isClosed() && !components.empty() && !components.front().empty() &&
+      !components.back().empty()) {
+      const RS_Vector first = components.front().front();
+      const RS_Vector last = components.back().back();
+      const double seamGap = first.distanceTo(last);
+      const double seamTolerance = evaluationSeamTolerance(
+          m_data.controlPoints, first, last);
+      if (std::isfinite(seamGap) && seamGap > 0.0 && seamGap <= seamTolerance &&
+          segmentCount < g_maximumDisplaySegments) {
+          components.back().push_back(first);
+          ++segmentCount;
+      }
+  }
+
+  for (const auto& component : components) {
+      for (size_t i = 0; i + 1 < component.size(); ++i) {
+          // A new entity takes the current layer and pen. Cleared, so that the
+          // line follows the spline's, whatever is current when it is rebuilt.
+          auto *line = new RS_Line(this, component[i], component[i + 1]);
+          line->setLayer(nullptr);
+          line->setPen(RS_Pen(RS2::FlagInvalid));
+          addEntity(line);
+      }
+  }
+}
+
+void RS_Spline::fillDisplayComponents(
+    std::vector<std::vector<RS_Vector>> &components) const {
+  components.clear();
+  double t0 = 0.0;
+  double t1 = 0.0;
+  const std::vector<double> breaks = getBreakParameters();
+  if (!getParameterDomain(t0, t1) || breaks.size() < 2) {
     return;
-  std::vector<RS_Vector> points;
-  fillStrokePoints(32, points);
-  for (size_t i = 0; i + 1 < points.size(); ++i)
-    addEntity(new RS_Line(this, points[i], points[i + 1]));
-  if (isClosed() && points.size() > 1)
-    addEntity(new RS_Line(this, points.back(), points.front()));
+  }
+  const size_t spanCount = breaks.size() - 1;
+  if (spanCount == 0 || spanCount > g_maximumDisplaySegments) {
+    return;
+  }
+  const double domainLength = t1 - t0;
+  if (!std::isfinite(domainLength) || !(domainLength > 0.0)) {
+    return;
+  }
+
+  RS_Vector lo = m_data.controlPoints.empty() ? RS_Vector{} : m_data.controlPoints.front();
+  RS_Vector hi = lo;
+  for (const RS_Vector &v : m_data.controlPoints) {
+    lo = RS_Vector::minimum(lo, v);
+    hi = RS_Vector::maximum(hi, v);
+  }
+  const double tolerance = g_displayRelativeTolerance * lo.distanceTo(hi);
+  const auto &U = m_data.knotslist;
+  const std::vector<size_t> multiplicity = breakMultiplicities(U, breaks);
+  components.reserve(spanCount);
+
+  const auto appendSpan = [&](const size_t k, const size_t segmentCount) {
+    const double a = breaks[k];
+    const double b = breaks[k + 1];
+    LC_CurveJet start;
+    if (!tryEvaluateJet(a, LC_CurveEvaluationSide::Right, start)) {
+      return false;
+    }
+    if (components.empty()) {
+      components.emplace_back();
+      components.back().push_back(start.point);
+    } else if (k > 0) {
+      bool gap = false;
+      if (multiplicity[k] > m_data.degree + 1 ||
+          (multiplicity[k] == m_data.degree + 1 &&
+           !fullKnotHasGap(m_data, a, gap))) {
+        return false;
+      }
+      if (gap || (multiplicity[k] >= m_data.degree &&
+                  start.point != components.back().back())) {
+        components.emplace_back();
+        components.back().push_back(start.point);
+      }
+    }
+    for (size_t i = 1; i <= segmentCount; ++i) {
+      const bool end = i == segmentCount;
+      const double t = end ? b : a + (b - a) * static_cast<double>(i) /
+                                             static_cast<double>(segmentCount);
+      LC_CurveJet jet;
+      if (!tryEvaluateJet(t, end ? LC_CurveEvaluationSide::Left
+                                 : LC_CurveEvaluationSide::Interior,
+                         jet)) {
+        return false;
+      }
+      components.back().push_back(jet.point);
+    }
+    return true;
+  };
+
+  const auto uniformFallback = [&] {
+    components.clear();
+    components.reserve(spanCount);
+    const size_t segmentBudget = std::max<size_t>(
+        static_cast<size_t>(g_minimumDisplaySegments), spanCount);
+    size_t segmentsUsed = 0;
+    for (size_t k = 0; k < spanCount; ++k) {
+      const size_t remainingSpans = spanCount - k - 1;
+      const size_t available = segmentBudget - segmentsUsed - remainingSpans;
+      const double share = std::ceil(
+          static_cast<double>(segmentBudget) * (breaks[k + 1] - breaks[k]) /
+          domainLength);
+      // Saturate in floating point before conversion: a finite value can
+      // still exceed the representable range of size_t.
+      const size_t requested = std::isfinite(share) && share < static_cast<double>(available)
+          ? std::max<size_t>(1, static_cast<size_t>(share))
+          : available;
+      const size_t count = std::min(available, requested);
+      if (!appendSpan(k, count)) {
+        components.clear();
+        return false;
+      }
+      segmentsUsed += count;
+    }
+    return true;
+  };
+
+  if (!std::isfinite(tolerance) || !(tolerance > 0.0)) {
+    (void)uniformFallback();
+    return;
+  }
+
+  // Refine each knot span while reserving one segment for every remaining
+  // span. Breaks remain component boundaries regardless of tessellation.
+  size_t segmentsUsed = 0;
+  for (size_t k = 0; k + 1 < breaks.size(); ++k) {
+    const double a = breaks[k];
+    const double b = breaks[k + 1];
+    LC_CurveJetBounds bounds;
+    if (!tryBoundJet(a, b, bounds)) {
+      (void)uniformFallback();
+      return;
+    }
+    const double bend = std::hypot(std::max(std::abs(bounds.ddx.lo()), std::abs(bounds.ddx.hi())),
+                                   std::max(std::abs(bounds.ddy.lo()), std::abs(bounds.ddy.hi())));
+    if (!std::isfinite(bend)) {
+      (void)uniformFallback();
+      return;
+    }
+    const double share = std::ceil(g_minimumDisplaySegments * (b - a) / domainLength);
+    const double needed = std::ceil((b - a) * std::sqrt(bend / (8.0 * tolerance)));
+    const size_t remainingSpans = spanCount - k - 1;
+    const size_t available = g_maximumDisplaySegments - segmentsUsed - remainingSpans;
+    const double requested = std::max({1.0, share, needed});
+    const size_t count = !std::isfinite(requested) || requested >= static_cast<double>(available)
+        ? available
+        : static_cast<size_t>(requested);
+    if (!appendSpan(k, count)) {
+      (void)uniformFallback();
+      return;
+    }
+    segmentsUsed += count;
+  }
 }
 
 /** Stroke points */
-void RS_Spline::fillStrokePoints(int segments, std::vector<RS_Vector> &points) {
-  const auto &kv = data.knotslist;
-  double tmin = kv[data.degree];
+void RS_Spline::fillStrokePoints(const int segments, std::vector<RS_Vector> &points) const {
+  const auto &kv = m_data.knotslist;
+  const double tmin = kv[m_data.degree];
   // Fixed: correct tmax that works for both open and wrapped-closed splines
-  double tmax = data.knotslist[data.knotslist.size() - data.degree - 1];
-  double step = (tmax - tmin) / segments;
-  for (int i = 0; i <= segments; ++i)
-    points.push_back(getPointAt(tmin + i * step));
+  const double tmax = m_data.knotslist[m_data.knotslist.size() - m_data.degree - 1];
+  const double step = (tmax - tmin) / segments;
+  for (int i = 0; i <= segments; ++i) {
+      points.push_back(getPointAt(tmin + i * step));
+  }
 }
 
 /** Endpoints (invalid if closed) */
-RS_Vector RS_Spline::getStartpoint() const { return RS_Vector(false); }
-RS_Vector RS_Spline::getEndpoint() const { return RS_Vector(false); }
+RS_Vector RS_Spline::getStartpoint() const {
+  double t0 = 0.0;
+  double t1 = 0.0;
+  LC_CurveJet jet;
+  if (isClosed() || !getParameterDomain(t0, t1) ||
+      !tryEvaluateJet(t0, LC_CurveEvaluationSide::Right, jet)) {
+    return RS_Vector(false);
+  }
+  return jet.point;
+}
+
+RS_Vector RS_Spline::getEndpoint() const {
+  double t0 = 0.0;
+  double t1 = 0.0;
+  LC_CurveJet jet;
+  if (isClosed() || !getParameterDomain(t0, t1) ||
+      !tryEvaluateJet(t1, LC_CurveEvaluationSide::Left, jet)) {
+    return RS_Vector(false);
+  }
+  return jet.point;
+}
 
 /** Nearest (invalid overrides) */
-RS_Vector RS_Spline::getNearestEndpoint(const RS_Vector &, double *) const {
+RS_Vector RS_Spline::doGetNearestEndpoint(const RS_Vector &coord, double *dist, RS_Entity** entity) const {
+  if (dist != nullptr) {
+    *dist = RS_MAXDOUBLE;
+  }
+  const RS_Vector start = getStartpoint();
+  const RS_Vector end = getEndpoint();
+  if (!start.valid || !end.valid) {
+    return RS_Vector(false); // closed or not a curve: no endpoints
+  }
+  const double toStart = coord.distanceTo(start);
+  const double toEnd = coord.distanceTo(end);
+  RS_Vector nearest = (toStart <= toEnd) ? start : end;
+  double nearestDistance = std::min(toStart, toEnd);
+  // and its corners: where a knot of full multiplicity breaks the tangent, as
+  // at the vertices of an offset polyline
+  const std::vector<double> breaks = getBreakParameters();
+  const std::vector<size_t> multiplicity = breakMultiplicities(m_data.knotslist, breaks);
+  for (size_t k = 1; k + 1 < breaks.size(); ++k) {
+    if (multiplicity[k] < m_data.degree) {
+      continue;
+    }
+    LC_CurveJet before;
+    LC_CurveJet after;
+    if (!tryEvaluateJet(breaks[k], LC_CurveEvaluationSide::Left, before) ||
+        !tryEvaluateJet(breaks[k], LC_CurveEvaluationSide::Right, after)) {
+      continue;
+    }
+    const double turn = std::atan2(std::abs(before.first.x * after.first.y - before.first.y * after.first.x),
+                                   RS_Vector::dotP(before.first, after.first));
+    if (!(turn > RS_TOLERANCE_ANGLE)) {
+      continue; // smooth, or no tangent to compare
+    }
+    const double distance = coord.distanceTo(before.point);
+    if (distance < nearestDistance) {
+      nearest = before.point;
+      nearestDistance = distance;
+    }
+  }
+  if (dist != nullptr) {
+    *dist = nearestDistance;
+  }
+  if (entity != nullptr) {
+    *entity = const_cast<RS_Spline *>(this);
+  }
+  return nearest;
+}
+RS_Vector RS_Spline::doGetNearestCenter(const RS_Vector &, double *, RS_Entity**) const {
   return RS_Vector(false);
 }
-RS_Vector RS_Spline::getNearestCenter(const RS_Vector &, double *) const {
-  return RS_Vector(false);
-}
-RS_Vector RS_Spline::getNearestMiddle(const RS_Vector &, double *, int) const {
-  return RS_Vector(false);
-}
-RS_Vector RS_Spline::getNearestDist(double, const RS_Vector &, double *) const {
-  return RS_Vector(false);
+const RS_Spline::ArcLengthTable &RS_Spline::arcLengthTable() const {
+  const std::uint64_t fingerprint = geometryFingerprint(m_data);
+  if (!m_arcLengthBuilt || fingerprint != m_arcLengthFor) {
+    m_arcLength = ArcLengthTable{};
+    if (!buildArcLengthTable(*this, m_arcLength)) {
+      m_arcLength = ArcLengthTable{}; // no table: t stays empty
+    }
+    m_arcLengthFor = fingerprint;
+    m_arcLengthBuilt = true;
+  }
+  return m_arcLength;
 }
 
-/** Transformations */
+RS_Vector RS_Spline::doGetNearestMiddle(const RS_Vector &coord, double *dist, const int middlePoints) const {
+  if (dist != nullptr) {
+    *dist = RS_MAXDOUBLE;
+  }
+  // the points dividing an open curve into middlePoints + 1 parts of equal length
+  if (isClosed() || middlePoints < 1) {
+    return RS_Vector(false);
+  }
+  const ArcLengthTable &table = arcLengthTable();
+  if (table.t.size() < 2) {
+    return RS_Vector(false);
+  }
+  const double total = table.length.back();
+  RS_Vector best(false);
+  double bestDistance = RS_MAXDOUBLE;
+  for (int k = 1; k <= middlePoints; ++k) {
+    const RS_Vector p = getPointAt(parameterAtLength(*this, table, total * k / (middlePoints + 1)));
+    if (p.valid && coord.distanceTo(p) < bestDistance) {
+      bestDistance = coord.distanceTo(p);
+      best = p;
+    }
+  }
+  if (dist != nullptr && best.valid) {
+    *dist = bestDistance;
+  }
+  return best;
+}
+RS_Vector RS_Spline::doGetNearestDist(const double distance, const RS_Vector &coord, double *dist) const {
+  if (dist != nullptr) {
+    *dist = RS_MAXDOUBLE;
+  }
+  // the point that far along the curve from the end nearer to coord
+  const RS_Vector start = getStartpoint();
+  const RS_Vector end = getEndpoint();
+  if (!start.valid || !end.valid || !std::isfinite(distance)) {
+    return RS_Vector(false);
+  }
+  const ArcLengthTable &table = arcLengthTable();
+  if (table.t.size() < 2) {
+    return RS_Vector(false);
+  }
+  const double total = table.length.back();
+  if (distance < 0.0 || distance > total) {
+    return RS_Vector(false);
+  }
+  const bool fromStart = coord.distanceTo(start) <= coord.distanceTo(end);
+  const RS_Vector p = getPointAt(parameterAtLength(*this, table, fromStart ? distance : total - distance));
+  if (dist != nullptr && p.valid) {
+    *dist = coord.distanceTo(p);
+  }
+  return p;
+}
+
+/** Transformations
+ * Each transforms the control and fit points, then update() rebuilds the lines the spline is drawn,
+ * hit-tested and bounded by; transforming the points alone left those lines where they were.
+ * Copy vector arguments because they may alias points that change in the loops below.
+ */
 void RS_Spline::move(const RS_Vector &offset) {
-  for (auto &cp : data.controlPoints)
-    cp += offset;
-  for (auto &fp : data.fitPoints)
-    fp += offset;
-  calculateBorders();
+  if (!tryMove(offset))
+    RS_DEBUG->print(RS_Debug::D_WARNING, "Spline move refused: invalid or unrepresentable geometry");
 }
 
-void RS_Spline::rotate(const RS_Vector &center, double angle) {
-  for (auto &cp : data.controlPoints)
-    cp.rotate(center, angle);
-  for (auto &fp : data.fitPoints)
-    fp.rotate(center, angle);
-  calculateBorders();
+bool RS_Spline::tryMove(const RS_Vector &offset) {
+  if (rtti() == RS2::EntityOffsetCurve || !offset.valid ||
+      !std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(offset.z)) return false;
+  // The argument can alias a control or fit point: retain the exact value
+  // while preflighting and applying the same additions to every stored point.
+  const RS_Vector displacement = offset;
+  const auto finiteMoved = [&](const RS_Vector &point) {
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
+           std::isfinite(point.x + displacement.x) &&
+           std::isfinite(point.y + displacement.y) &&
+           std::isfinite(point.z + displacement.z);
+  };
+  if (!std::all_of(m_data.controlPoints.begin(), m_data.controlPoints.end(), finiteMoved) ||
+      !std::all_of(m_data.fitPoints.begin(), m_data.fitPoints.end(), finiteMoved)) return false;
+  // A finite translation can round distinct neighboring controls or fit
+  // samples onto the same coordinate even when the overall net remains
+  // nonconstant. Refuse this loss conservatively: a repeated pair that was
+  // already coincident remains admissible, including weighted controls.
+  // Comparing adjacent pairs is linear and also detects complete collapse;
+  // it does not certify every possible change in the curve under rounding.
+  const auto collapsesAdjacentPair = [&](const std::vector<RS_Vector> &points) {
+    for (size_t i = 1; i < points.size(); ++i) {
+      const RS_Vector &a = points[i - 1], &b = points[i];
+      const bool distinct = a.x != b.x || a.y != b.y || a.z != b.z;
+      if (distinct && a.x + displacement.x == b.x + displacement.x &&
+          a.y + displacement.y == b.y + displacement.y &&
+          a.z + displacement.z == b.z + displacement.z) return true;
+    }
+    return false;
+  };
+  if (collapsesAdjacentPair(m_data.controlPoints) ||
+      collapsesAdjacentPair(m_data.fitPoints)) return false;
+  // Build the entire replacement before changing the source. A finite control
+  // net can still make display evaluation fail after translation; publishing
+  // the coordinates first would then silently erase the old displayed curve.
+  if (!isOwner()) return false;
+  std::optional<RS_EntityContainer::OwnedReplacement> notification;
+  try {
+    const bool preserveFitDefinition = hasCurrentFitDefinition();
+    RS_Spline prepared(nullptr, RS_SplineData{});
+    prepared.m_data = m_data;
+    for (auto &cp : prepared.m_data.controlPoints) cp += displacement;
+    for (auto &fp : prepared.m_data.fitPoints) fp += displacement;
+    if (preserveFitDefinition) prepared.bindFitDefinitionToCurrentData();
+    else {
+      prepared.m_fitDefinitionBound = false;
+      prepared.m_fitDefinitionFingerprint = 0;
+    }
+    prepared.update();
+    if (count() > 0 && prepared.count() == 0) return false;
+    for (const RS_Entity *child : prepared) {
+      const auto *line = dynamic_cast<const RS_Line *>(child);
+      if (!line || line->getParent() != &prepared || !finitePoint(line->getStartpoint()) ||
+          !finitePoint(line->getEndpoint())) return false;
+    }
+    if (prepared.count() > 0 &&
+        (!finitePoint(prepared.getMin()) || !finitePoint(prepared.getMax()))) return false;
+    // An identity still undergoes the same ownership and detached-display
+    // validation, but must not retire selected children or rewrite exact data.
+    if (displacement.x == 0.0 && displacement.y == 0.0 && displacement.z == 0.0)
+      return true;
+    notification.emplace(replacePreparedSpline(prepared));
+  } catch (const std::bad_alloc &) {
+    return false;
+  } catch (const std::length_error &) {
+    return false;
+  } catch (const std::invalid_argument &) {
+    return false;
+  }
+  // Selection observers run only after the complete replacement is published.
+  // Do not access this object after the callback; it may destroy the source.
+  notification->notify();
+  return true;
+}
+
+void RS_Spline::rotate(const RS_Vector &center, const double angle) {
+  if (!tryRotate(center, angle))
+    RS_DEBUG->print(RS_Debug::D_WARNING, "Spline rotation refused: invalid geometry or unrepresentable fit tolerance");
 }
 
 void RS_Spline::rotate(const RS_Vector &center, const RS_Vector &angleVector) {
-  for (auto &cp : data.controlPoints)
-    cp.rotate(center, angleVector);
-  for (auto &fp : data.fitPoints)
-    fp.rotate(center, angleVector);
-  calculateBorders();
+  if (!tryRotate(center, angleVector))
+    RS_DEBUG->print(RS_Debug::D_WARNING, "Spline rotation refused: invalid geometry or unrepresentable fit tolerance");
+}
+
+bool RS_Spline::tryRotate(const RS_Vector &center, const double angle) {
+  if (rtti() == RS2::EntityOffsetCurve || !std::isfinite(angle)) return false;
+  if (angle == 0.0) return true;
+  return tryRotate(center, RS_Vector{angle});
+}
+
+bool RS_Spline::tryRotate(const RS_Vector &center, const RS_Vector &angleVector) {
+  if (rtti() == RS2::EntityOffsetCurve || !center.valid || !angleVector.valid ||
+      !std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) ||
+      !std::isfinite(angleVector.x) || !std::isfinite(angleVector.y)) return false;
+  if (angleVector.x == 1.0 && angleVector.y == 0.0) return true;
+  // Copy the arguments because either can alias source geometry. Preflight
+  // the same represented transform before any source field is changed.
+  const RS_Vector pivot = center, rotation = angleVector;
+  const auto finite = [](const RS_Vector &point) {
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+  };
+  const auto finiteRotated = [&](const RS_Vector &point, const RS_Vector &origin) {
+    if (!finite(point)) return false;
+    RS_Vector transformed = point;
+    transformed.rotate(origin, rotation);
+    return finite(transformed);
+  };
+  if (!std::all_of(m_data.controlPoints.begin(), m_data.controlPoints.end(),
+                   [&](const RS_Vector &p) { return finiteRotated(p, pivot); }) ||
+      !std::all_of(m_data.fitPoints.begin(), m_data.fitPoints.end(),
+                   [&](const RS_Vector &p) { return finiteRotated(p, pivot); }) ||
+      !finiteRotated(m_data.fitStartTangent, RS_Vector{0.0, 0.0, 0.0}) ||
+      !finiteRotated(m_data.fitEndTangent, RS_Vector{0.0, 0.0, 0.0})) return false;
+  const bool preserveFitDefinition = hasCurrentFitDefinition();
+  double fitTolerance = m_data.fitTolerance;
+  if ((!m_data.fitPoints.empty() || m_data.fitTangentsConstrained) &&
+      std::isfinite(fitTolerance) && fitTolerance > 0.0) {
+    try {
+      if (!LC_ScaledTolerance::rotationToleranceOutward(fitTolerance, rotation.x, rotation.y)) return false;
+    } catch (const std::bad_alloc &) {
+      return false;
+    } catch (const std::length_error &) {
+      return false;
+    }
+  }
+  for (auto &cp : m_data.controlPoints) cp.rotate(pivot, rotation);
+  for (auto &fp : m_data.fitPoints) fp.rotate(pivot, rotation);
+  m_data.fitStartTangent.rotate(RS_Vector{0.0, 0.0, 0.0}, rotation);
+  m_data.fitEndTangent.rotate(RS_Vector{0.0, 0.0, 0.0}, rotation);
+  m_data.fitTolerance = fitTolerance;
+  updateFitDefinitionFreshnessAfterTransform(preserveFitDefinition);
+  update();
+  return true;
 }
 
 void RS_Spline::scale(const RS_Vector &center, const RS_Vector &factor) {
-  for (auto &cp : data.controlPoints)
-    cp.scale(center, factor);
-  for (auto &fp : data.fitPoints)
-    fp.scale(center, factor);
-  calculateBorders();
+  (void)tryScale(center, factor);
 }
 
-RS_Entity &RS_Spline::shear(double k) {
-  for (auto &cp : data.controlPoints)
-    cp.shear(k);
-  for (auto &fp : data.fitPoints)
-    fp.shear(k);
-  calculateBorders();
+bool RS_Spline::tryScale(const RS_Vector &center, const RS_Vector &factor) {
+  // A native offset has its own certificate-preserving transform path.
+  if (rtti() == RS2::EntityOffsetCurve) return false;
+  const bool preserveFitDefinition = hasCurrentFitDefinition();
+  const RS_Vector pivot = center, scaling = factor;
+  double fitTolerance = m_data.fitTolerance;
+  // The XY operator norm of a diagonal scale is max(|x|, |y|). Stage the
+  // distance tolerance before touching geometry so callers can detect an
+  // unrepresentable result without seeing a partial transform.
+  const double magnitude = std::max(std::abs(scaling.x), std::abs(scaling.y));
+  if ((!m_data.fitPoints.empty() || m_data.fitTangentsConstrained) &&
+      std::isfinite(fitTolerance) && fitTolerance > 0.0 &&
+      std::isfinite(scaling.x) && std::isfinite(scaling.y) && magnitude > 0.0) {
+    try {
+      if (!LC_ScaledTolerance::scaleToleranceOutward(fitTolerance, magnitude))
+        return false;
+    } catch (const std::bad_alloc &) {
+      return false;
+    } catch (const std::length_error &) {
+      return false;
+    }
+  }
+  for (auto &cp : m_data.controlPoints) {
+      cp.scale(pivot, scaling);
+  }
+  for (auto &fp : m_data.fitPoints) {
+      fp.scale(pivot, scaling);
+  }
+  transformTangentByScale(m_data.fitStartTangent, scaling);
+  transformTangentByScale(m_data.fitEndTangent, scaling);
+  m_data.fitTolerance = fitTolerance;
+  updateFitDefinitionFreshnessAfterTransform(preserveFitDefinition);
+  update();
+  return true;
+}
+
+RS_Entity &RS_Spline::shear(const double k) {
+  if (!tryShear(k))
+    RS_DEBUG->print(RS_Debug::D_WARNING, "Spline shear refused: invalid geometry or unrepresentable fit tolerance");
   return *this;
 }
 
+bool RS_Spline::tryShear(const double k) {
+  if (rtti() == RS2::EntityOffsetCurve || !std::isfinite(k)) return false;
+  if (k == 0.0) return true;
+  // Validate all transformed coordinates before changing the source. Shear
+  // uses x += k*y, including on fit tangents; finite inputs can still overflow.
+  const auto finiteAfterShear = [k](const RS_Vector &point) {
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
+           std::isfinite(point.x + k * point.y);
+  };
+  if (!std::all_of(m_data.controlPoints.begin(), m_data.controlPoints.end(), finiteAfterShear) ||
+      !std::all_of(m_data.fitPoints.begin(), m_data.fitPoints.end(), finiteAfterShear) ||
+      !finiteAfterShear(m_data.fitStartTangent) || !finiteAfterShear(m_data.fitEndTangent)) return false;
+  const bool preserveFitDefinition = hasCurrentFitDefinition();
+  double fitTolerance = m_data.fitTolerance;
+  if ((!m_data.fitPoints.empty() || m_data.fitTangentsConstrained) &&
+      std::isfinite(fitTolerance) && fitTolerance > 0.0 && std::isfinite(k)) {
+    try {
+      if (!LC_ScaledTolerance::shearToleranceOutward(fitTolerance, k)) return false;
+    } catch (const std::bad_alloc &) {
+      return false;
+    } catch (const std::length_error &) {
+      return false;
+    }
+  }
+  for (auto &cp : m_data.controlPoints) {
+      cp.shear(k);
+  }
+  for (auto &fp : m_data.fitPoints) {
+      fp.shear(k);
+  }
+  m_data.fitStartTangent.shear(k);
+  m_data.fitEndTangent.shear(k);
+  m_data.fitTolerance = fitTolerance;
+  updateFitDefinitionFreshnessAfterTransform(preserveFitDefinition);
+  update();
+  return true;
+}
+
 void RS_Spline::mirror(const RS_Vector &a1, const RS_Vector &a2) {
-  for (auto &cp : data.controlPoints)
-    cp.mirror(a1, a2);
-  for (auto &fp : data.fitPoints)
-    fp.mirror(a1, a2);
-  calculateBorders();
+  const bool preserveFitDefinition = hasCurrentFitDefinition();
+  const RS_Vector first = a1, second = a2;
+  for (auto &cp : m_data.controlPoints) {
+      cp.mirror(first, second);
+  }
+  for (auto &fp : m_data.fitPoints) {
+      fp.mirror(first, second);
+  }
+  transformTangentByMirror(m_data.fitStartTangent, first, second);
+  transformTangentByMirror(m_data.fitEndTangent, first, second);
+  updateFitDefinitionFreshnessAfterTransform(preserveFitDefinition);
+  update();
 }
 
 void RS_Spline::moveRef(const RS_Vector &ref, const RS_Vector &offset) {
-  RS_EntityContainer::moveRef(ref, offset);
+  // The reference points are the control points. Moving the ends of the drawn lines instead, as the
+  // container does, left the control points in place and lasted only until the lines were rebuilt.
+  // Callers may pass points belonging to this spline; do not invalidate or
+  // change the arguments while iterating over the control array.
+  const RS_Vector reference = ref;
+  const RS_Vector delta = offset;
+  bool moved = false;
+  bool changed = false;
+  for (size_t i = 0; i < getUnwrappedSize(); ++i) {
+      RS_Vector &point = m_data.controlPoints[i];
+      if (std::abs(point.x - reference.x) < 1.0e-4 && std::abs(point.y - reference.y) < 1.0e-4) {
+          const RS_Vector before = point;
+          point.move(delta);
+          moved = true;
+          changed = changed || !samePointBits(point, before);
+      }
+  }
+  if (!moved) {
+      return;
+  }
+  if (!changed) {
+      update();
+      return;
+  }
+  m_data.clearFitDefinition();
+  if (isClosed()) {
+      updateControlAndWeightWrapping();
+  }
+  update();
 }
 
 /** Revert direction */
 void RS_Spline::revertDirection() {
-  std::reverse(data.controlPoints.begin(), data.controlPoints.end());
-  std::reverse(data.weights.begin(), data.weights.end());
-  std::reverse(data.knotslist.begin(), data.knotslist.end());
-  normalizeKnots();
+  const bool preserveFitDefinition = hasCurrentFitDefinition();
+  // The reversed curve runs over the mirrored parameter t' = U[0] + U[m] - t.
+  // Reversing a knot vector alone leaves it decreasing, which no spline accepts.
+  auto mirror = [](std::vector<double> &knots) {
+    if (knots.empty()) {
+      return;
+    }
+    const double sum = knots.front() + knots.back();
+    std::reverse(knots.begin(), knots.end());
+    for (double &k : knots) {
+      k = sum - k;
+    }
+  };
+  // Reversing the whole control array keeps a wrapped closed spline wrapped:
+  // its first and last degree entries still repeat each other.
+  std::reverse(m_data.controlPoints.begin(), m_data.controlPoints.end());
+  std::reverse(m_data.weights.begin(), m_data.weights.end());
+  std::reverse(m_data.fitPoints.begin(), m_data.fitPoints.end());
+  std::swap(m_data.fitStartTangent, m_data.fitEndTangent);
+  m_data.fitStartTangent *= -1.0;
+  m_data.fitEndTangent *= -1.0;
+  mirror(m_data.knotslist);
+  mirror(m_data.savedOpenKnots);
+  updateFitDefinitionFreshnessAfterTransform(preserveFitDefinition);
   update();
+}
+
+std::vector<RS_Entity *> RS_Spline::createOffset(const RS_Vector &coord, const double &distance) const {
+  return LC_CurveOffset::createLegacyOffset(*this, coord, distance);
 }
 
 /** Draw */
@@ -387,98 +1349,206 @@ std::vector<RS_Vector> RS_Spline::getControlPoints() const {
 std::vector<double> RS_Spline::getWeights() const {
   return getUnwrappedWeights();
 }
-double RS_Spline::getWeight(size_t i) const {
-  return i < data.weights.size() ? data.weights[i] : 1.0;
+double RS_Spline::getWeight(const size_t i) const {
+  return i < m_data.weights.size() ? m_data.weights[i] : 1.0;
 }
 
 /** Add control point */
-void RS_Spline::addControlPoint(const RS_Vector &v, double w) {
-  RS_SplineData::SplineType newType = data.type;
+void RS_Spline::addControlPoint(const RS_Vector &v, const double w) {
+  m_data.clearFitDefinition();
+  const RS_SplineData::SplineType newType = m_data.type;
   changeType(RS_SplineData::SplineType::Standard);
   addControlPointRaw(v, w);
-  size_t n = data.controlPoints.size();
-  if (n >= static_cast<size_t>(data.degree + 1)) {
-    if (data.knotslist.empty()) {
-      data.knotslist =
-          LC_SplineHelper::generateOpenUniformKnotVector(n, data.degree + 1);
-    } else
-      LC_SplineHelper::extendKnotVector(data.knotslist);
-    LC_SplineHelper::ensureMonotonic(data.knotslist);
+  const size_t n = m_data.controlPoints.size();
+  if (n >= m_data.degree + 1) {
+    if (m_data.knotslist.empty()) {
+      m_data.knotslist =
+          LC_SplineHelper::generateOpenUniformKnotVector(n, m_data.degree + 1);
+    } else {
+        LC_SplineHelper::extendKnotVector(m_data.knotslist);
+    }
+    LC_SplineHelper::ensureMonotonic(m_data.knotslist);
   }
   changeType(newType);
   calculateBorders();
   update();
 }
 
-void RS_Spline::addControlPointRaw(const RS_Vector &v, double w) {
-  data.controlPoints.push_back(v);
-  data.weights.push_back(w);
+void RS_Spline::addControlPointRaw(const RS_Vector &v, const double w) {
+  m_data.controlPoints.push_back(v);
+  m_data.weights.push_back(w);
 }
 
 /** Remove last */
 void RS_Spline::removeLastControlPoint() {
-  if (!data.controlPoints.empty()) {
-    data.controlPoints.pop_back();
-    data.weights.pop_back();
+  if (!m_data.controlPoints.empty()) {
+    m_data.clearFitDefinition();
+    m_data.controlPoints.pop_back();
+    m_data.weights.pop_back();
   }
-  if (isClosed())
-    updateControlAndWeightWrapping();
+  if (isClosed()) {
+      updateControlAndWeightWrapping();
+  }
   update();
 }
 
 /** Set weights/control/knots */
-void RS_Spline::setWeight(size_t i, double w) {
-  if (i < data.weights.size()) {
-    data.weights[i] = w;
-    if (isClosed())
-      updateControlAndWeightWrapping();
+void RS_Spline::setWeight(const size_t i, const double w) {
+  if (i < m_data.weights.size()) {
+    if (sameDoubleBits(m_data.weights[i], w)) {
+      update();
+      return;
+    }
+    m_data.clearFitDefinition();
+    m_data.weights[i] = w;
+    if (isClosed()) {
+        updateControlAndWeightWrapping();
+    }
+    // fixme - is it really necessary? That might be not good for bulk update, probably call update explicitly once after all modifications?
+    // after all, this instance of entity will go to undoable and the clone will be added into the document - so probably update should be
+    // called on clone later?
     update();
   }
 }
 void RS_Spline::setWeights(const std::vector<double> &w) {
-  data.weights = w;
-  if (isClosed())
-    updateControlAndWeightWrapping();
-  update();
-}
-void RS_Spline::setControlPoint(size_t i, const RS_Vector &v) {
-  if (i < data.controlPoints.size()) {
-    data.controlPoints[i] = v;
-    if (isClosed())
+  if (sameNumberBits(m_data.weights, w)) {
+    update();
+    return;
+  }
+  // Stage the new values before touching either the net or its fit intent.
+  // The caller may pass m_data.weights itself.
+  auto replacement = w;
+  m_data.weights.swap(replacement);
+  m_data.clearFitDefinition();
+  if (isClosed()) {
       updateControlAndWeightWrapping();
-    update();
+  }
+  update(); // fixme - is it really necessary? That might be not good for bulk update, probably call update explicitly once after all modifications?
+}
+void RS_Spline::setControlPoint(const size_t i, const RS_Vector &v) {
+  if (i < m_data.controlPoints.size()) {
+    // v can refer to a fit point, which invalidation will erase.
+    const RS_Vector value = v;
+    if (samePointBits(m_data.controlPoints[i], value)) {
+      update();
+      return;
+    }
+    m_data.clearFitDefinition();
+    m_data.controlPoints[i] = value;
+    if (isClosed()) {
+        updateControlAndWeightWrapping();
+    }
+    update();  // fixme - is it really necessary? That might be not good for bulk update, probably call update explicitly once after all modifications?
   }
 }
-void RS_Spline::setKnot(size_t i, double k) {
-  if (i < data.knotslist.size()) {
-    data.knotslist[i] = k;
-    LC_SplineHelper::ensureMonotonic(data.knotslist);
-    if (isClosed())
-      updateKnotWrapping();
-    update();
+void RS_Spline::setKnot(const size_t i, const double k) {
+  if (i >= m_data.knotslist.size()) {
+    return;
   }
+  if (sameDoubleBits(m_data.knotslist[i], k)) {
+    update();
+    return;
+  }
+
+  if (!isClosed()) {
+    auto knots = m_data.knotslist;
+    knots[i] = k;
+    setKnotVector(knots);
+    return;
+  }
+
+  // A WrappedClosed knot is addressed in the stored vector. Never normalize a
+  // caller's edit: repeated knots are meaningful, and the final 2p knots may
+  // belong to a noncanonical but valid source representation.
+  if (!validate() || !hasFiniteSplineData(m_data) ||
+      !std::is_sorted(m_data.knotslist.begin(), m_data.knotslist.end()))
+    return;
+
+  std::optional<RS_EntityContainer::OwnedReplacement> notification;
+  try {
+    RS_SplineData candidateData = m_data;
+    const bool periodicKnots = isPeriodicKnotExtension(m_data);
+    const size_t periodKnotCount = getUnwrappedSize();
+    if (periodicKnots && periodKnotCount > 0) {
+      const size_t cycles = i / periodKnotCount;
+      const size_t phase = i % periodKnotCount;
+      const double delta = k - m_data.knotslist[i];
+      if (!std::isfinite(delta)) return;
+      if (phase == 0 && cycles > 0) {
+        // Editing a repeated period boundary changes the period. Shift each
+        // later period by the accumulated change so the entire stored vector
+        // remains a periodic extension.
+        const double periodDelta = delta / static_cast<double>(cycles);
+        if (!std::isfinite(periodDelta)) return;
+        for (size_t index = 0; index < candidateData.knotslist.size(); ++index) {
+          const double replacement =
+              m_data.knotslist[index] +
+              static_cast<double>(index / periodKnotCount) * periodDelta;
+          if (!std::isfinite(replacement)) return;
+          candidateData.knotslist[index] = replacement;
+        }
+      } else {
+        // Shift every copy of this knot without changing the period length.
+        for (size_t index = phase; index < candidateData.knotslist.size();
+             index += periodKnotCount) {
+          const double replacement = m_data.knotslist[index] + delta;
+          if (!std::isfinite(replacement)) return;
+          candidateData.knotslist[index] = replacement;
+        }
+      }
+    }
+    candidateData.knotslist[i] = k;
+
+    if (!std::all_of(candidateData.knotslist.begin(),
+                     candidateData.knotslist.end(),
+                     [](const double knot) { return std::isfinite(knot); }) ||
+        !std::is_sorted(candidateData.knotslist.begin(),
+                        candidateData.knotslist.end()))
+      return;
+    candidateData.clearFitDefinition();
+
+    RS_Spline prepared(nullptr, candidateData);
+    if (!prepared.validate() ||
+        (periodicKnots && !isPeriodicKnotExtension(prepared.getData())))
+      return;
+    const std::optional<bool> previousSeam = geometricSeamStatus(*this);
+    const std::optional<bool> candidateSeam = geometricSeamStatus(prepared);
+    if (!previousSeam || !candidateSeam || previousSeam != candidateSeam)
+      return;
+    if (count() > 0 && prepared.count() == 0) return;
+    notification.emplace(replacePreparedSpline(prepared));
+  } catch (const std::bad_alloc &) {
+    return;
+  } catch (const std::length_error &) {
+    return;
+  }
+  notification->notify();
 }
 
 /** Insert/remove control point */
-void RS_Spline::insertControlPoint(size_t i, const RS_Vector &v, double w,
-                                   bool preserve) {
-  data.controlPoints.insert(data.controlPoints.begin() + i, v);
-  data.weights.insert(data.weights.begin() + i, w);
-  if (!preserve)
-    data.knotslist.clear();
-  if (isClosed())
-    updateControlAndWeightWrapping();
+void RS_Spline::insertControlPoint(const size_t i, const RS_Vector &v, const double w, const bool preserve) {
+  m_data.clearFitDefinition();
+  m_data.controlPoints.insert(m_data.controlPoints.begin() + i, v);
+  m_data.weights.insert(m_data.weights.begin() + i, w);
+  if (!preserve) {
+      m_data.knotslist.clear();
+  }
+  if (isClosed()) {
+      updateControlAndWeightWrapping();
+  }
   update();
 }
 
-void RS_Spline::removeControlPoint(size_t i) {
-  if (i < data.controlPoints.size()) {
-    data.controlPoints.erase(data.controlPoints.begin() + i);
-    data.weights.erase(data.weights.begin() + i);
-    data.knotslist.clear();
+void RS_Spline::removeControlPoint(const size_t i) {
+  if (i < m_data.controlPoints.size()) {
+    m_data.clearFitDefinition();
+    m_data.controlPoints.erase(m_data.controlPoints.begin() + i);
+    m_data.weights.erase(m_data.weights.begin() + i);
+    m_data.knotslist.clear();
   }
-  if (isClosed())
-    updateControlAndWeightWrapping();
+  if (isClosed()) {
+      updateControlAndWeightWrapping();
+  }
   update();
 }
 
@@ -487,67 +1557,95 @@ std::vector<double> RS_Spline::getKnotVector() const {
   return getUnwrappedKnotVector();
 }
 void RS_Spline::setKnotVector(const std::vector<double> &k) {
-  data.knotslist = k;
-  LC_SplineHelper::ensureMonotonic(data.knotslist);
-  if (isClosed())
-    updateKnotWrapping();
-  if (!validate())
-    RS_DEBUG->print(RS_Debug::D_WARNING, "invalid knot vector");
+  if (!std::all_of(k.begin(), k.end(), [](const double knot) {
+        return std::isfinite(knot);
+      }) || !std::is_sorted(k.begin(), k.end())) {
+      RS_DEBUG->print(RS_Debug::D_WARNING, "invalid knot vector");
+      return;
+  }
+  if (sameNumberBits(m_data.knotslist, k)) {
+    update();
+    return;
+  }
+
+  auto originalKnots = k;
+  m_data.knotslist.swap(originalKnots);
+  bool valid = false;
+  try {
+    if (isClosed()) updateKnotWrapping();
+    valid = validate();
+  } catch (...) {
+    m_data.knotslist.swap(originalKnots);
+    throw;
+  }
+  if (!valid) {
+      RS_DEBUG->print(RS_Debug::D_WARNING, "invalid knot vector");
+      m_data.knotslist.swap(originalKnots);
+      return;
+  }
+  if (!sameNumberBits(m_data.knotslist, originalKnots)) m_data.clearFitDefinition();
   update();
 }
 
 /** Knot generators */
-std::vector<double> RS_Spline::knot(size_t num, size_t order) const {
+std::vector<double> RS_Spline::knot(const size_t num, const size_t order) const {
   return LC_SplineHelper::knot(num, order);
 }
-std::vector<double> RS_Spline::openUniformKnot(size_t num, size_t order) const {
+std::vector<double> RS_Spline::openUniformKnot(const size_t num, const size_t order) const {
   return LC_SplineHelper::generateOpenUniformKnotVector(num, order);
 }
-std::vector<double> RS_Spline::knotu(size_t num, size_t order) const {
+std::vector<double> RS_Spline::knotu(const size_t num, const size_t order) const {
   return LC_SplineHelper::convertOpenToClosedKnotVector(
       openUniformKnot(num, order), num, order - 1);
 }
 
 /** Rational B-spline point generation */
-void RS_Spline::rbspline(size_t npts, size_t k, size_t numPoints,
+void RS_Spline::rbspline(const size_t npts, const size_t k, const size_t numPoints,
                          const std::vector<RS_Vector> &b,
                          const std::vector<double> &h,
                          std::vector<RS_Vector> &p) const {
-  int nplusc = npts + k;
+  const int nplusc = npts + k;
   std::vector<double> x(nplusc, 0.0);
-  for (int i = 1; i < nplusc; ++i)
-    x[i] = (i >= static_cast<int>(k) && i <= static_cast<int>(npts))
-               ? x[i - 1] + 1.0
-               : x[i - 1];
-  double t = 0.0, step = x.back() / numPoints;
+  for (int i = 1; i < nplusc; ++i) {
+      x[i] = (i >= static_cast<int>(k) && i <= static_cast<int>(npts))
+                 ? x[i - 1] + 1.0
+                 : x[i - 1];
+  }
+  double t = 0.0;
+  const double step = x.back() / numPoints;
   for (int idx = 1; idx <= static_cast<int>(numPoints); ++idx) {
-    if (x.back() - t < g_knotTolerance)
-      t = x.back() - g_knotTolerance;
+    if (x.back() - t < g_knotTolerance) {
+        t = x.back() - g_knotTolerance;
+    }
     auto nb = rbasis(k, t, npts, x, h);
     RS_Vector pt(0.0, 0.0);
-    for (int i = 0; i < static_cast<int>(npts); ++i)
-      pt += b[i] * nb[i];
+    for (int i = 0; i < static_cast<int>(npts); ++i) {
+        pt += b[i] * nb[i];
+    }
     p.push_back(pt);
     t += step;
   }
 }
 
-void RS_Spline::rbsplinu(size_t npts, size_t k, size_t numPoints,
+void RS_Spline::rbsplinu(const size_t npts, const size_t k, const size_t numPoints,
                          const std::vector<RS_Vector> &b,
                          const std::vector<double> &h,
                          std::vector<RS_Vector> &p) const {
-  int nplusc = npts + k;
+  const int nplusc = npts + k;
   std::vector<double> x(nplusc, 0.0);
-  for (int i = 1; i < nplusc; ++i)
-    x[i] = x[i - 1] + 1.0;
+  for (int i = 1; i < nplusc; ++i) {
+      x[i] = x[i - 1] + 1.0;
+  }
   double t = k - 1, step = static_cast<double>(npts) / numPoints;
   for (int idx = 1; idx <= static_cast<int>(numPoints); ++idx) {
-    if (x.back() - t < g_knotTolerance)
-      t = x.back() - g_knotTolerance;
+    if (x.back() - t < g_knotTolerance) {
+        t = x.back() - g_knotTolerance;
+    }
     auto nb = rbasis(k, t, npts, x, h);
     RS_Vector pt(0.0, 0.0);
-    for (int i = 0; i < static_cast<int>(npts); ++i)
-      pt += b[i] * nb[i];
+    for (int i = 0; i < static_cast<int>(npts); ++i) {
+        pt += b[i] * nb[i];
+    }
     p.push_back(pt);
     t += step;
   }
@@ -555,18 +1653,21 @@ void RS_Spline::rbsplinu(size_t npts, size_t k, size_t numPoints,
 
 /** Wrapped check */
 bool RS_Spline::hasWrappedControlPoints() const {
-  size_t s = data.controlPoints.size();
-  size_t deg = data.degree;
-  if (s <= deg)
-    return false;
-  for (size_t i = 0; i < deg; ++i) {
-    if (data.controlPoints[s - deg + i] != data.controlPoints[i])
+  const size_t s = m_data.controlPoints.size();
+  const size_t deg = m_data.degree;
+  if (s <= deg || m_data.weights.size() != s) {
       return false;
   }
   for (size_t i = 0; i < deg; ++i) {
-    if (!RS_Math::equal(data.weights[s - deg + i], data.weights[i],
-                        RS_TOLERANCE))
-      return false;
+    if (m_data.controlPoints[s - deg + i] != m_data.controlPoints[i]) {
+        return false;
+    }
+  }
+  for (size_t i = 0; i < deg; ++i) {
+    if (!RS_Math::equal(m_data.weights[s - deg + i], m_data.weights[i],
+                        RS_TOLERANCE)) {
+        return false;
+    }
   }
   return true;
 }
@@ -578,44 +1679,68 @@ std::ostream &operator<<(std::ostream &os, const RS_Spline &l) {
 }
 
 /** Derivative zeros */
-std::vector<double> RS_Spline::findDerivativeZeros(bool isX) const {
+std::vector<double> RS_Spline::findDerivativeZeros(const bool isX) const {
   std::vector<double> zeros;
-  const auto &U = data.knotslist;
-  size_t p = data.degree;
-  size_t n = data.controlPoints.size() - 1;
-  if (n < p)
+  const std::vector<double> breaks = getBreakParameters();
+  if (breaks.size() < 2) {
     return zeros;
-
-  auto d = [this, isX](double t) { return getDerivative(t, isX); };
-
-  auto add_if = [&](double a, double b, double fa, double fb) {
-    if ((fa * fb <= 0.0 || std::abs(fa) < 1e-9 || std::abs(fb) < 1e-9) &&
-        b - a > 1e-12)
-      zeros.push_back(bisectDerivativeZero(a, b, fa, isX));
-  };
-
-  double f0 = d(U[p]);
-  for (size_t i = p; i <= n; ++i) {
-    double t1 = U[i + 1];
-    double fm = d((U[i] + t1) * 0.5);
-    double f1 = d(t1);
-
-    add_if(U[i], t1, f0, fm); // left half (f0 reused from previous)
-    add_if(t1, t1, fm, f1);   // right half
-
-    f0 = f1; // chain for next span
   }
 
-  // endpoints if derivative ≈ 0
-  if (std::abs(d(U[p])) < 1e-9)
-    zeros.push_back(U[p]);
-  if (std::abs(d(U[n + 1])) < 1e-9)
-    zeros.push_back(U[n + 1]);
+  // The derivative component on the span being searched: at a break it takes the
+  // limit from inside that span, since it may jump there. NaN on failure.
+  auto derivative = [this, isX](const double t, const LC_CurveEvaluationSide side) {
+    LC_CurveJet jet;
+    if (!tryEvaluateJet(t, side, jet)) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+    return isX ? jet.first.x : jet.first.y;
+  };
+  auto addIfBracketed = [&](const double a, const double b, const double fa, const double fb) {
+    if (fa == 0.0) {
+      zeros.push_back(a);
+    } else if (fb == 0.0) {
+      zeros.push_back(b);
+    } else {
+      const double root = bisectDerivativeZero(a, b, fa, fb, isX);
+      if (std::isfinite(root)) {
+        zeros.push_back(root);
+      }
+    }
+  };
+
+  // A derivative component of a cubic span has up to two roots; sampling each
+  // span several times separates them unless they almost coincide.
+  constexpr int samplesPerSpan = 8;
+  for (size_t i = 0; i + 1 < breaks.size(); ++i) {
+    const double a = breaks[i];
+    const double b = breaks[i + 1];
+    double t0 = a;
+    double f0 = derivative(a, LC_CurveEvaluationSide::Right);
+    for (int k = 1; k <= samplesPerSpan; ++k) {
+      const bool last = (k == samplesPerSpan);
+      const double t1 = last ? b : a + (b - a) * k / samplesPerSpan;
+      const double f1 = derivative(t1, last ? LC_CurveEvaluationSide::Left
+                                            : LC_CurveEvaluationSide::Interior);
+      addIfBracketed(t0, t1, f0, f1);
+      t0 = t1;
+      f0 = f1;
+    }
+  }
+  // A closed spline's component can change sign across the seam itself, which
+  // neither end interval brackets unless it evaluates to exactly zero.
+  if (isClosed()) {
+    const double first = derivative(breaks.front(), LC_CurveEvaluationSide::Right);
+    const double last = derivative(breaks.back(), LC_CurveEvaluationSide::Left);
+    if (std::isfinite(first) && std::isfinite(last) && first != 0.0 && last != 0.0 &&
+        std::signbit(first) != std::signbit(last)) {
+      zeros.push_back(breaks.front());
+    }
+  }
 
   std::sort(zeros.begin(), zeros.end());
   zeros.erase(
       std::unique(zeros.begin(), zeros.end(),
-                  [](double a, double b) { return std::abs(a - b) < 1e-8; }),
+                  [](const double a, const double b) { return std::abs(a - b) < 1e-8; }),
       zeros.end());
 
   return zeros;
@@ -625,36 +1750,37 @@ std::vector<double> RS_Spline::findDerivativeZeros(bool isX) const {
 void RS_Spline::calculateTightBorders() {
   resetBorders();
   if (!isClosed()) {
-    minV = RS_Vector::minimum(getStartpoint(), minV);
-    maxV = RS_Vector::maximum(getStartpoint(), maxV);
-    minV = RS_Vector::minimum(getEndpoint(), minV);
-    maxV = RS_Vector::maximum(getEndpoint(), maxV);
+    m_minV = RS_Vector::minimum(getStartpoint(), m_minV);
+    m_maxV = RS_Vector::maximum(getStartpoint(), m_maxV);
+    m_minV = RS_Vector::minimum(getEndpoint(), m_minV);
+    m_maxV = RS_Vector::maximum(getEndpoint(), m_maxV);
   }
-  for (double t : findDerivativeZeros(true)) {
+  for (const double t : findDerivativeZeros(true)) {
     RS_Vector pt = getPointAt(t);
-    minV = RS_Vector::minimum(pt, minV);
-    maxV = RS_Vector::maximum(pt, maxV);
+    m_minV = RS_Vector::minimum(pt, m_minV);
+    m_maxV = RS_Vector::maximum(pt, m_maxV);
   }
-  for (double t : findDerivativeZeros(false)) {
+  for (const double t : findDerivativeZeros(false)) {
     RS_Vector pt = getPointAt(t);
-    minV = RS_Vector::minimum(pt, minV);
-    maxV = RS_Vector::maximum(pt, maxV);
+    m_minV = RS_Vector::minimum(pt, m_minV);
+    m_maxV = RS_Vector::maximum(pt, m_maxV);
   }
 }
 
 /** NURBS evaluation */
-RS_Vector RS_Spline::evaluateNURBS(const RS_SplineData &d, double t) {
-  size_t p = d.degree;
-  size_t n = d.controlPoints.size() - 1;
-  if (n < p)
-    return RS_Vector(false);
-  size_t span = findSpan(n, p, t, d.knotslist);
-  auto basis = basisFunctions(span, t, p, d.knotslist);
+RS_Vector RS_Spline::evaluateNURBS(const RS_SplineData &d, const double t) {
+  const size_t p = d.degree;
+  const size_t n = d.controlPoints.size() - 1;
+  if (n < p) {
+      return RS_Vector(false);
+  }
+  const size_t span = findSpan(n, p, t, d.knotslist);
+  const auto basis = basisFunctions(span, t, p, d.knotslist);
   RS_Vector pt(0.0, 0.0);
   double wsum = 0.0;
   for (size_t i = 0; i <= p; ++i) {
-    size_t idx = span - p + i;
-    double w = d.weights[idx];
+    const size_t idx = span - p + i;
+    const double w = d.weights[idx];
     pt += d.controlPoints[idx] * basis[i] * w;
     wsum += basis[i] * w;
   }
@@ -662,51 +1788,106 @@ RS_Vector RS_Spline::evaluateNURBS(const RS_SplineData &d, double t) {
 }
 
 /** rbasis */
-std::vector<double> RS_Spline::rbasis(int c, double t, int npts,
+std::vector<double> RS_Spline::rbasis(const int c, const double t, const int npts,
                                       const std::vector<double> &x,
                                       const std::vector<double> &h) {
   const int nplusc = npts + c;
   std::vector<double> alpha(nplusc, 0.0);
-  for (int i = 0; i < nplusc - 1; ++i)
-    if (t >= x[i] && t < x[i + 1])
-      alpha[i] = 1.0;
+  for (int i = 0; i < nplusc - 1; ++i) {
+      if (t >= x[i] && t < x[i + 1]) {
+          alpha[i] = 1.0;
+      }
+  }
   for (int k = 2; k <= c; ++k) {
     for (int i = 0; i < nplusc - k; ++i) {
-      if (alpha[i] != 0.0)
-        alpha[i] = ((t - x[i]) * alpha[i]) / (x[i + k - 1] - x[i]);
-      if (alpha[i + 1] != 0.0)
-        alpha[i] += ((x[i + k] - t) * alpha[i + 1]) / (x[i + k] - x[i + 1]);
+      if (alpha[i] != 0.0) {
+          alpha[i] = ((t - x[i]) * alpha[i]) / (x[i + k - 1] - x[i]);
+      }
+      if (alpha[i + 1] != 0.0) {
+          alpha[i] += ((x[i + k] - t) * alpha[i + 1]) / (x[i + k] - x[i + 1]);
+      }
     }
   }
-  if (t >= x[nplusc - 1])
-    alpha[npts - 1] = 1.0;
+  if (t >= x[nplusc - 1]) {
+      alpha[npts - 1] = 1.0;
+  }
   double sum = 0.0;
-  for (int i = 0; i < npts; ++i)
-    sum += alpha[i] * h[i];
+  for (int i = 0; i < npts; ++i) {
+      sum += alpha[i] * h[i];
+  }
   std::vector<double> r(npts, 0.0);
-  if (sum != 0.0)
-    for (int i = 0; i < npts; ++i)
-      r[i] = alpha[i] * h[i] / sum;
+  if (sum != 0.0) {
+      for (int i = 0; i < npts; ++i) {
+          r[i] = alpha[i] * h[i] / sum;
+      }
+  }
   return r;
 }
 
 /** Fit points interpolation */
 // Updated setFitPoints (now uses the file-local solveSystem)
 
-void RS_Spline::setFitPoints(const std::vector<RS_Vector> &fitPoints_,
-                             bool useCentripetal /*= true*/) {
-  data.fitPoints = fitPoints_;
-  if (data.fitPoints.size() < 2) {
-    update();
-    return;
+void RS_Spline::setFitPoints(const std::vector<RS_Vector> &fitPoints,
+                             const bool useCentripetal /*= true*/) {
+  (void)trySetFitPoints(fitPoints, useCentripetal);
+}
+
+bool RS_Spline::trySetFitPoints(const std::vector<RS_Vector> &fitPoints,
+                                const bool useCentripetal) {
+  if (!RS_SplineFitBudget::allows(fitPoints.size(), 0)) {
+    RS_DEBUG->print(RS_Debug::D_WARNING,
+                    "RS_Spline::setFitPoints: fit-point count exceeds limit");
+    return false;
+  }
+  if (!std::all_of(fitPoints.begin(), fitPoints.end(), finitePoint)) {
+    RS_DEBUG->print(RS_Debug::D_WARNING,
+                    "RS_Spline::setFitPoints: fit points must be finite");
+    return false;
   }
 
-  bool closed = (data.fitPoints.front().distanceTo(data.fitPoints.back()) <
+  // Build the replacement off to the side. In particular, do not publish the
+  // fit list, degree, knots or partial control net until interpolation has
+  // produced a complete candidate.
+  RS_Spline prepared(nullptr, m_data);
+  RS_SplineData &candidate = prepared.m_data;
+  const auto publish = [&]() {
+    prepared.calculateBorders();
+    prepared.bindFitDefinitionToCurrentData();
+    prepared.update();
+    auto notification = replacePreparedSpline(prepared);
+    notification.notify();
+    return true;
+  };
+
+  candidate.clearFitTangents();
+  candidate.fitPoints = fitPoints;
+  if (candidate.fitPoints.size() < 2) {
+    return publish();
+  }
+
+  const bool closed = (candidate.fitPoints.front().distanceTo(candidate.fitPoints.back()) <
                  RS_TOLERANCE) &&
-                data.fitPoints.size() > 2;
-  std::vector<RS_Vector> fp = data.fitPoints;
-  if (closed)
-    fp.pop_back();
+                candidate.fitPoints.size() > 2;
+  std::vector<RS_Vector> fp = candidate.fitPoints;
+  if (closed) {
+      fp.pop_back();
+  }
+
+  // Keep the interpolation system near zero. Solving directly with drawing
+  // coordinates near 1e16 loses local geometry when the endpoint terms are
+  // subtracted from each fit-point equation.
+  const RS_Vector origin = fp.front();
+  std::vector<RS_Vector> localFp;
+  localFp.reserve(fp.size());
+  for (const RS_Vector& point : fp) {
+    const RS_Vector local = point - origin;
+    if (!finitePoint(local)) {
+      RS_DEBUG->print(RS_Debug::D_WARNING,
+                      "RS_Spline::setFitPoints: local fit coordinates overflow");
+      return false;
+    }
+    localFp.push_back(local);
+  }
 
   // interpolate as open, close afterwards
 
@@ -717,57 +1898,70 @@ void RS_Spline::setFitPoints(const std::vector<RS_Vector> &fitPoints_,
   // Bezier patch of the highest degree the data supports).  Without this
   // clamp, the basis-function loop below indexes A[row][idx-1] past sys=num-2
   // and corrupts memory.
-  int p = std::clamp(static_cast<int>(data.degree), 1, 3);
-  if (p > static_cast<int>(num) - 1)
-    p = static_cast<int>(num) - 1;
-  data.degree = static_cast<size_t>(p);
+  int p = std::clamp(static_cast<int>(candidate.degree), 1, 3);
+  if (p > static_cast<int>(num) - 1) {
+      p = static_cast<int>(num) - 1;
+  }
+  candidate.degree = static_cast<size_t>(p);
   assert(p >= 1 && p <= 3);
-  size_t n = num - 1;
+  const size_t n = num - 1;
 
   // Enhanced centripetal + second-order term → virtually oscillation-free
   std::vector<double> u(num, 0.0);
   double total = 0.0;
   for (size_t i = 1; i < num; ++i) {
-    double d = fp[i].distanceTo(fp[i - 1]);
+    const double d = localFp[i].distanceTo(localFp[i - 1]);
     double term = useCentripetal ? std::sqrt(d) : d;
 
     if (useCentripetal && i >= 2) {
-      double sd = ((fp[i] - fp[i - 1]) - (fp[i - 1] - fp[i - 2])).magnitude();
-      if (sd > RS_TOLERANCE)
-        term += 2.9 * std::sqrt(sd);
+      const double sd = ((localFp[i] - localFp[i - 1]) -
+                          (localFp[i - 1] - localFp[i - 2])).magnitude();
+      if (std::isfinite(sd) && sd > 0.0) {
+          term += 2.9 * std::sqrt(sd);
+      }
     }
 
     total += term;
     u[i] = total;
   }
 
-  if (total < RS_TOLERANCE) { // all points coincide
-    data.controlPoints = {fp[0]};
-    data.weights = {1.0};
-    data.knotslist = {0, 0, 1, 1};
-    update();
-    return;
+  if (!std::isfinite(total)) {
+    RS_DEBUG->print(RS_Debug::D_WARNING,
+                    "RS_Spline::setFitPoints: non-finite parameter range");
+    return false;
   }
-  for (size_t i = 1; i < num; ++i)
-    u[i] /= total;
+
+  if (total == 0.0) { // all interpolated points coincide exactly
+    candidate.degree = 1;
+    candidate.type = RS_SplineData::SplineType::ClampedOpen;
+    candidate.controlPoints = {fp.front(), fp.front()};
+    candidate.weights = {1.0, 1.0};
+    candidate.knotslist = {0, 0, 1, 1};
+    return publish();
+  }
+  for (size_t i = 1; i < num; ++i) {
+      u[i] /= total;
+  }
 
   // Clamped averaged knot vector
   std::vector<double> U(n + p + 2, 0.0);
-  for (int i = 0; i <= p; ++i)
-    U[i] = 0.0, U[n + 1 + i] = 1.0;
+  for (int i = 0; i <= p; ++i) {
+      U[i] = 0.0, U[n + 1 + i] = 1.0;
+  }
   for (int j = 1; j <= static_cast<int>(n - p); ++j) {
     double s = 0.0;
-    for (int k = 0; k < p; ++k)
-      s += u[j + k];
+    for (int k = 0; k < p; ++k) {
+        s += u[j + k];
+    }
     U[p + j] = s / p;
   }
-  data.knotslist = std::move(U);
+  candidate.knotslist = std::move(U);
 
   // Fixed end control points
-  data.controlPoints.assign(num, RS_Vector(false));
-  data.weights.assign(num, 1.0);
-  data.controlPoints[0] = fp.front();
-  data.controlPoints[n] = fp.back();
+  candidate.controlPoints.assign(num, RS_Vector(false));
+  candidate.weights.assign(num, 1.0);
+  candidate.controlPoints[0] = fp.front();
+  candidate.controlPoints[n] = fp.back();
 
   // Only short-circuit when there is no interior system to solve (sys == 0).
   // The previous cutoff `num <= p+1` skipped the solve for cases like num=4,
@@ -775,82 +1969,276 @@ void RS_Spline::setFitPoints(const std::vector<RS_Vector> &fitPoints_,
   // interior control points as RS_Vector(false) — which read back as (0,0)
   // and produced a collapsed spline.
   if (num <= 2) {
-    if (closed)
-      setClosed(true);
-    calculateBorders();
-    update();
-    return;
+    if (closed) {
+        prepared.setClosed(true);
+    }
+    return publish();
   }
 
   // Build system for internal control points
-  size_t sys = num - 2;
+  const size_t sys = num - 2;
+  if (!RS_SplineFitBudget::allows(fitPoints.size(), sys)) {
+    RS_DEBUG->print(RS_Debug::D_WARNING,
+                    "RS_Spline::setFitPoints: interpolation exceeds limits");
+    return false;
+  }
   std::vector<std::vector<double>> A(sys, std::vector<double>(sys, 0.0));
   std::vector<double> bx(sys), by(sys);
 
   for (size_t i = 1; i < num - 1; ++i) {
-    int span = findSpan(static_cast<int>(n), p, u[i], data.knotslist);
-    auto bf = basisFunctions(span, u[i], p, data.knotslist);
+    const int span = findSpan(static_cast<int>(n), p, u[i], candidate.knotslist);
+    auto bf = basisFunctions(span, u[i], p, candidate.knotslist);
 
-    size_t row = i - 1;
-    bx[row] = fp[i].x;
-    by[row] = fp[i].y;
+    const size_t row = i - 1;
+    bx[row] = localFp[i].x;
+    by[row] = localFp[i].y;
 
-    int first = span - p;
+    const int first = span - p;
     for (int j = 0; j <= p; ++j) {
-      int idx = first + j;
-      double v = bf[j];
-      if (v == 0.0)
-        continue;
+      const int idx = first + j;
+      const double v = bf[j];
+      if (v == 0.0) {
+          continue;
+      }
 
       if (idx == 0) {
-        bx[row] -= v * fp[0].x;
-        by[row] -= v * fp[0].y;
+        bx[row] -= v * localFp[0].x;
+        by[row] -= v * localFp[0].y;
       } else if (idx == static_cast<int>(n)) {
-        bx[row] -= v * fp.back().x;
-        by[row] -= v * fp.back().y;
-      } else
-        A[row][idx - 1] = v;
+        bx[row] -= v * localFp.back().x;
+        by[row] -= v * localFp.back().y;
+      } else {
+          A[row][idx - 1] = v;
+      }
     }
   }
 
   // Solve using file-local helper
   std::vector<double> px(sys), py(sys);
-  bool ok = solveSystem(A, bx, px) && solveSystem(A, by, py);
+  const bool ok = solveSystem(A, bx, px) && solveSystem(A, by, py);
 
-  if (ok) {
-    for (size_t i = 0; i < sys; ++i)
-      data.controlPoints[i + 1] = RS_Vector(px[i], py[i]);
-  } else {
+  if (!ok ||
+      !std::all_of(px.begin(), px.end(),
+                   [](const double value) { return std::isfinite(value); }) ||
+      !std::all_of(py.begin(), py.end(),
+                   [](const double value) { return std::isfinite(value); })) {
     RS_DEBUG->print(RS_Debug::D_WARNING,
                     "RS_Spline::setFitPoints: singular interpolation system");
+    return false;
   }
 
-  data.type = RS_SplineData::SplineType::ClampedOpen;
-  if (closed)
-    setClosed(true);
+  for (size_t i = 0; i < sys; ++i) {
+      candidate.controlPoints[i + 1] =
+          RS_Vector(px[i] + origin.x, py[i] + origin.y);
+  }
 
+  candidate.type = RS_SplineData::SplineType::ClampedOpen;
+  if (closed) {
+      prepared.setClosed(true);
+  }
+
+  if (!hasFiniteSplineData(candidate)) {
+    RS_DEBUG->print(RS_Debug::D_WARNING,
+                    "RS_Spline::setFitPoints: non-finite interpolation result");
+    return false;
+  }
+
+  return publish();
+}
+
+bool RS_Spline::setFitPointsWithTangents(
+    const std::vector<RS_Vector> &fitPoints, const RS_Vector &startTangent,
+    const RS_Vector &endTangent, const bool useCentripetal) {
+  if (!RS_SplineFitBudget::allows(fitPoints.size(), 0)) {
+    return false;
+  }
+  const auto finitePlanar = [](const RS_Vector &v) {
+    return v.valid && std::isfinite(v.x) && std::isfinite(v.y) &&
+           std::isfinite(v.z) && std::abs(v.z) <= RS_TOLERANCE;
+  };
+  const double startMagnitude = startTangent.magnitude();
+  const double endMagnitude = endTangent.magnitude();
+  if (!std::isfinite(startMagnitude) || !std::isfinite(endMagnitude)) {
+    return false;
+  }
+  const bool hasStartTangent = startMagnitude > 0.0;
+  const bool hasEndTangent = endMagnitude > 0.0;
+  if (fitPoints.size() < 2 || !finitePlanar(startTangent) ||
+      !finitePlanar(endTangent) ||
+      (!hasStartTangent && !hasEndTangent) ||
+      !std::all_of(fitPoints.begin(), fitPoints.end(), finitePlanar) ||
+      fitPoints.front().distanceTo(fitPoints.back()) == 0.0) {
+    return false;
+  }
+
+  const size_t count = fitPoints.size();
+  // Keep interpolation arithmetic local; large drawing origins otherwise
+  // contaminate small tangent handles and the linear solve.
+  const RS_Vector origin = fitPoints.front();
+  std::vector<RS_Vector> localFitPoints;
+  localFitPoints.reserve(count);
+  for (const RS_Vector& point : fitPoints) {
+    const RS_Vector local = point - origin;
+    if (!finitePlanar(local)) return false;
+    localFitPoints.push_back(local);
+  }
+
+  std::vector<double> parameters(count, 0.0);
+  for (size_t i = 1; i < count; ++i) {
+    const double chord = fitPoints[i].distanceTo(fitPoints[i - 1]);
+    if (!(chord > 0.0) || !std::isfinite(chord)) {
+      return false;
+    }
+    const double step = useCentripetal ? std::sqrt(chord) : chord;
+    if (!(step > 0.0) || !std::isfinite(step)) {
+      return false;
+    }
+    parameters[i] = parameters[i - 1] + step;
+  }
+  const double total = parameters.back();
+  if (!(total > 0.0) || !std::isfinite(total)) {
+    return false;
+  }
+  for (double &parameter : parameters) {
+    parameter /= total;
+  }
+
+  constexpr size_t degree = 3;
+  const size_t controlCount = count + 2;
+  const size_t n = controlCount - 1;
+  std::vector<double> knots(controlCount + degree + 1, 0.0);
+  std::fill(knots.begin(), knots.begin() + degree + 1, 0.0);
+  for (size_t i = 1; i + 1 < count; ++i) {
+    knots[degree + i] = parameters[i];
+  }
+  std::fill(knots.end() - degree - 1, knots.end(), 1.0);
+
+  std::vector<RS_Vector> controls(controlCount, RS_Vector(false));
+  controls.front() = localFitPoints.front();
+  controls[n] = localFitPoints.back();
+  if (hasStartTangent) {
+    const RS_Vector direction = startTangent / startMagnitude;
+    controls[1] = localFitPoints.front() +
+                  direction * ((knots[degree + 1] - knots[degree]) / degree);
+  }
+  if (hasEndTangent) {
+    const RS_Vector direction = endTangent / endMagnitude;
+    controls[n - 1] = localFitPoints.back() -
+                      direction * ((knots[n + 1] - knots[n]) / degree);
+  }
+
+  std::vector<int> controlColumns(controlCount, -1);
+  std::vector<size_t> freeControls;
+  size_t freeControlCount = 0;
+  for (size_t i = 1; i < n; ++i) {
+    if ((i == 1 && hasStartTangent) || (i == n - 1 && hasEndTangent))
+      continue;
+    controlColumns[i] = static_cast<int>(freeControlCount++);
+    freeControls.push_back(i);
+  }
+  const bool hasNaturalStart = !hasStartTangent;
+  const bool hasNaturalEnd = !hasEndTangent;
+  const size_t systemSize = count - 2 + hasNaturalStart + hasNaturalEnd;
+  if (freeControlCount != systemSize ||
+      !RS_SplineFitBudget::allows(count, systemSize))
+    return false;
+  std::vector<std::vector<double>> matrix(
+      systemSize, std::vector<double>(systemSize, 0.0));
+  std::vector<double> rhsX(systemSize), rhsY(systemSize);
+  const auto addCoefficient = [&](const size_t row, const size_t index,
+                                  const double coefficient) {
+    const int column = controlColumns[index];
+    if (column >= 0) {
+      matrix[row][static_cast<size_t>(column)] += coefficient;
+    } else {
+      rhsX[row] -= coefficient * controls[index].x;
+      rhsY[row] -= coefficient * controls[index].y;
+    }
+  };
+  for (size_t row = 0; row < systemSize; ++row) {
+    if (row >= count - 2) break;
+    const size_t fitIndex = row + 1;
+    const size_t span = findSpan(n, degree, parameters[fitIndex], knots);
+    const std::vector<double> basis =
+        basisFunctions(span, parameters[fitIndex], degree, knots);
+    rhsX[row] = localFitPoints[fitIndex].x;
+    rhsY[row] = localFitPoints[fitIndex].y;
+    for (size_t j = 0; j <= degree; ++j) {
+      const size_t controlIndex = span - degree + j;
+      addCoefficient(row, controlIndex, basis[j]);
+    }
+  }
+
+  size_t constraintRow = count - 2;
+  if (hasNaturalStart) {
+    const double startSpan = knots[degree + 1] - knots[1];
+    const double nextSpan = knots[degree + 2] - knots[2];
+    if (!(startSpan > 0.0) || !(nextSpan > 0.0)) return false;
+    addCoefficient(constraintRow, 0, 1.0 / startSpan);
+    addCoefficient(constraintRow, 1, -(1.0 / startSpan + 1.0 / nextSpan));
+    addCoefficient(constraintRow, 2, 1.0 / nextSpan);
+    ++constraintRow;
+  }
+  if (hasNaturalEnd) {
+    const double previousSpan = knots[n + degree - 1] - knots[n - 1];
+    const double endSpan = knots[n + degree] - knots[n];
+    if (!(previousSpan > 0.0) || !(endSpan > 0.0)) return false;
+    addCoefficient(constraintRow, n - 2, 1.0 / previousSpan);
+    addCoefficient(constraintRow, n - 1,
+                   -(1.0 / previousSpan + 1.0 / endSpan));
+    addCoefficient(constraintRow, n, 1.0 / endSpan);
+  }
+
+  std::vector<double> solutionX(systemSize), solutionY(systemSize);
+  if (!solveSystem(matrix, rhsX, solutionX) ||
+      !solveSystem(matrix, rhsY, solutionY)) {
+    return false;
+  }
+  for (size_t i = 0; i < systemSize; ++i) {
+    controls[freeControls[i]] = {solutionX[i], solutionY[i]};
+    if (!finitePlanar(controls[freeControls[i]])) {
+      return false;
+    }
+  }
+  for (RS_Vector& control : controls) {
+    control += origin;
+    if (!finitePlanar(control)) return false;
+  }
+
+  m_data.clearFitTangents();
+  m_data.degree = degree;
+  m_data.type = RS_SplineData::SplineType::ClampedOpen;
+  m_data.controlPoints = std::move(controls);
+  m_data.knotslist = std::move(knots);
+  m_data.weights.assign(controlCount, 1.0);
+  m_data.fitPoints = fitPoints;
+  m_data.fitTangentsConstrained = true;
+  m_data.fitStartTangent = startTangent;
+  m_data.fitEndTangent = endTangent;
   calculateBorders();
+  bindFitDefinitionToCurrentData();
   update();
+  return true;
 }
 
 /** B-spline basis */
-std::vector<double> RS_Spline::getBSplineBasis(double t,
-                                               const std::vector<double> &knots,
-                                               int degree,
-                                               size_t numControls) const {
-  int order = degree + 1, np = static_cast<int>(numControls), c = order,
+std::vector<double> RS_Spline::getBSplineBasis(const double t,
+                                               const std::vector<double> &knots, const int degree, const size_t numControls) const {
+  const int order = degree + 1, np = static_cast<int>(numControls), c = order,
       nplusc = np + c;
   std::vector<double> bf(nplusc, 0.0);
-  for (int i = 0; i < nplusc - 1; ++i)
-    if (t >= knots[i] - RS_TOLERANCE && t < knots[i + 1] + RS_TOLERANCE)
-      bf[i] = 1.0;
+  for (int i = 0; i < nplusc - 1; ++i) {
+      if (t >= knots[i] - RS_TOLERANCE && t < knots[i + 1] + RS_TOLERANCE) {
+          bf[i] = 1.0;
+      }
+  }
   for (int k = 2; k <= c; ++k) {
     for (int i = 0; i < nplusc - k; ++i) {
-      double d1 =
+      const double d1 =
           bf[i] != 0.0 && std::abs(knots[i + k - 1] - knots[i]) > RS_TOLERANCE
               ? (t - knots[i]) * bf[i] / (knots[i + k - 1] - knots[i])
               : 0.0;
-      double d2 =
+      const double d2 =
           bf[i + 1] != 0.0 &&
                   std::abs(knots[i + k] - knots[i + 1]) > RS_TOLERANCE
               ? (knots[i + k] - t) * bf[i + 1] / (knots[i + k] - knots[i + 1])
@@ -858,8 +2246,9 @@ std::vector<double> RS_Spline::getBSplineBasis(double t,
       bf[i] = d1 + d2;
     }
   }
-  if (t + RS_TOLERANCE >= knots[nplusc - 1])
-    bf[np - 1] = 1.0;
+  if (t + RS_TOLERANCE >= knots[nplusc - 1]) {
+      bf[np - 1] = 1.0;
+  }
   return {bf.begin(), bf.begin() + np};
 }
 
@@ -871,45 +2260,54 @@ std::vector<double> RS_Spline::getBSplineBasis(double t,
 // clarity)
 
 bool RS_Spline::validate() const {
-  const size_t degree = data.degree;
+  const size_t degree = m_data.degree;
+  if (degree < 1 || degree > MaxSupportedDegree) return false;
 
   // Basic checks
-  const size_t num_cp = data.controlPoints.size(); // total (wrapped if closed)
-  if (num_cp < degree + 1)
-    return false;
+  const size_t numControlPoints = m_data.controlPoints.size(); // total (wrapped if closed)
+  if (numControlPoints < degree + 1) {
+      return false;
+  }
 
   const bool closed = isClosed(); // WrappedClosed
-  const size_t extra_cp = closed ? degree : 0;
-  const size_t unwrapped_cp = num_cp - extra_cp;
+  const size_t extraControlPoints = closed ? degree : 0;
+  const size_t unwrapped_cp = numControlPoints - extraControlPoints;
 
-  if (unwrapped_cp < degree + 1)
-    return false;
+  if (unwrapped_cp < degree + 1) {
+      return false;
+  }
 
-  const size_t expected_knots =
-      num_cp + degree + 1; // works for open and wrapped closed
-  if (data.knotslist.size() != expected_knots)
-    return false;
-  if (data.weights.size() != num_cp)
-    return false;
+  const size_t expectedKnotsCount = numControlPoints + degree + 1; // works for open and wrapped closed
+  if (m_data.knotslist.size() != expectedKnotsCount) {
+      return false;
+  }
+  if (m_data.weights.size() != numControlPoints) {
+      return false;
+  }
 
   // Weights must be positive
-  for (double w : data.weights)
-    if (w <= 0.0)
-      return false;
+  for (const double w : m_data.weights) {
+      if (w <= 0.0) {
+          return false;
+      }
+  }
 
   // Knots must be non-decreasing
-  for (size_t i = 1; i < data.knotslist.size(); ++i)
-    if (data.knotslist[i] < data.knotslist[i - 1] - RS_TOLERANCE)
-      return false;
+  for (size_t i = 1; i < m_data.knotslist.size(); ++i) {
+      if (m_data.knotslist[i] < m_data.knotslist[i - 1] - RS_TOLERANCE) {
+          return false;
+      }
+  }
 
   // Maximum multiplicity anywhere ≤ degree+1
   {
     size_t mult = 1;
-    for (size_t i = 1; i < data.knotslist.size(); ++i) {
-      if (fabs(data.knotslist[i] - data.knotslist[i - 1]) < RS_TOLERANCE) {
+    for (size_t i = 1; i < m_data.knotslist.size(); ++i) {
+      if (fabs(m_data.knotslist[i] - m_data.knotslist[i - 1]) < RS_TOLERANCE) {
         ++mult;
-        if (mult > degree + 1)
-          return false;
+        if (mult > degree + 1) {
+            return false;
+        }
       } else {
         mult = 1;
       }
@@ -917,274 +2315,177 @@ bool RS_Spline::validate() const {
   }
 
   // ---------------------- Type-specific validation ----------------------
-  if (data.type == RS_SplineData::SplineType::ClampedOpen) {
+  if (m_data.type == RS_SplineData::SplineType::ClampedOpen) {
     // Must have exactly degree+1 knots at start AND at end
-    const double k_start = data.knotslist.front();
-    const double k_end = data.knotslist.back();
+    const double k_start = m_data.knotslist.front();
+    const double k_end = m_data.knotslist.back();
 
     size_t mult_start = 0;
-    for (size_t j = 0; j < data.knotslist.size(); ++j) {
-      if (fabs(data.knotslist[j] - k_start) < RS_TOLERANCE)
-        ++mult_start;
-      else
-        break;
+    for (size_t j = 0; j < m_data.knotslist.size(); ++j) {
+      if (fabs(m_data.knotslist[j] - k_start) < RS_TOLERANCE) {
+          ++mult_start;
+      }
+      else {
+          break;
+      }
     }
 
     size_t mult_end = 0;
-    for (int j = static_cast<int>(data.knotslist.size()) - 1; j >= 0; --j) {
-      if (fabs(data.knotslist[j] - k_end) < RS_TOLERANCE)
-        ++mult_end;
-      else
-        break;
+    for (int j = static_cast<int>(m_data.knotslist.size()) - 1; j >= 0; --j) {
+      if (fabs(m_data.knotslist[j] - k_end) < RS_TOLERANCE) {
+          ++mult_end;
+      }
+      else {
+          break;
+      }
     }
 
-    if (mult_start != degree + 1 || mult_end != degree + 1)
-      return false;
-  } else if (data.type == RS_SplineData::SplineType::Standard) {
+    if (mult_start != degree + 1 || mult_end != degree + 1) {
+        return false;
+    }
+  } else if (m_data.type == RS_SplineData::SplineType::Standard) {
     // Standard (non-clamped) must NOT have repeated knots at the ends
-    const double k_start = data.knotslist.front();
-    const double k_end = data.knotslist.back();
+    const double k_start = m_data.knotslist.front();
+    const double k_end = m_data.knotslist.back();
 
-    if (fabs(data.knotslist[1] - k_start) < RS_TOLERANCE)
-      return false; // mult ≥ 2 at start
-    if (fabs(data.knotslist[data.knotslist.size() - 2] - k_end) < RS_TOLERANCE)
-      return false;
-  } else if (data.type == RS_SplineData::SplineType::WrappedClosed) {
+    if (fabs(m_data.knotslist[1] - k_start) < RS_TOLERANCE) {
+        return false; // mult ≥ 2 at start
+    }
+    if (fabs(m_data.knotslist[m_data.knotslist.size() - 2] - k_end) < RS_TOLERANCE) {
+        return false;
+    }
+  } else if (m_data.type == RS_SplineData::SplineType::WrappedClosed) {
     // Must really be wrapped (control points + weights)
-    if (!hasWrappedControlPoints())
-      return false;
+    if (!hasWrappedControlPoints()) {
+        return false;
+    }
 
     // Periodic splines normally have multiplicity = 1 everywhere
     // (allow up to degree to be tolerant, but disallow clamping-style degree+1
     // at the artificial ends)
-    const double k_start = data.knotslist.front();
-    const double k_end = data.knotslist.back();
+    const double k_start = m_data.knotslist.front();
+    const double k_end = m_data.knotslist.back();
 
-    if (std::abs(data.knotslist[1] - k_start) < RS_TOLERANCE)
-      return false;
-    if (std::abs(data.knotslist[data.knotslist.size() - 2] - k_end) <
-        RS_TOLERANCE)
-      return false;
+    if (std::abs(m_data.knotslist[1] - k_start) < RS_TOLERANCE) {
+        return false;
+    }
+    if (std::abs(m_data.knotslist[m_data.knotslist.size() - 2] - k_end) <
+        RS_TOLERANCE) {
+        return false;
+    }
   }
 
   return true;
 }
 
-RS_Vector RS_Spline::getPointAt(double t) const {
-  return evaluateWithDerivs(t).pos;
-}
-
-double RS_Spline::getDerivative(double t, bool isX) const {
-  auto d = evaluateWithDerivs(t);
+double RS_Spline::getDerivative(const double t, const bool isX) const {
+  const auto d = evaluateWithDerivs(t);
   return isX ? d.der1.x : d.der1.y;
 }
 
-double RS_Spline::getSecondDerivative(double t, bool isX) const {
-  auto d = evaluateWithDerivs(t);
+double RS_Spline::getSecondDerivative(const double t, const bool isX) const {
+  const auto d = evaluateWithDerivs(t);
   return isX ? d.der2.x : d.der2.y;
 }
 
-double RS_Spline::getCurvature(double t) const {
-  auto d = evaluateWithDerivs(t);
-  double vx = d.der1.x, vy = d.der1.y;
-  double ax = d.der2.x, ay = d.der2.y;
-  double speed2 = vx * vx + vy * vy;
-  if (speed2 < 1e-20)
-    return 0.0;
-  return std::abs(vx * ay - vy * ax) / std::pow(speed2, 1.5);
+double RS_Spline::getCurvature(const double t) const {
+  const auto d = evaluateWithDerivs(t);
+  const double vx = d.der1.x, vy = d.der1.y;
+  const double ax = d.der2.x, ay = d.der2.y;
+  const double speed2 = (vx * vx) + (vy * vy);
+  if (speed2 < 1e-20) {
+      return 0.0;
+  }
+  return std::abs((vx * ay) - (vy * ax)) / std::pow(speed2, 1.5);
 }
 
-double RS_Spline::getSignedCurvature(double t) const {
-  auto d = evaluateWithDerivs(t);
-  double vx = d.der1.x, vy = d.der1.y;
-  double ax = d.der2.x, ay = d.der2.y;
-  double speed = std::hypot(vx, vy);
-  if (speed < 1e-10)
-    return 0.0;
+double RS_Spline::getSignedCurvature(const double t) const {
+  const auto d = evaluateWithDerivs(t);
+  const double vx = d.der1.x, vy = d.der1.y;
+  const double ax = d.der2.x, ay = d.der2.y;
+  const double speed = std::hypot(vx, vy);
+  if (speed < 1e-10) {
+      return 0.0;
+  }
   return (vx * ay - vy * ax) / (speed * speed * speed);
 }
 
-RS_Spline::SplineDerivs RS_Spline::evaluateWithDerivs(double t) const {
-  SplineDerivs res{};
-  size_t p = data.degree;
-  if (p == 0 || data.controlPoints.empty())
-    return res;
-
-  const auto &U = data.knotslist;
-  const auto &P = data.controlPoints;
-  const auto &W = data.weights;
-  int ncp = static_cast<int>(P.size());
-  int span = findSpan(ncp - 1, static_cast<int>(p), t, U);
-
-  double ndu[4][4] = {};
-  double left[4] = {};
-  double right[4] = {};
-
-  ndu[0][0] = 1.0;
-
-  for (int j = 1; j <= static_cast<int>(p); ++j) {
-    left[j] = t - U[span + 1 - j];
-    right[j] = U[span + j] - t;
-    double saved = 0.0;
-    for (int r = 0; r < j; ++r) {
-      double den = right[r + 1] + left[j - r];
-      double tmp = ndu[r][j - 1] / den;
-      ndu[r][j] = saved + right[r + 1] * tmp;
-      saved = left[j - r] * tmp;
-    }
-    ndu[j][j] = saved;
+RS_Spline::SplineDerivs RS_Spline::evaluateWithDerivs(const double t) const {
+  SplineDerivs res;
+  LC_CurveJet jet;
+  if (tryEvaluateJet(t, LC_CurveEvaluationSide::Interior, jet)) {
+    res.pos = jet.point;
+    res.der1 = jet.first;
+    res.der2 = jet.second;
+  } else {
+    // a failure is invalid, never a curve point at the origin
+    res.pos = RS_Vector(false);
+    res.der1 = RS_Vector(false);
+    res.der2 = RS_Vector(false);
   }
-
-  double N0[4], N1[4], N2[4];
-  for (int j = 0; j <= static_cast<int>(p); ++j)
-    N0[j] = ndu[j][p];
-
-  // Unrolled DersBasisFuns for order 1 & 2 only
-  double a0[4], a1[4];
-  for (int r = 0; r <= static_cast<int>(p); ++r) {
-    a0[0] = 1.0;
-
-    // k=1
-    double d1 = 0.0;
-    int rk = r - 1;
-    int pk = p - 1;
-    if (r >= 1) {
-      a1[0] = a0[0] / ndu[pk + 1][rk];
-      d1 = a1[0] * ndu[rk][pk];
-    }
-    int j1 = (rk >= -1 ? 1 : -rk);
-    int j2 = (r - 1 <= pk ? 0 : p - r);
-    for (int j = j1; j <= j2; ++j) {
-      a1[j] = (a0[j] - a0[j - 1]) / ndu[pk + 1][rk + j];
-      d1 += a1[j] * ndu[rk + j][pk];
-    }
-    if (r <= pk) {
-      a1[1] = -a0[0] / ndu[pk + 1][r];
-      d1 += a1[1] * ndu[r][pk];
-    }
-    N1[r] = d1 * p;
-
-    // k=2 (only if p >= 2)
-    if (p < 2) {
-      N2[r] = 0.0;
-      continue;
-    }
-    double d2 = 0.0;
-    rk = r - 2;
-    pk = p - 2;
-    if (r >= 2) {
-      a0[0] = a1[0] / ndu[pk + 1][rk];
-      d2 = a0[0] * ndu[rk][pk];
-    }
-    j1 = (rk >= -1 ? 1 : -rk);
-    j2 = (r - 1 <= pk ? 1 : p - r);
-    for (int j = j1; j <= j2; ++j) {
-      a0[j] = (a1[j] - a1[j - 1]) / ndu[pk + 1][rk + j];
-      d2 += a0[j] * ndu[rk + j][pk];
-    }
-    if (r <= pk) {
-      a0[2] = -a1[1] / ndu[pk + 1][r];
-      d2 += a0[2] * ndu[r][pk];
-    }
-    N2[r] = d2 * p * (p - 1);
-  }
-
-  double w = 0, wd = 0, wdd = 0;
-  double cx = 0, cy = 0, cxd = 0, cyd = 0, cxdd = 0, cydd = 0;
-
-  for (int j = 0; j <= static_cast<int>(p); ++j) {
-    size_t i = span - p + j;
-    double wi = W[i];
-    double wx = wi * P[i].x;
-    double wy = wi * P[i].y;
-
-    w += wi * N0[j];
-    wd += wi * N1[j];
-    wdd += wi * N2[j];
-    cx += wx * N0[j];
-    cy += wy * N0[j];
-    cxd += wx * N1[j];
-    cyd += wy * N1[j];
-    cxdd += wx * N2[j];
-    cydd += wy * N2[j];
-  }
-
-  if (w < 1e-12)
-    return res;
-
-  double w2 = w * w, w3 = w2 * w;
-
-  res.pos = RS_Vector(cx / w, cy / w);
-  res.der1 = RS_Vector((cxd * w - cx * wd) / w2, (cyd * w - cy * wd) / w2);
-  res.der2 = RS_Vector((cxdd * w - 2 * wd * cxd + wdd * cx) / w3,
-                       (cydd * w - 2 * wd * cyd + wdd * cy) / w3);
-
   return res;
 }
 
-/** Bisection for zero */
-/** Robust bracketed root finding with bisection + safe midpoint (no overflow,
- * early exact-zero exit) */
-double RS_Spline::bisectDerivativeZero(double low, double high, double f_low,
-                                       bool isX) const {
-  double f_high = getDerivative(high, isX);
-
-  // Ensure bracketing (caller guarantees sign change or near-zero, but be
-  // defensive)
-  if (f_low * f_high > 0.0 && std::abs(f_low) >= RS_TOLERANCE &&
-      std::abs(f_high) >= RS_TOLERANCE)
-    return low + (high - low) * 0.5; // no root → return midpoint
-
-  while (high - low >
-         RS_TOLERANCE *
-             (1.0 + std::abs(low + high))) { // relative + absolute tolerance
-    double mid = low + (high - low) * 0.5;
-    double f_mid = getDerivative(mid, isX);
-
-    if (f_mid == 0.0)
-      return mid; // exact zero → instant win
-
-    if (std::signbit(f_low) != std::signbit(f_mid)) {
-      high = mid;
-    } else {
+/**
+ * Bisection for a root of one derivative component on [low, high], given its
+ * values at both ends. Returns NaN unless the ends have opposite signs, so a
+ * missing root is never reported as the midpoint.
+ */
+double RS_Spline::bisectDerivativeZero(double low, double high, double fLow, double fHigh,
+                                       const bool isX) const {
+  if (!std::isfinite(fLow) || !std::isfinite(fHigh) ||
+      std::signbit(fLow) == std::signbit(fHigh)) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  for (int iteration = 0; iteration < 200; ++iteration) {
+    const double mid = low + ((high - low) * 0.5);
+    if (!(mid > low && mid < high)) {
+      break; // the bracket cannot shrink further
+    }
+    const double fMid = getDerivative(mid, isX);
+    if (!std::isfinite(fMid)) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+    if (fMid == 0.0) {
+      return mid;
+    }
+    if (std::signbit(fMid) == std::signbit(fLow)) {
       low = mid;
-      f_low = f_mid;
+      fLow = fMid;
+    } else {
+      high = mid;
+      fHigh = fMid;
     }
   }
-
-  // Return the endpoint with smaller |f| (best approximation when
-  // finite-difference noise exists)
-  return std::abs(f_low) < std::abs(f_high) ? low : high;
-}
-
-void RS_Spline::resetBorders() {
-  minV = RS_Vector(RS_MAXDOUBLE, RS_MAXDOUBLE);
-  maxV = RS_Vector(RS_MINDOUBLE, RS_MINDOUBLE);
+  return std::abs(fLow) < std::abs(fHigh) ? low : high;
 }
 
 void RS_Spline::normalizeKnots() {
-  data.knotslist = LC_SplineHelper::getNormalizedKnotVector(
-      data.knotslist, data.knotslist.front(), {});
+  m_data.knotslist = LC_SplineHelper::getNormalizedKnotVector(
+      m_data.knotslist, m_data.knotslist.front(), {});
 }
 
-double RS_Spline::estimateParamAtIndex(size_t index) const {
-  if (data.knotslist.empty())
-    return 0.0;
-  return data.knotslist[index + data.degree];
+double RS_Spline::estimateParamAtIndex(const size_t index) const {
+  if (m_data.knotslist.empty()) {
+      return 0.0;
+  }
+  return m_data.knotslist[index + m_data.degree];
 }
 
 /** Knot span */
-size_t RS_Spline::findSpan(size_t n, size_t p, double u,
+size_t RS_Spline::findSpan(const size_t n, const size_t p, const double u,
                            const std::vector<double> &U) {
   // Clamp to the valid parameter domain
-  if (u >= U[n + 1])
-    return n;
-  if (u <= U[p])
-    return p;
+  if (u >= U[n + 1]) {
+      return n;
+  }
+  if (u <= U[p]) {
+      return p;
+  }
 
   // subtracting 1 gives the largest index i such that U[i] ≤ u < U[i+1]
   // preferring the right interval when u == knot
-  auto it = std::upper_bound(U.cbegin(), U.cend(), u);
+  const auto it = std::upper_bound(U.cbegin(), U.cend(), u);
   return std::distance(U.cbegin(), it) - 1;
 }
 
@@ -1202,7 +2503,7 @@ size_t RS_Spline::findSpan(size_t n, size_t p, double u,
  * @param U knot vector
  * @return vector of size p+1 where return[j] = N_{i-p+j, p}(u)
  */
-std::vector<double> RS_Spline::basisFunctions(size_t i, double u, size_t p,
+std::vector<double> RS_Spline::basisFunctions(const size_t i, const double u, const size_t p,
                                               const std::vector<double> &U) {
   std::vector<double> N(p + 1, 0.0);
   std::vector<double> left(p + 1, 0.0);
@@ -1217,9 +2518,9 @@ std::vector<double> RS_Spline::basisFunctions(size_t i, double u, size_t p,
 
     for (size_t r = 0; r < j; ++r) {
       // alpha = barycentric weight for current segment
-      double alpha = N[r] / (right[r + 1] + left[j - r]);
+      const double alpha = N[r] / (right[r + 1] + left[j - r]);
 
-      N[r] = saved + right[r + 1] * alpha;
+      N[r] = saved + (right[r + 1] * alpha);
       saved = left[j - r] * alpha;
     }
     // highest basis function for this j
@@ -1233,57 +2534,66 @@ std::vector<double> RS_Spline::basisFunctions(size_t i, double u, size_t p,
 /** Insert a single knot u (Boehm's algorithm for NURBS) - concise modern
  * version */
 /** Insert knot u – Boehm's algorithm (rational, open/closed) */
-void RS_Spline::insertKnot(double u) {
-  if (!validate())
-    return;
+void RS_Spline::insertKnot(const double u) {
+  if (!validate()) {
+      return;
+  }
 
   bool wasClosed = isClosed();
 
   // Temporarily convert closed splines to open form – safest for knot/control
   // consistency
-  if (wasClosed)
-    setClosed(false);
+  if (wasClosed) {
+      setClosed(false);
+  }
 
   // RAII style to restore closed splines
-  std::shared_ptr<bool> raiiPtr{&wasClosed, [wasClosed, this](bool *pointer) {
-                                  if (pointer != nullptr)
-                                    setClosed(wasClosed);
-                                }};
+  std::shared_ptr<bool> raiiPtr{&wasClosed, [wasClosed, this](const bool *pointer) {
+                                  if (pointer != nullptr) {
+                                      setClosed(wasClosed);
+                                  }
+  }};
 
-  const std::vector<double> &K = data.knotslist;
-  const std::vector<RS_Vector> &P = data.controlPoints;
-  std::vector<double> &W = data.weights;
-  if (W.size() != P.size())
-    W.assign(P.size(), 1.0);
+  const std::vector<double> &K = m_data.knotslist;
+  const std::vector<RS_Vector> &P = m_data.controlPoints;
+  std::vector<double> &W = m_data.weights;
+  if (W.size() != P.size()) {
+      W.assign(P.size(), 1.0);
+  }
 
-  size_t p = data.degree, n = P.size();
-  if (n <= p + 1)
-    return;
+  const size_t p = m_data.degree, n = P.size();
+  if (n <= p + 1) {
+      return;
+  }
 
   // Valid interior parameter range only – endpoint insertion has no effect
-  double umin = K[p], umax = K[n];
-  if (u <= umin + RS_TOLERANCE || u >= umax - RS_TOLERANCE)
-    return;
+  const double umin = K[p], umax = K[n];
+  if (u <= umin + RS_TOLERANCE || u >= umax - RS_TOLERANCE) {
+      return;
+  }
 
   // Find span and existing multiplicity s of u
-  size_t k = findSpan(n - 1, p, u, K);
+  const size_t k = findSpan(n - 1, p, u, K);
 
   size_t s = 0;
-  for (int j = k; j >= 0 && std::abs(K[j] - u) <= RS_TOLERANCE; --j)
-    ++s;
-  if (s >= p)
-    return;
+  for (int j = k; j >= 0 && std::abs(K[j] - u) <= RS_TOLERANCE; --j) {
+      ++s;
+  }
+  if (s >= p) {
+      return;
+  }
 
   // Homogeneous coordinates (handles rational case correctly)
   struct HW {
     double x, y, w;
-    HW operator*(double s) const { return {x * s, y * s, w * s}; }
-    HW operator+(HW o) const { return {x + o.x, y + o.y, w + o.w}; }
+    HW operator*(const double s) const { return {x * s, y * s, w * s}; }
+    HW operator+(const HW o) const { return {x + o.x, y + o.y, w + o.w}; }
   };
 
   std::vector<HW> Pw(n), Qw(n + 1);
-  for (size_t i = 0; i < n; ++i)
-    Pw[i] = {P[i].x * W[i], P[i].y * W[i], W[i]};
+  for (size_t i = 0; i < n; ++i) {
+      Pw[i] = {P[i].x * W[i], P[i].y * W[i], W[i]};
+  }
 
   // Copy unchanged parts
   std::copy(Pw.begin(), Pw.begin() + k - p + 1, Qw.begin());
@@ -1291,21 +2601,21 @@ void RS_Spline::insertKnot(double u) {
 
   // Boehm's local modification for affected control points
   for (size_t i = k - s; i >= k - p + 1; --i) {
-    double alpha =
+    const double alpha =
         (K[i + p] - K[i] > RS_TOLERANCE) ? (u - K[i]) / (K[i + p] - K[i]) : 0.5;
     Qw[i] = Pw[i] * alpha + Pw[i - 1] * (1 - alpha);
   }
 
   // Insert the new knot
-  data.knotslist.insert(data.knotslist.begin() + k + 1, u);
+  m_data.knotslist.insert(m_data.knotslist.begin() + k + 1, u);
 
   // Project back from homogeneous to Cartesian coordinates
-  data.controlPoints.resize(n + 1);
-  data.weights.resize(n + 1);
+  m_data.controlPoints.resize(n + 1);
+  m_data.weights.resize(n + 1);
   for (size_t i = 0; i <= n; ++i) {
-    double iw = Qw[i].w > RS_TOLERANCE ? 1.0 / Qw[i].w : 1.0;
-    data.controlPoints[i] = RS_Vector(Qw[i].x * iw, Qw[i].y * iw);
-    data.weights[i] = Qw[i].w;
+    const double iw = Qw[i].w > RS_TOLERANCE ? 1.0 / Qw[i].w : 1.0;
+    m_data.controlPoints[i] = RS_Vector(Qw[i].x * iw, Qw[i].y * iw);
+    m_data.weights[i] = Qw[i].w;
   }
 
   calculateBorders();

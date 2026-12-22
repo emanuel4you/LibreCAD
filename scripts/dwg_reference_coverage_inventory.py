@@ -654,7 +654,7 @@ def render_family_table(rows: list[RefRow]) -> str:
 
 def availability_line(label: str, path: Path | None) -> str:
     if path is not None and path.exists():
-        return f"- {label}: `{path}`"
+        return f"- {label}: available"
     return f"- {label}: not found"
 
 
@@ -705,7 +705,7 @@ def generate_markdown(
         "",
         "## Inputs",
         "",
-        f"- LibreCAD root: `{repo}`",
+        "- LibreCAD root: repository checkout",
         availability_line("ACadSharp", acadsharp),
         availability_line("ezdxf", ezdxf),
         availability_line("LibreDWG", libredwg),
@@ -734,7 +734,7 @@ def generate_markdown(
         "3. Implement P1 feature shells before deep geometry: MESH, MPOLYGON, ACAD_TABLE/MULTILEADER adjunct data, point-cloud/Navisworks references, LIGHT, and large/arc dimension adjunct records need classed raw preservation, stable owners, and DXF/DWG write hooks.",
         "4. Fold adjacent P2 families into shared preservation paths: raster/underlay/image graphs, annotation context data, ACIS/SAB surface shells, render/material objects, geodata, proxy/OLE payloads, and assoc/eval/dynamic-block graphs should use common raw-object and owner-graph infrastructure.",
         "5. Defer P4 vertical/proprietary classes to same-version raw replay unless there is a concrete LibreCAD editing surface; do not widen callbacks for AEC/Mechanical classes without fixtures and ODA/libreDWG validation.",
-        "6. Graduate DWG write gates one version at a time: keep AC1015 hard-gated today, then promote AC1018, AC1024, and AC1027 only after external `dwgread`/ODA smoke validation is green.",
+        "6. Graduate each source-discovered DWG writer version one at a time, including AC1021, only after its independent `dwgread`/ODA smoke and fixture evidence are green.",
         "7. Add every new typed slice with a paired validation fixture: libdxfrw round trip, ezdxf audit for DXF, libreDWG read for DWG where reliable, and optional/local ODA conversion/audit for interop.",
         "",
         "## Oracle Pitfalls",
@@ -765,22 +765,33 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--oda-file-converter", default=None)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--check", action="store_true", help="fail if output is stale")
+    parser.add_argument(
+        "--allow-missing-inputs",
+        action="store_true",
+        help="skip a check when optional adjacent-reference repositories are absent",
+    )
     args = parser.parse_args(argv)
 
     repo = args.repo_root.resolve()
     acadsharp = (args.acadsharp_root or (repo.parent / "ACadSharp")).resolve()
     ezdxf = (args.ezdxf_root or (repo.parent / "ezdxf")).resolve()
     libredwg = (args.libredwg_root or (repo.parent / "libredwg")).resolve()
+    missing = []
     if not acadsharp.is_dir():
-        raise SystemExit(f"error: ACadSharp root not found: {acadsharp}")
+        missing.append(f"ACadSharp root not found: {acadsharp}")
     if not ezdxf.is_dir():
-        raise SystemExit(f"error: ezdxf root not found: {ezdxf}")
+        missing.append(f"ezdxf root not found: {ezdxf}")
     if not libredwg.is_dir():
         alt = repo.parent / "libreDWG"
         if alt.is_dir():
             libredwg = alt.resolve()
         else:
-            raise SystemExit(f"error: LibreDWG root not found: {libredwg}")
+            missing.append(f"LibreDWG root not found: {libredwg}")
+    if missing:
+        if args.check and args.allow_missing_inputs:
+            print(f"skip: adjacent reference inventory inputs unavailable: {'; '.join(missing)}")
+            return 0
+        raise SystemExit(f"error: {'; '.join(missing)}")
 
     rows = build_rows(repo, acadsharp, ezdxf, libredwg)
     text = generate_markdown(

@@ -27,8 +27,14 @@
 #include "console_command_utils.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
+
+#include "lc_offsetimportsession.h"
+#include "rs_fileio.h"
+#include "rs_graphic.h"
 
 namespace LC_Console {
 namespace {
@@ -47,6 +53,14 @@ bool hasAcceptedExtension(const QString& fileName, const QStringList& extensions
             return true;
     }
     return false;
+}
+
+// A path two names can be compared by: the same file reached two ways compares
+// equal, and a file that does not exist yet still compares by where it would be.
+QString comparablePath(const QString& path) {
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : canonical;
 }
 
 } // namespace
@@ -155,11 +169,14 @@ QString extensionDescription(const QStringList& extensions) {
 }
 
 QStringList collectInputFiles(const QStringList& positionalArgs,
-                              const QStringList& extensions) {
+                              const QStringList& extensions,
+                              QStringList* skippedArgs) {
     QStringList files;
     for (const QString& arg : positionalArgs) {
         if (hasAcceptedExtension(arg, extensions))
             files.append(arg);
+        else if (skippedArgs != nullptr)
+            skippedArgs->append(arg);
     }
     return files;
 }
@@ -178,6 +195,27 @@ bool dwgSupportAvailable() {
 #else
     return false;
 #endif
+}
+
+RS2::FormatType dwgFormatForVersion(const QString& version) {
+#ifdef DWGSUPPORT
+    const QString normalized = version.toLower().trimmed().remove('r');
+    if (normalized == "2000")
+        return RS2::FormatDWG;
+    if (normalized == "2004")
+        return RS2::FormatDWG2004;
+    if (normalized == "2007")
+        return RS2::FormatDWG2007;
+    if (normalized == "2010")
+        return RS2::FormatDWG2010;
+    if (normalized == "2013")
+        return RS2::FormatDWG2013;
+    if (normalized == "2018")
+        return RS2::FormatDWG2018;
+#else
+    (void)version;
+#endif
+    return RS2::FormatUnknown;
 }
 
 QString defaultOutputPath(const QString& inputFile, const QString& outputExt,
@@ -220,6 +258,116 @@ bool validateOutputOptions(int inputCount, const QString& outputFile,
     }
 
     return true;
+}
+
+bool validateOutputTargets(const QStringList& inputFiles, const QStringList& outputFiles,
+                           QString* errorMessage) {
+    const auto fail = [errorMessage](const QString& message) {
+        if (errorMessage != nullptr)
+            *errorMessage = message;
+        return false;
+    };
+
+    QSet<QString> inputPaths;
+    for (const QString& inputFile : inputFiles)
+        inputPaths.insert(comparablePath(inputFile));
+
+    QSet<QString> outputPaths;
+    for (const QString& outputFile : outputFiles) {
+        if (QFileInfo(outputFile).isDir())
+            return fail(QStringLiteral("output '%1' is a directory.").arg(outputFile));
+
+        const QString path = comparablePath(outputFile);
+        if (inputPaths.contains(path))
+            return fail(QStringLiteral("output '%1' would overwrite an input file.").arg(outputFile));
+        if (outputPaths.contains(path))
+            return fail(QStringLiteral("more than one input would be written to '%1'.").arg(outputFile));
+        outputPaths.insert(path);
+    }
+
+    return true;
+}
+
+std::unique_ptr<RS_Graphic> importGraphic(const QString& inputFile, RS2::FormatType type) {
+    if (!QFileInfo::exists(inputFile)) {
+        qCritical("ERROR: input file does not exist: '%s'", qPrintable(inputFile));
+        return {};
+    }
+
+    const QString suffix = QFileInfo(inputFile).suffix();
+    const bool staged = LC_OffsetImportSession::supportsType(type) ||
+        (type == RS2::FormatUnknown &&
+         (suffix.compare(QStringLiteral("dxf"), Qt::CaseInsensitive) == 0 ||
+          suffix.compare(QStringLiteral("dwg"), Qt::CaseInsensitive) == 0));
+    if (staged) {
+        LC_OffsetImportSession session;
+        QEventLoop loop;
+        LC_OffsetImportSession::Outcome outcome;
+        bool completed = false;
+        const bool started = session.start(inputFile, type, RS2::DxfTextEncoding::Declared,
+            LC_OffsetImportSession::PartialDecision{
+                [](bool hasEntities, const QString&) { return hasEntities; }},
+            [&](LC_OffsetImportSession::Outcome result) {
+                outcome = std::move(result);
+                completed = true;
+                loop.quit();
+            });
+        if (!started) {
+            qCritical("ERROR: bounded import could not start for '%s'", qPrintable(inputFile));
+            return {};
+        }
+        if (!completed)
+            loop.exec();
+        if (!completed || outcome.status != LC_OffsetImportSession::Status::Complete || !outcome.graphic) {
+            const QString error = outcome.error.isEmpty() ? QStringLiteral("staged import failed") : outcome.error;
+            qCritical("ERROR: import failed for '%s': %s", qPrintable(inputFile), qPrintable(error));
+            return {};
+        }
+        if (outcome.sourceUnverified) {
+            qCritical("ERROR: source changed during import of '%s'", qPrintable(inputFile));
+            return {};
+        }
+        if (outcome.partial)
+            qWarning("WARNING: partial import of '%s': %s", qPrintable(inputFile), qPrintable(outcome.error));
+        if (outcome.downgraded != 0) {
+            qWarning("WARNING: %zu offset carrier(s) in '%s' were imported as ordinary spline geometry",
+                     outcome.downgraded, qPrintable(inputFile));
+        }
+        if (outcome.suppressedDiagnostics != 0) {
+            qWarning("WARNING: %zu additional offset-import diagnostic(s) were suppressed",
+                     outcome.suppressedDiagnostics);
+        }
+        outcome.graphic->onLoadingCompleted();
+        return std::move(outcome.graphic);
+    }
+
+    auto graphic = std::make_unique<RS_Graphic>();
+    graphic->initForNewDocument();
+
+    bool reported = false;
+    const bool imported = RS_FileIO::instance()->fileImport(
+        *graphic, inputFile, type,
+        [&reported, &inputFile](bool partial, const QString& error) {
+            reported = true;
+            if (partial) {
+                qWarning("WARNING: partial import of '%s': %s",
+                         qPrintable(inputFile), qPrintable(error));
+                return true;
+            }
+            qCritical("ERROR: import failed for '%s': %s",
+                      qPrintable(inputFile), qPrintable(error));
+            return false;
+        });
+
+    if (!imported) {
+        // the format was not recognised, so the import never reached a filter
+        if (!reported)
+            qCritical("ERROR: cannot read '%s'", qPrintable(inputFile));
+        return {};
+    }
+
+    graphic->onLoadingCompleted();
+    return graphic;
 }
 
 } // namespace LC_Console

@@ -31,6 +31,11 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <memory>
+
+#include "rs.h"
+
+class RS_Graphic;
 
 namespace LC_Console {
 
@@ -61,10 +66,16 @@ CommandContext contextForCommand(int argc, char** argv, const QString& commandNa
 QStringList acceptedExtensions(const QString& primaryExt,
                                const QStringList& compatibilityExts = {});
 QString extensionDescription(const QStringList& extensions);
+/**
+ * @brief collectInputFiles picks the arguments that name input files
+ * @param skippedArgs if given, receives the arguments that were left out
+ */
 QStringList collectInputFiles(const QStringList& positionalArgs,
-                              const QStringList& extensions);
+                              const QStringList& extensions,
+                              QStringList* skippedArgs = nullptr);
 bool containsDwgInput(const QStringList& files);
 bool dwgSupportAvailable();
+RS2::FormatType dwgFormatForVersion(const QString& version);
 
 QString defaultOutputPath(const QString& inputFile, const QString& outputExt,
                           const QString& outputDir = {});
@@ -74,6 +85,27 @@ bool validateOutputOptions(int inputCount, const QString& outputFile,
                            bool allowOutputWithMultipleInputs,
                            bool allowOutputAndDirectory,
                            QString* errorMessage = nullptr);
+
+/**
+ * @brief validateOutputTargets refuses output paths that would destroy data: an
+ *        existing directory, one of the input files, or the same file twice
+ * @return false and a message naming the path, when the outputs are not safe
+ */
+bool validateOutputTargets(const QStringList& inputFiles, const QStringList& outputFiles,
+                           QString* errorMessage = nullptr);
+
+/**
+ * @brief importGraphic reads a drawing for a console command
+ *
+ * Import errors are reported on stderr. Without this, the import opens a
+ * message box that a console command can never close.
+ *
+ * Supported DXF/DWG imports use the staged offset-validation session. A
+ * partial result is accepted only when it recovered at least one entity.
+ * Other formats retain the ordinary importer.
+ */
+std::unique_ptr<RS_Graphic> importGraphic(const QString& inputFile,
+                                         RS2::FormatType type = RS2::FormatUnknown);
 
 } // namespace LC_Console
 

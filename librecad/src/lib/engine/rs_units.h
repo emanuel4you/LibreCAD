@@ -40,15 +40,13 @@ class QString;
  * @author Andrew Mustun
  */
 class RS_Units{
-private:
-    static RS2::Unit currentDrawingUnits;
 public:
-    static void setCurrentDrawingUnits(RS2::Unit input_units){
-        currentDrawingUnits = input_units;
+    static void setCurrentDrawingUnits(const RS2::Unit inputUnits){
+        m_currentDrawingUnits = inputUnits;
     }
 
     static RS2::Unit getCurrentDrawingUnits(){
-        return currentDrawingUnits;
+        return m_currentDrawingUnits;
     }
 
     //static char* unit2sign(RS2::Unit unit);
@@ -72,6 +70,8 @@ public:
     static QString formatLinear(double length, RS2::Unit unit,
                                 RS2::LinearFormat format,
                                 int prec, bool showUnit=false);
+    static QString formatLinear(double length, RS2::Unit unit, RS2::LinearFormat format,
+                                int prec, bool showUnit, int dimzin);
     static QString formatScientific(double length, RS2::Unit unit,
                                     int prec, bool showUnit=false);
     static QString formatDecimal(double length, RS2::Unit unit,
@@ -99,12 +99,21 @@ public:
     static double dpiToScale(double dpi, RS2::Unit unit);
     static double scaleToDpi(double scale, RS2::Unit unit);
 
-    static QString replaceSurveyorsAnglesByDecimalDegrees(QString val, bool *ok, QString& errorMsg);
-    static QString replaceRadiantAnglesByDecimalDegrees(QString& val, bool *ok);
-    static QString replaceGradAnglesByDecimalDegrees(QString& val, bool *ok);
-    static QString replaceExplicitDegreesByDecimalDegrees(QString& val, bool *ok);
-    static QString replaceExplicitBearingAnglesByDecimalDegrees(QString& val, bool *ok);
-    static QString replaceAllPotentialAnglesByDecimalDegrees(const QString& val, bool *ok);
+    // Bearings and surveyor's angles are directions in the UCS, with north along +Y. They are returned as
+    // the angle measured from the drawing's angle base (in degrees) in the drawing's angle direction.
+    static QString replaceSurveyorsAnglesByDecimalDegrees(const QString& val, bool *ok, QString& errorMsg,
+                                                          double anglesBaseDeg = 0.0, bool anglesCounterClockwise = true);
+    static QString replaceRadiantAnglesByDecimalDegrees(const QString& val, bool *ok);
+    static QString replaceGradAnglesByDecimalDegrees(const QString& val, bool *ok);
+    static QString replaceExplicitDegreesByDecimalDegrees(const QString& val, bool *ok);
+    static QString replaceExplicitBearingAnglesByDecimalDegrees(const QString& val, bool *ok,
+                                                                double anglesBaseDeg = 0.0, bool anglesCounterClockwise = true);
+    static QString replaceAllPotentialAnglesByDecimalDegrees(const QString& val, bool *ok,
+                                                             double anglesBaseDeg = 0.0, bool anglesCounterClockwise = true);
+    // true if the text holds a bearing or a surveyor's angle, which only make sense as a direction
+    static bool containsDirectionAngle(const QString& val);
     static double evalAngleValue(const QString &c, bool *ok);
+private:
+    static RS2::Unit m_currentDrawingUnits;
 };
 #endif

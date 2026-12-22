@@ -52,11 +52,9 @@ class RS_Vector;
  */
 class QG_DialogFactory: public RS_DialogFactoryInterface {
 public:
-    QG_DialogFactory(QWidget* parent, QToolBar* ow, LC_SnapOptionsWidgetsHolder *);
+    QG_DialogFactory(QWidget* parent, QToolBar* optionsToolbar, LC_SnapOptionsWidgetsHolder *);
     ~QG_DialogFactory() override;
 
-
-public:
 
 /**
  * @return command widget or nullptr.
@@ -82,15 +80,15 @@ public:
     void requestWarningDialog(const QString& warning) override;
 
     RS_Layer* requestNewLayerDialog(
-        RS_LayerList* layerList = nullptr) override;
+        RS_LayerList* layerList = nullptr, const RS_Graphic* graphic = nullptr) override;
     RS_Layer* requestLayerRemovalDialog(
         RS_LayerList* layerList = nullptr) override;
     QStringList requestSelectedLayersRemovalDialog(
         RS_LayerList* layerList = nullptr) override;
     RS_Layer* requestEditLayerDialog(
-        RS_LayerList* layerList = nullptr) override;
+        const RS_Layer* layer, RS_LayerList* layerList = nullptr, const RS_Graphic* graphic = nullptr) override;
 
-    RS_BlockData requestNewBlockDialog(RS_BlockList* blockList) override;
+    RS_BlockData requestNewBlockDialog(RS_BlockList* blockList, const QString& title = {}) override;
     RS_Block* requestBlockRemovalDialog(
         RS_BlockList* blockList) override;
     QList<RS_Block*> requestSelectedBlocksRemovalDialog(
@@ -103,17 +101,9 @@ public:
 
     QString requestImageOpenDialog() override;
 
-protected:
-
-public:
     bool requestAttributesDialog(RS_AttributesData& data,
-                                 RS_LayerList& layerList) override;
-    bool requestMoveDialog(RS_MoveData& data) override;
-    bool requestRotateDialog(RS_RotateData& data) override;
-    bool requestScaleDialog(RS_ScaleData& data) override;
-    bool requestMirrorDialog(RS_MirrorData& data) override;
-    bool requestMoveRotateDialog(RS_MoveRotateData& data) override;
-    bool requestRotate2Dialog(RS_Rotate2Data& data) override;
+                                 RS_LayerList& layerList,
+                                 const RS_Graphic* graphic = nullptr) override;
 
     bool requestModifyEntityDialog(RS_Entity *entity, LC_GraphicViewport *viewport) override;
     bool requestMTextDialog(RS_MText *text, LC_GraphicViewport *viewport) override;
@@ -123,26 +113,22 @@ public:
     int requestOptionsDrawingDialog(RS_Graphic& graphic, int tabIndex) override;
     bool requestOptionsMakerCamDialog() override;
 
-    QString requestFileSaveAsDialog(const QString& caption = QString(),
-                                    const QString& dir = QString(),
-                                    const QString& filter = QString(),
-                                    QString* selectedFilter = 0) override;
+    QString requestFileSaveAsDialog(const QString& caption, const QString& dir, const QString& filter, QString* selectedFilter) override;
 
     void commandMessage(const QString& message) override;
     void command(const QString& message) override;
     void commandPrompt(const QString& message) override;
 
     static QString extToFormat(const QString& ext);
-    void displayBlockName(const QString& blockName, const bool& display) override;
-    // void setCurrentQAction(QAction *action) override;
+    void displayBlockName(const QString& blockName, bool display) override;
 
     /// fixme - sand - temporary, remove accessort later with further refactorings
-    void set_selection_widget(QG_SelectionWidget* selection_widget) {
-        m_selectionWidget = selection_widget;
+    void set_selection_widget(QG_SelectionWidget* selectionWidget) {
+        m_selectionWidget = selectionWidget;
     }
 
-    void set_command_widget(QG_CommandWidget* command_widget) {
-        m_commandWidget = command_widget;
+    void set_command_widget(QG_CommandWidget* commandWidget) {
+        m_commandWidget = commandWidget;
     }
 
 #ifdef DEVELOPER
@@ -154,8 +140,8 @@ public:
     }
 #endif
 
-    void set_rel_zero_coordinates_widget(LC_RelZeroCoordinatesWidget* rel_zero_coordinates_widget) {
-        m_relZeroCoordinatesWidget = rel_zero_coordinates_widget;
+    void set_rel_zero_coordinates_widget(LC_RelZeroCoordinatesWidget* relZeroCoordinatesWidget) {
+        m_relZeroCoordinatesWidget = relZeroCoordinatesWidget;
     }
 
 
@@ -173,7 +159,7 @@ protected:
     QG_Py_CommandWidget* m_pyCommandWidget = nullptr;
 #endif
 
-    LC_RelZeroCoordinatesWidget *m_relZeroCoordinatesWidget;
+    LC_RelZeroCoordinatesWidget *m_relZeroCoordinatesWidget {nullptr};
 
 };
 

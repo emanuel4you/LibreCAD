@@ -1,4 +1,3 @@
-// lc_hyperbola.cpp
 /*******************************************************************************
  *
  This file is part of the LibreCAD project, a 2D CAD program
@@ -29,6 +28,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <boost/math/quadrature/gauss_kronrod.hpp>
 
 #include "lc_hyperbola.h"
+#include "lc_curveoffset.h"
+#include "lc_momentquadrature.h"
 #include "lc_quadratic.h"
 #include "rs_debug.h"
 #include "rs_line.h"
@@ -795,7 +796,7 @@ void LC_Hyperbola::adaptiveSample(std::vector<RS_Vector> &out, double phiStart,
  * @return               Point in the middle 50% of the arc closest to `coord`,
  *                       or RS_Vector(false) if hyperbola is invalid/unbounded
  */
-RS_Vector LC_Hyperbola::getNearestMiddle(const RS_Vector& coord,
+RS_Vector LC_Hyperbola::doGetNearestMiddle(const RS_Vector& coord,
                                          double* dist,
                                          int middlePoints) const
 {
@@ -950,6 +951,11 @@ RS_Vector LC_Hyperbola::getNearestOrthTan(const RS_Vector& /*coord*/,
   return getPoint(phi, m_data.reversed);
 }
 
+std::vector<RS_Entity *> LC_Hyperbola::createOffset(const RS_Vector &coord,
+                                                   const double &distance) const {
+  return LC_CurveOffset::createLegacyOffset(*this, coord, distance);
+}
+
 bool LC_Hyperbola::isInfinite() const
 {
   return RS_Math::equal(m_data.angle1, 0.) && RS_Math::equal(m_data.angle2, 0.);
@@ -1011,89 +1017,79 @@ double LC_Hyperbola::getArcLength(double phi1, double phi2) const {
  * @param dist       Optional: computed arc distance from start to returned point
  * @return Point at requested distance, or invalid on failure
  */
-RS_Vector LC_Hyperbola::getNearestDist(double distance,
+RS_Vector LC_Hyperbola::doGetNearestDist(double distance,
                                        const RS_Vector& coord,
                                        double* dist) const
 {
-  if (!m_valid || isInfinite())
+  if (!m_valid || isInfinite() || !coord.valid || !std::isfinite(distance))
     return RS_Vector(false);
 
   double totalLength = getLength();
-  if (totalLength <= std::abs(distance))
+  if (!std::isfinite(totalLength) || distance < 0.0 || totalLength <= distance)
     return RS_Vector(false);
 
   double phi0 = getParamFromPoint(coord, m_data.reversed);
+  if (!std::isfinite(phi0))
+    return RS_Vector(false);
   const bool fromStart =
       std::abs(phi0 - m_data.angle1) <= std::abs(phi0 - m_data.angle2);
 
   double targetArcFromStart = fromStart ? distance : totalLength - distance;
-
-  if (distance < 0.0 || targetArcFromStart < 0.0 || targetArcFromStart > totalLength + RS_TOLERANCE)
+  if (targetArcFromStart < 0.0 || targetArcFromStart > totalLength)
     return RS_Vector(false);
 
   if (dist)
     *dist = targetArcFromStart;
 
-  double a = getMajorRadius();
-  double ecc2 = getEccentricity() * getEccentricity();
-
-         // Initial guess from nearest point on curve
-
-  using std::asinh, std::cosh, std::sinh;
-  double phi = asinh(sinh(m_data.angle1) +
-                     targetArcFromStart / totalLength *
-                         (sinh(m_data.angle2) - sinh(m_data.angle1)));
-  if (std::isnan(phi))
-    phi = m_data.angle1;
-
-  constexpr int maxIter = 30;
-  constexpr double tol = 1e-12;
-
+  double parameterLow = std::min(m_data.angle1, m_data.angle2);
+  double parameterHigh = std::max(m_data.angle1, m_data.angle2);
+  const bool increasing = m_data.angle2 > m_data.angle1;
+  const double direction = increasing ? 1.0 : -1.0;
+  const double arcTolerance = std::max(
+      1e-12 * totalLength,
+      32.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, totalLength));
+  double parameter = m_data.angle1 +
+      (m_data.angle2 - m_data.angle1) * (targetArcFromStart / totalLength);
+  const auto updateBracket = [&](double arcFromStart) {
+    if ((arcFromStart < targetArcFromStart) == increasing) parameterLow = parameter;
+    else parameterHigh = parameter;
+  };
+  const double eccentricitySquared = getEccentricity() * getEccentricity();
   bool converged = false;
-  for (int i = 0; i < maxIter; ++i) {
-    double s = getArcLength(m_data.angle1, phi);
-    double ds_dphi_current = a * std::sqrt(ecc2 * cosh(phi) * cosh(phi) - 1.0);
-    if (ds_dphi_current < RS_TOLERANCE) break;
-
-    double residual = targetArcFromStart - s;
-    double delta = residual / ds_dphi_current;
-    phi += delta;
-
-    // LC_LOG<<__func__<<"(): "<<i<<": phi="<<phi<<", "<<s<<"("<<targetArcFromStart<<"): "<<residual;
-    if (std::abs(delta) < tol) {
+  for (int i = 0; i < 24; ++i) {
+    const double arcFromStart = std::abs(getArcLength(m_data.angle1, parameter));
+    if (!std::isfinite(arcFromStart))
+      return RS_Vector(false);
+    const double residual = targetArcFromStart - arcFromStart;
+    if (std::abs(residual) <= arcTolerance) {
       converged = true;
       break;
     }
-  }
+    updateBracket(arcFromStart);
 
-         // Bisection fallback if Newton fails
+    const double hyperbolicCosine = std::cosh(parameter);
+    const double speed = getMajorRadius() * std::sqrt(
+        std::max(0.0, eccentricitySquared * hyperbolicCosine * hyperbolicCosine - 1.0));
+    double candidate = std::numeric_limits<double>::quiet_NaN();
+    if (std::isfinite(speed) && speed > 0.0)
+      candidate = parameter + direction * residual / speed;
+    if (!std::isfinite(candidate) || candidate <= parameterLow || candidate >= parameterHigh)
+      candidate = parameterLow + (parameterHigh - parameterLow) * 0.5;
+    parameter = candidate;
+  }
   if (!converged) {
-    double phiLow = std::min(m_data.angle1, m_data.angle2) - 30.0;
-    double phiHigh = std::max(m_data.angle1, m_data.angle2) + 30.0;
-
-    double sLow = getArcLength(m_data.angle1, phiLow);
-    double sHigh = getArcLength(m_data.angle1, phiHigh);
-
-    while (sLow > targetArcFromStart) {
-      phiLow -= 30.0;
-      sLow = getArcLength(m_data.angle1, phiLow);
+    for (int i = 0; i < 56; ++i) {
+      parameter = parameterLow + (parameterHigh - parameterLow) * 0.5;
+      const double arcFromStart = std::abs(getArcLength(m_data.angle1, parameter));
+      if (!std::isfinite(arcFromStart))
+        return RS_Vector(false);
+      const double residual = targetArcFromStart - arcFromStart;
+      if (std::abs(residual) <= arcTolerance) break;
+      updateBracket(arcFromStart);
     }
-    while (sHigh < targetArcFromStart) {
-      phiHigh += 30.0;
-      sHigh = getArcLength(m_data.angle1, phiHigh);
-    }
-
-    for (int i = 0; i < 80; ++i) {
-      phi = 0.5 * (phiLow + phiHigh);
-      double s = getArcLength(m_data.angle1, phi);
-      if (std::abs(s - targetArcFromStart) < 1e-9) break;
-
-      if (s < targetArcFromStart) phiLow = phi;
-      else phiHigh = phi;
-    }
+    parameter = parameterLow + (parameterHigh - parameterLow) * 0.5;
   }
-
-  return getPoint(phi, m_data.reversed);
+  return getPoint(parameter, m_data.reversed);
 }
 
 //=====================================================================
@@ -1195,8 +1191,7 @@ void LC_Hyperbola::revertDirection() {
 //=====================================================================
 // Minimal overrides
 //=====================================================================
-RS_Vector LC_Hyperbola::getNearestCenter(const RS_Vector &coord,
-                                         double *dist) const {
+RS_Vector LC_Hyperbola::doGetNearestCenter(const RS_Vector& coord, double* dist, RS_Entity**) const {
   if (!m_valid || !coord.valid) {
     if (dist)
       *dist = RS_MAXDOUBLE;
@@ -1207,8 +1202,7 @@ RS_Vector LC_Hyperbola::getNearestCenter(const RS_Vector &coord,
   return m_data.center;
 }
 
-RS_Vector LC_Hyperbola::getNearestEndpoint(const RS_Vector &coord,
-                                           double *dist) const {
+RS_Vector LC_Hyperbola::doGetNearestEndpoint(const RS_Vector &coord, double *dist, RS_Entity**) const {
   if (dist)
     *dist = RS_MAXDOUBLE;
   if (!m_valid || !coord.valid) {
@@ -1237,7 +1231,7 @@ RS_Vector LC_Hyperbola::getNearestEndpoint(const RS_Vector &coord,
 }
 
 //=====================================================================
-RS_Vector LC_Hyperbola::getNearestPointOnEntity(const RS_Vector &coord,
+RS_Vector LC_Hyperbola::doGetNearestPointOnEntity(const RS_Vector &coord,
                                                 bool onEntity, double *dist,
                                                 RS_Entity **entity) const {
   if (!m_valid || !coord.valid) {
@@ -1304,22 +1298,31 @@ RS_Vector LC_Hyperbola::getNearestPointOnEntity(const RS_Vector &coord,
   double dx = cx + A - px;
   double dy = cy + C - py;
 
-  double p = 4.0 * (A * dx + C * dy) / (B * dx + D * dy);
-  double q = (dx * dx + dy * dy - aa * aa + bb * bb) / (B * dx + D * dy) * 2.0 -
-             p * p / 2.0 - 3.0;
-  double r = -p * (q + 5.0);
-  double s = -(dx * dx + dy * dy - aa * aa - bb * bb) / (B * dx + D * dy) - q;
+  // Every coefficient below divides by this. It is zero when coord lies on a
+  // vertex: the vertex is at (cx + A, cy + C), so dx and dy are both zero
+  // there, and the divisions yield NaN. The loop below already declined to use
+  // any root in that case, but only after the solver had run - and a NaN
+  // coefficient reaches std::polar() with a NaN modulus inside the complex
+  // cubic step, which aborts when the standard library is built with
+  // _GLIBCXX_ASSERTIONS. Leave the roots empty instead; the endpoint and
+  // initial-guess candidates already computed above remain the answer.
+  const double denom = B * dx + D * dy;
 
-  std::vector<double> ce = {s, r, q, p,
-                            1.0}; // t^4 + p t^3 + q t^2 + r t + s = 0
+  std::vector<double> roots;
+  if (std::abs(denom) >= RS_TOLERANCE) {
+    double p = 4.0 * (A * dx + C * dy) / denom;
+    double q = (dx * dx + dy * dy - aa * aa + bb * bb) / denom * 2.0 -
+               p * p / 2.0 - 3.0;
+    double r = -p * (q + 5.0);
+    double s = -(dx * dx + dy * dy - aa * aa - bb * bb) / denom - q;
 
-  std::vector<double> roots = RS_Math::quarticSolverFull(ce);
+    std::vector<double> ce = {s, r, q, p,
+                              1.0}; // t^4 + p t^3 + q t^2 + r t + s = 0
+    roots = RS_Math::quarticSolverFull(ce);
+  }
 
   // Evaluate all valid real roots
   for (double t : roots) {
-    if (std::abs(B * dx + D * dy) < RS_TOLERANCE)
-      continue; // degenerate case skipped
-
     double phi = std::atanh(t);
     if (std::isnan(phi) || std::isinf(phi))
       continue;
@@ -1378,7 +1381,7 @@ RS_Vector LC_Hyperbola::getNearestPointOnEntity(const RS_Vector &coord,
 }
 
 //=====================================================================
-double LC_Hyperbola::getDistanceToPoint(const RS_Vector &coord,
+double LC_Hyperbola::doGetDistanceToPoint(const RS_Vector &coord,
                                         RS_Entity **entity,
                                         RS2::ResolveLevel /*level*/,
                                         double /*solidDist*/) const {
@@ -1400,7 +1403,7 @@ double LC_Hyperbola::getDistanceToPoint(const RS_Vector &coord,
 }
 
 //=====================================================================
-bool LC_Hyperbola::isPointOnEntity(const RS_Vector &coord,
+bool LC_Hyperbola::doIsPointOnEntity(const RS_Vector &coord,
                                    double tolerance) const {
   if (!m_valid || !coord.valid)
     return false;
@@ -1429,16 +1432,16 @@ LC_Quadratic LC_Hyperbola::getQuadratic() const {
 
 //=====================================================================
 void LC_Hyperbola::calculateBorders() {
-  minV = RS_Vector(RS_MAXDOUBLE, RS_MAXDOUBLE);
-  maxV = RS_Vector(RS_MINDOUBLE, RS_MINDOUBLE);
+  m_minV = RS_Vector(RS_MAXDOUBLE, RS_MAXDOUBLE);
+  m_maxV = RS_Vector(RS_MINDOUBLE, RS_MINDOUBLE);
 
   if (!m_valid)
     return;
 
   // Full unbounded hyperbola → infinite bounds
   if (isInfinite()) {
-    minV = RS_Vector(-RS_MAXDOUBLE, -RS_MAXDOUBLE);
-    maxV = RS_Vector(RS_MAXDOUBLE, RS_MAXDOUBLE);
+    m_minV = RS_Vector(-RS_MAXDOUBLE, -RS_MAXDOUBLE);
+    m_maxV = RS_Vector(RS_MAXDOUBLE, RS_MAXDOUBLE);
     return;
   }
 
@@ -1453,55 +1456,51 @@ void LC_Hyperbola::calculateBorders() {
 
   // Branch offset handled in getPoint() — use raw angles here
 
-  // Analytical extrema along global X and Y axes
-  double rot = getAngle();
-  RS_Vector dirX(cos(rot), sin(rot));
-  RS_Vector dirY(-sin(rot), cos(rot));
+  // Extrema along the world X and Y axes. A world axis u has the components
+  // (ux, uy) in the hyperbola's own frame, where the local point
+  // (±a cosh φ, b sinh φ) projects onto it as ±a·ux·cosh φ + b·uy·sinh φ.
+  // That is stationary where tanh φ = ∓(b·uy)/(a·ux); trying both signs covers
+  // either branch, and a parameter inside the arc always gives a point on it.
+  const double rot = getAngle();
+  const double a = getMajorRadius();
+  const double b = getMinorRadius();
 
-  auto addExtrema = [&](const RS_Vector &dir) {
-    double dx = dir.x, dy = dir.y;
-    if (std::abs(dx) < RS_TOLERANCE && std::abs(dy) < RS_TOLERANCE)
-      return;
-
-    double tanh_phi = -(getMinorRadius() * dy) / (getMajorRadius() * dx);
-    if (std::abs(tanh_phi) >= 1.0)
-      return; // no real solution
-
-    double phi = std::atanh(tanh_phi);
-    // Check both solutions (phi and phi + π) — but only one will be on the
-    // correct branch
-    for (int sign = 0; sign < 2; ++sign) {
-      double phi_cand = phi + sign * M_PI;
-      if (phi_cand >= phiStart - RS_TOLERANCE &&
-          phi_cand <= phiEnd + RS_TOLERANCE) {
-        RS_Vector p = getPoint(phi_cand, m_data.reversed);
+  auto addExtrema = [&](const double ux, const double uy) {
+    if (std::abs(b * uy) >= std::abs(a * ux))
+      return; // monotonic along this axis, so the endpoints bound it
+    const double phi = std::atanh((b * uy) / (a * ux));
+    for (const double candidate : {phi, -phi}) {
+      if (candidate >= phiStart - RS_TOLERANCE &&
+          candidate <= phiEnd + RS_TOLERANCE) {
+        const RS_Vector p = getPoint(candidate, m_data.reversed);
         if (p.valid) {
-          minV = RS_Vector::minimum(minV, p);
-          maxV = RS_Vector::maximum(maxV, p);
+          m_minV = RS_Vector::minimum(m_minV, p);
+          m_maxV = RS_Vector::maximum(m_maxV, p);
         }
       }
     }
   };
 
-  addExtrema(RS_Vector(1.0, 0.0)); // global X
-  addExtrema(RS_Vector(0.0, 1.0)); // global Y
+  // the world axes seen in the hyperbola's own frame
+  addExtrema(std::cos(rot), -std::sin(rot)); // world X
+  addExtrema(std::sin(rot), std::cos(rot));  // world Y
 
   // Endpoints
   RS_Vector start = getPoint(phiStart, m_data.reversed);
   RS_Vector end = getPoint(phiEnd, m_data.reversed);
   if (start.valid) {
-    minV = RS_Vector::minimum(minV, start);
-    maxV = RS_Vector::maximum(maxV, start);
+    m_minV = RS_Vector::minimum(m_minV, start);
+    m_maxV = RS_Vector::maximum(m_maxV, start);
   }
   if (end.valid) {
-    minV = RS_Vector::minimum(minV, end);
-    maxV = RS_Vector::maximum(maxV, end);
+    m_minV = RS_Vector::minimum(m_minV, end);
+    m_maxV = RS_Vector::maximum(m_maxV, end);
   }
 
   // Safety expansion
   double expand = RS_TOLERANCE * 100.0;
-  minV -= RS_Vector(expand, expand);
-  maxV += RS_Vector(expand, expand);
+  m_minV -= RS_Vector(expand, expand);
+  m_maxV += RS_Vector(expand, expand);
 }
 
 //=====================================================================
@@ -1509,11 +1508,11 @@ double LC_Hyperbola::getLength() const {
   if (!m_valid)
     return 0.0;
 
-  return getArcLength(m_data.angle1, m_data.angle2);
+  return std::abs(getArcLength(m_data.angle1, m_data.angle2));
 }
 
 void LC_Hyperbola::updateLength() {
-  cachedLength = LC_Hyperbola::getLength();
+  m_cachedLength = LC_Hyperbola::getLength();
 }
 
 //=====================================================================
@@ -1879,143 +1878,76 @@ double LC_Hyperbola::areaLineIntegral() const
   // }\frac{\mathbf{ab}}{\mathbf{2}}\mathbf{t+
   // c}_{\mathbf{x}}\mathbf{(a}\sin \mathbf{\alpha }\cosh \mathbf{t+b}\cos
   // \mathbf{\alpha }\sinh \mathbf{t)+C}\)
-  // Reversed branch: x_local = -a·cosh φ flips the sign of every term that
-  // carries a single power of `a` from the local x coordinate. The cxTerm
-  // also flips because R/S sit in front of the local-x and local-y
-  // contributions to world x.
+  // Reversed branch: x_local = -a·cosh φ flips the terms with a single power
+  // of the local x, a·b (sinh 2φ and φ) and cx·a·cosh φ; the (a²-b²) term and
+  // cx·b·sinh φ keep their sign.
   const double sx = m_data.reversed ? -1.0 : 1.0;
   auto primitive = [&](double phi) -> double {
     double c1Term = c1 * sin2_th * std::cosh(2. * phi);
     double c2Term = c2 * cos2_th * std::sinh(2. * phi);
-    double cxTerm = cx * sx * (R * std::cosh(phi) + S * std::sinh(phi));
-    return sx * (c1Term + c2Term + c3 * phi) + cxTerm;
+    double cxTerm = cx * (sx * R * std::cosh(phi) + S * std::sinh(phi));
+    return c1Term + sx * (c2Term + c3 * phi) + cxTerm;
   };
 
   return primitive(phi2) - primitive(phi1);
 }
 
-double LC_Hyperbola::computeLocalArea(double phi1, double phi2) const {
-  if (isInfinite()) return 0.0;
-  const double a = getMajorRadius();
-  const double b = getMinorRadius();
-  // areaLineIntegral = ∫ x dy ∝ ab cosh², so for the left branch (x_local =
-  // -a·cosh) the entire integrand picks up a -1.
-  const double sx = m_data.reversed ? -1.0 : 1.0;
-  auto F = [&](double phi) {
-    return sx * (a * b / 2.0) * (phi + 0.5 * std::sinh(2.0 * phi));
-  };
-  return F(phi2) - F(phi1);
-}
-
-LC_FirstMoment LC_Hyperbola::computeLocalFirstMoment(double phi1, double phi2) const {
-  // First moments via Green's theorem with x = a·cosh φ, y = b·sinh φ:
-  //   mx = ½ ∫ x² dy = (a²b/2) ∫ cosh³ φ dφ      = (a²b/2)·(sinh φ + sinh³ φ /
-  //   3) my = -½ ∫ y² dx = -(ab²/2) ∫ sinh³ φ dφ    = -(ab²/2)·(cosh³ φ / 3 −
-  //   cosh φ)
-  // For the reversed (left) branch x_local = -a·cosh, so x² is unchanged
-  // (mx unaffected) and x doesn't appear in my (also unaffected).
-  if (isInfinite()) return {};
-  const double a = getMajorRadius();
-  const double b = getMinorRadius();
-  auto F_mx = [&](double phi) {
-    const double sh = std::sinh(phi);
-    return (a * a * b / 2.0) * (sh + sh * sh * sh / 3.0);
-  };
-  auto F_my = [&](double phi) {
-    const double ch = std::cosh(phi);
-    return -(a * b * b / 2.0) * (ch * ch * ch / 3.0 - ch);
-  };
-  return {F_mx(phi2) - F_mx(phi1), F_my(phi2) - F_my(phi1)};
-}
-
-LC_SecondMoment LC_Hyperbola::computeLocalSecondMoment(double phi1, double phi2) const {
-  // Second moments via Green's theorem with x = a·cosh φ, y = b·sinh φ:
-  //   ixx =  ⅓ ∫ x³ dy   =  (a³b/24)·(3φ + 2 sinh 2φ + ¼ sinh 4φ)
-  //   iyy = -⅓ ∫ y³ dx   = -(ab³/24)·(3φ − 2 sinh 2φ + ¼ sinh 4φ)
-  //   ixy =  ½ ∫ x² y dy =  (a²b²/8)·cosh⁴ φ
-  // For reversed (left) branch x_local = -a·cosh, so x³ flips sign (ixx) but
-  // x² does not (iyy and ixy unaffected).
-  if (isInfinite()) return {};
-  const double a = getMajorRadius();
-  const double b = getMinorRadius();
-  const double sx = m_data.reversed ? -1.0 : 1.0;
-  auto F_ixx = [&](double phi) {
-    const double s2 = std::sinh(2.0 * phi);
-    const double s4 = std::sinh(4.0 * phi);
-    return sx * (a * a * a * b / 24.0) * (3.0 * phi + 2.0 * s2 + 0.25 * s4);
-  };
-  auto F_iyy = [&](double phi) {
-    const double s2 = std::sinh(2.0 * phi);
-    const double s4 = std::sinh(4.0 * phi);
-    return -(a * b * b * b / 24.0) * (3.0 * phi - 2.0 * s2 + 0.25 * s4);
-  };
-  auto F_ixy = [&](double phi) {
-    const double ch = std::cosh(phi);
-    return (a * a * b * b / 8.0) * (ch * ch * ch * ch);
-  };
-
-  LC_SecondMoment m;
-  m.ixx = F_ixx(phi2) - F_ixx(phi1);
-  m.iyy = F_iyy(phi2) - F_iyy(phi1);
-  m.ixy = F_ixy(phi2) - F_ixy(phi1);
-  return m;
-}
-
-// Parallel-axis shift used by firstMoment/secondMoment helpers below.
-// We deliberately do NOT use `LC_SecondMoment::shifted` — that helper has
-// `area*dy²` where `area*dx²` belongs (and vice versa for iyy), which is
-// inconsistent with both the documented `ixx = ∬x²dA` convention and the
-// sibling `getCentral` formula. Inlining the right transformation keeps the
-// hyperbola pipeline correct without dragging the other entities (ellipse
-// arcs, parabola) along.
 namespace {
-LC_FirstMoment shiftFirstMomentToOrigin(const LC_FirstMoment &local, double cx,
-                                        double cy, double area) {
-  // local moments are about a frame centered at world (cx, cy). To express
-  // them about the world origin: ∫(x_local + cx) dA = ∫ x_local dA + cx·A.
-  return {local.mx + cx * area, local.my + cy * area};
+// Guard against overflow in cosh/sinh and in e^{4φ} inside Iyy. cosh(170) is
+// about 7.6e73, well below DBL_MAX ~ 1.8e308; cosh(355) overflows. The
+// hyperbola is unlikely to be useful much past |φ| ~ 20, but the guard keeps
+// scaled centre + radius arithmetic finite at ordinary scales.
+constexpr double kMaxHyperbolaPhi = 170.0;
 }
-LC_SecondMoment shiftSecondMomentToOrigin(const LC_SecondMoment &local,
-                                          double cx, double cy, double area) {
-  return {local.ixx + area * cx * cx, local.iyy + area * cy * cy,
-          local.ixy + area * cx * cy};
-}
-} // namespace
 
-LC_FirstMoment LC_Hyperbola::firstMomentLineIntegral() const {
-  if (!m_valid || isInfinite())
+LC_AreaMoments LC_Hyperbola::momentLineIntegrals(const RS_Vector& origin) const {
+  if (!m_valid || isInfinite()) {
     return {};
-  const double phi = getAngle();
-  const double cx = m_data.center.x;
-  const double cy = m_data.center.y;
+  }
+  const double phiMax = std::max(std::fabs(m_data.angle1), std::fabs(m_data.angle2));
+  if (!(phiMax <= kMaxHyperbolaPhi)) {
+    return {};
+  }
+  const double a = getMajorRadius();
+  const double b = getMinorRadius();
+  if (!(a > 0.0) || !(b > 0.0)) {
+    return {};
+  }
 
-  // No t0/t1 swap for reversed branches: the helpers already apply the
-  // x-sign factor (`effectiveSignX = -1`) so a single source of truth
-  // handles the orientation. Swapping here on top of the sx flip would
-  // double-correct (mx flipping sign even though x² is even, etc.).
+  // P(φ) = c + R(θ)(sx·a·cosh φ, b·sinh φ); P'(φ) = R(θ)(sx·a·sinh φ, b·cosh φ).
+  // sx is -1 on the left branch (reversed=true). Integrate from angle1 to
+  // angle2 with step 0.25; reversed order (t1 < t0) negates the result.
+  const double sx = m_data.reversed ? -1.0 : 1.0;
+  const double theta = getAngle();
+  const double cosT = std::cos(theta);
+  const double sinT = std::sin(theta);
+  const double dx = m_data.center.x - origin.x;
+  const double dy = m_data.center.y - origin.y;
   const double t0 = m_data.angle1;
   const double t1 = m_data.angle2;
-
-  const auto local = computeLocalFirstMoment(t0, t1);
-  const double area = computeLocalArea(t0, t1);
-
-  return shiftFirstMomentToOrigin(local.rotated(phi), cx, cy, area);
-}
-
-LC_SecondMoment LC_Hyperbola::secondMomentLineIntegral() const {
-  if (!m_valid || isInfinite())
-    return {};
-  const double phi = getAngle();
-  const double cx = m_data.center.x;
-  const double cy = m_data.center.y;
-
-  const double t0 = m_data.angle1;
-  const double t1 = m_data.angle2;
-
-  const auto local = computeLocalSecondMoment(t0, t1);
-  const double area = computeLocalArea(t0, t1);
-
-  return shiftSecondMomentToOrigin(local.rotated(phi), cx, cy, area);
+  auto eval = [sx, a, b, cosT, sinT, dx, dy](
+                  double phi, const RS_Vector& /*org*/, RS_Vector& pmo,
+                  RS_Vector& dp) {
+    const double ch = std::cosh(phi);
+    const double sh = std::sinh(phi);
+    if (!std::isfinite(ch) || !std::isfinite(sh)) {
+      pmo.valid = false;
+      dp.valid = false;
+      return;
+    }
+    const double lx = sx * a * ch;
+    const double ly = b * sh;
+    pmo.x = dx + cosT * lx - sinT * ly;
+    pmo.y = dy + sinT * lx + cosT * ly;
+    pmo.valid = true;
+    const double tx = sx * a * sh;
+    const double ty = b * ch;
+    dp.x = cosT * tx - sinT * ty;
+    dp.y = sinT * tx + cosT * ty;
+    dp.valid = true;
+  };
+  return LC_MomentQuadrature::integrate(
+      eval, t0, t1, 0.25, RS_Vector{0.0, 0.0});
 }
 //=====================================================================
 RS_Vector LC_Hyperbola::dualLineTangentPoint(const RS_Vector &line) const {

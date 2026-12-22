@@ -28,6 +28,7 @@
 #define QG_FILEDIALOG_H
 
 #include <QFileDialog>
+
 #include "rs.h"
 
 /**
@@ -38,12 +39,11 @@ class QG_FileDialog : public QFileDialog {
 public:
     enum FileType{
         DrawingFile=0,
-        BlockFile=1
+        BlockFile=1,
+        TemplateFile
     };
-    /**
-*@ FileType, used to set dialog window title, currently, should be either "drawing" or "block"
-**/
-    QG_FileDialog(QWidget* parent=nullptr, Qt::WindowFlags f={}, FileType type = DrawingFile);
+
+    explicit QG_FileDialog(QWidget* parent=nullptr, Qt::WindowFlags f={}, FileType type = DrawingFile);
 
     QString getOpenFile(RS2::FormatType* type=nullptr);
     QString getSaveFile(RS2::FormatType* type=nullptr, const QString& currentName = "");
@@ -53,7 +53,11 @@ public:
 
 private:
     RS2::FormatType getType(const QString& filter) const;
-    RS2::FormatType ftype;
+    FileType m_fileType;
+    RS2::FormatType m_type;
+    QString fDxfrw2018;
+    QString fDxfrw2013;
+    QString fDxfrw2010;
     QString fDxfrw2007;
     QString fDxfrw2004;
     QString fDxfrw2000;
@@ -67,7 +71,8 @@ private:
     QString fLff;
     QString fCxf;
     QString fJww;
-    QString name;
+    QString fShp;
+    QString m_name;
 };
 
 #endif

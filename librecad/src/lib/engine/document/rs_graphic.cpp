@@ -24,101 +24,246 @@
 **
 **********************************************************************/
 
-#include <iostream>
-
 #include "rs_graphic.h"
+
+#include <iostream>
+#include <unordered_set>
+
+#include <QSet>
 
 #include "dxf_format.h"
 #include "lc_containertraverser.h"
-#include "lc_dimstyletovariablesmapper.h"
 #include "lc_defaults.h"
 #include "lc_dimarrowregistry.h"
+#include "lc_dimstyleslist.h"
+#include "lc_dimstyletovariablesmapper.h"
+#include "lc_filefingerprint.h"
 #include "rs_debug.h"
 #include "rs_dialogfactory.h"
 #include "rs_dialogfactoryinterface.h"
+#include "rs_dimension.h"
+#include "rs_hatch.h"
 #include "rs_layer.h"
 #include "rs_math.h"
 #include "rs_settings.h"
 #include "rs_units.h"
-#include "lc_dimstyleslist.h"
-#include "rs_dimension.h"
+
+#include <filesystem>
+#include <QFileInfo>
 
 namespace {
-// default paper size A4: 210x297 mm
-const RS_Vector g_paperSizeA4{210., 297.};
+    // default paper size A4: 210x297 mm
+    const RS_Vector g_paperSizeA4{210., 297.};
 
-// validate coordinates
-bool validCoordinate(double x){
-    return x >= RS_MINDOUBLE && x <= RS_MAXDOUBLE;
-}
+    // validate coordinates
+    bool validCoordinate(const double x) {
+        return x >= RS_MINDOUBLE && x <= RS_MAXDOUBLE;
+    }
 
-// validate vector
-bool validRange(const RS_Vector& vp){
-    return vp.valid && validCoordinate(vp.x) && validCoordinate(vp.y);
-}
+    // validate vector
+    bool validRange(const RS_Vector& vp) {
+        return vp.valid && validCoordinate(vp.x) && validCoordinate(vp.y);
+    }
 
-// validate vpMin and vpMax forms a valid bounding box
-bool validRange(const RS_Vector& vpMin, const RS_Vector& vpMax){
-    bool validCoords = validRange(vpMin) && validRange(vpMax);
-    if (validCoords) {
-        bool xValid{false};
-        double xDelta = vpMax.x - vpMin.x; // vpMax.x == vpMin.x is also valid for vertical lines
-        if (std::signbit(xDelta)) {
-            xValid = std::abs(xDelta) < RS_TOLERANCE; //
-        }
-        else {
-            xValid = true;
-        }
-        if (xValid) {
-            bool yValid{false};
-            double yDelta = vpMax.y - vpMin.y; // vpMax.x == vpMin.x is also valid for horizontal lines
-            if (std::signbit(yDelta)) {
-                yValid = std::abs(yDelta) < RS_TOLERANCE;
+    // validate vpMin and vpMax forms a valid bounding box
+    bool validRange(const RS_Vector& vpMin, const RS_Vector& vpMax) {
+        const bool validCoords = validRange(vpMin) && validRange(vpMax);
+        if (validCoords) {
+            bool xValid{false};
+            const double xDelta = vpMax.x - vpMin.x; // vpMax.x == vpMin.x is also valid for vertical lines
+            if (std::signbit(xDelta)) {
+                xValid = std::abs(xDelta) < RS_TOLERANCE; //
             }
             else {
-                yValid = true;
+                xValid = true;
             }
-            return yValid;
+            if (xValid) {
+                bool yValid{false};
+                const double yDelta = vpMax.y - vpMin.y; // vpMax.x == vpMin.x is also valid for horizontal lines
+                if (std::signbit(yDelta)) {
+                    yValid = std::abs(yDelta) < RS_TOLERANCE;
+                }
+                else {
+                    yValid = true;
+                }
+                return yValid;
+            }
         }
+        return false;
     }
-    return false;
+}
 
+void RS_Graphic::refreshBlockVisibility() {
+    updateInserts();
+    calculateBorders();
+    validateSelection();
 }
+
+void RS_Graphic::refreshLayerVisibility() {
+    // Expanded INSERT children flatten nested reference layers into their
+    // visibility flags. Rebuild them before deriving bounds or selection.
+    updateInserts();
+    calculateBorders();
+    validateSelection();
 }
+
+void RS_Graphic::toggleLayer(const QString& name) {
+    toggleLayer(m_layerList.find(name));
+}
+
+void RS_Graphic::toggleLayer(RS_Layer* layer) {
+    if (layer == nullptr) {
+        return;
+    }
+    m_layerList.toggle(layer);
+    refreshLayerVisibility();
+}
+
+/**
+ * Makes the layer of the given name current, as the user chose it on the command line or in a
+ * plugin, saying on the command line why when it is not (see activateChosenLayer(RS_Layer*)).
+ *
+ * @return true if the layer is current now
+ */
+bool RS_Graphic::activateChosenLayer(const QString& name) {
+    RS_Layer* layer = m_layerList.find(name);
+    if (layer == nullptr) {
+        RS_DIALOGFACTORY->commandMessage(QObject::tr("There is no layer \"%1\".").arg(name));
+        return false;
+    }
+    return activateChosenLayer(layer);
+}
+
+/**
+ * Makes the layer current, as the user chose it: a hidden layer becomes current and stays hidden,
+ * and a locked one is refused, as RS_LayerList::activate() does, with the reason on the command
+ * line. Listeners are notified.
+ *
+ * @return true if the layer is current now
+ */
+bool RS_Graphic::activateChosenLayer(RS_Layer* layer) {
+    if (layer != nullptr && m_layerList.contains(layer) && !m_layerList.canActivate(layer)) {
+        RS_DIALOGFACTORY->commandMessage(
+            QObject::tr("Layer \"%1\" is locked: unlock it to make it the current layer.").arg(layer->getName()));
+        return false;
+    }
+    return activateLayer(layer, true);
+}
+
+/**
+ * Says on the command line what locking layers did to the current layer, when it was among them: the
+ * current layer is never left locked, so another layer became current, or, there being no other
+ * unlocked layer, it was not locked.
+ */
+void RS_Graphic::reportCurrentLayerLock(const RS_LayerList::CurrentLayerLock& outcome) const {
+    if (outcome.m_asked == nullptr) {
+        return;
+    }
+    if (outcome.wasReplaced()) {
+        RS_DIALOGFACTORY->commandMessage(
+            QObject::tr("Layer \"%1\" is locked, so it cannot stay the current layer: \"%2\" is the current layer now.")
+                .arg(outcome.m_asked->getName(), outcome.m_replacement->getName()));
+    }
+    else {
+        RS_DIALOGFACTORY->commandMessage(
+            QObject::tr("Layer \"%1\" was not locked: it is the current layer, and no other layer is unlocked to take its place.")
+                .arg(outcome.m_asked->getName()));
+    }
+}
+
+/**
+ * Says on the command line why a lock control did nothing when it was used although
+ * RS_LayerList::canToggleLock() had disabled it: the current layer is not locked, as no other layer is
+ * unlocked to take its place.
+ */
+void RS_Graphic::reportLockUnavailable() const {
+    RS_LayerList::CurrentLayerLock outcome;
+    outcome.m_asked = m_layerList.getActive();
+    reportCurrentLayerLock(outcome);
+}
+
+void RS_Graphic::toggleLayerLock(RS_Layer* layer) {
+    const auto outcome = m_layerList.toggleLock(layer);
+    validateSelection();
+    reportCurrentLayerLock(outcome);
+}
+
+void RS_Graphic::lockAllLayers(const bool lock) {
+    const auto outcome = m_layerList.lockAll(lock);
+    validateSelection();
+    reportCurrentLayerLock(outcome);
+}
+
+void RS_Graphic::toggleLockLayers(const QList<RS_Layer*>& layers) {
+    const auto outcome = m_layerList.toggleLockMulti(layers);
+    validateSelection();
+    reportCurrentLayerLock(outcome);
+}
+
+void RS_Graphic::setLockLayers(const QList<RS_Layer*>& layersToUnlock, const QList<RS_Layer*>& layersToLock) {
+    const auto outcome = m_layerList.setLockMulti(layersToUnlock, layersToLock);
+    validateSelection();
+    reportCurrentLayerLock(outcome);
+}
+
+void RS_Graphic::freezeAllLayers(const bool freeze) {
+    m_layerList.freezeAll(freeze);
+    refreshLayerVisibility();
+}
+
+void RS_Graphic::toggleFreezeLayers(const QList<RS_Layer*>& layers) {
+    m_layerList.toggleFreezeMulti(layers);
+    refreshLayerVisibility();
+}
+
+void RS_Graphic::setFreezeLayers(const QList<RS_Layer*>& layersEnable,
+                                 const QList<RS_Layer*>& layersDisable) {
+    m_layerList.setFreezeMulti(layersEnable, layersDisable);
+    refreshLayerVisibility();
+}
+
+void RS_Graphic::toggleBlock(const QString& name) {
+    toggleBlock(m_blockList.find(name));
+}
+
+void RS_Graphic::toggleBlock(RS_Block* block) {
+    toggleBlocks(QList<RS_Block*>{block});
+}
+
+void RS_Graphic::toggleBlocks(const QList<RS_Block*>& blocks) {
+    if (m_blockList.toggleMulti(blocks))
+        refreshBlockVisibility();
+}
+
+void RS_Graphic::freezeAllBlocks(const bool freeze) {
+    m_blockList.freezeAll(freeze);
+    refreshBlockVisibility();
+}
+
 /**
  * Default constructor.
  */
 RS_Graphic::RS_Graphic(RS_EntityContainer* parent)
-        : RS_Document(parent),
-        layerList(),
-        blockList(true),
-        paperScaleFixed(false),
-        marginLeft(0.0),
-        marginTop(0.0),
-        marginRight(0.0),
-        marginBottom(0.0),
-        pagesNumH(1),
-        pagesNumV(1)
-        , autosaveFilename{ "Unnamed"}{
+    : RS_Document(parent), m_autosaveFilename{"Unnamed"}, m_plotSettings{std::make_unique<LC_PlotSettings>(this)} {
 
-    RS_DEBUG->print("RS_Graphic constructor: autosaveFilename initialized as '%s'", autosaveFilename.toLatin1().data());
+    RS_DEBUG->print("RS_Graphic constructor: autosaveFilename initialized as '%s'", m_autosaveFilename.toLatin1().data());
 
     LC_GROUP_GUARD("Defaults");
     {
         setUnit(RS_Units::stringToUnit(LC_GET_ONE_STR("Defaults", "Unit", "None")));
-        addVariable("$SNAPSTYLE", static_cast<int>(LC_GET_INT("IsometricGrid", 0)), 70);
-        addVariable("$SNAPISOPAIR", static_cast<int>(LC_GET_INT("IsoGridView", 1)), 70);
+        addVariable("$SNAPSTYLE", LC_GET_INT("IsometricGrid", 0), 70);
+        addVariable("$SNAPISOPAIR", LC_GET_INT("IsoGridView", 1), 70);
         setGridOn(!LC_GET_BOOL("GridOffForNewDrawing", false));
 
-        const QString &defaultAnglesBase = LC_GET_STR("AnglesBaseAngle", "0.0");
-        bool anglesCounterClockwise = LC_GET_BOOL("AnglesCounterClockwise", true);
+        const QString& defaultAnglesBase = LC_GET_STR("AnglesBaseAngle", "0.0");
+        const bool anglesCounterClockwise = LC_GET_BOOL("AnglesCounterClockwise", true);
 
-        double angleBaseDegrees = RS_Math::eval(defaultAnglesBase, 0.0);
-        double angleBaseRadians = RS_Math::deg2rad(angleBaseDegrees);
+        const double angleBaseDegrees = RS_Math::eval(defaultAnglesBase, 0.0);
+        const double angleBaseRadians = RS_Math::deg2rad(angleBaseDegrees);
         setAnglesCounterClockwise(anglesCounterClockwise);
         setAnglesBase(angleBaseRadians);
     }
-    RS2::Unit unit = getUnit();
+    const RS2::Unit unit = getUnit();
 
     if (unit == RS2::Inch) {
         addVariable("$DIMASZ", 0.1, DXF_FORMAT_GC_DimASz);
@@ -126,21 +271,17 @@ RS_Graphic::RS_Graphic(RS_EntityContainer* parent)
         addVariable("$DIMEXO", 0.025, DXF_FORMAT_GC_DimExO);
         addVariable("$DIMGAP", 0.025, DXF_FORMAT_GC_DimGap);
         addVariable("$DIMTXT", 0.1, DXF_FORMAT_GC_DimTxt);
-    } else {
-        addVariable("$DIMASZ",
-                    RS_Units::convert(2.5, RS2::Millimeter, unit), DXF_FORMAT_GC_DimASz);
-        addVariable("$DIMEXE",
-                    RS_Units::convert(1.25, RS2::Millimeter, unit), DXF_FORMAT_GC_DimEXE);
-        addVariable("$DIMEXO",
-                    RS_Units::convert(0.625, RS2::Millimeter, unit), DXF_FORMAT_GC_DimExO);
-        addVariable("$DIMGAP",
-                    RS_Units::convert(0.625, RS2::Millimeter, unit), DXF_FORMAT_GC_DimGap);
-        addVariable("$DIMTXT",
-                    RS_Units::convert(2.5, RS2::Millimeter, unit), DXF_FORMAT_GC_DimTxt);
+    }
+    else {
+        addVariable("$DIMASZ", RS_Units::convert(2.5, RS2::Millimeter, unit), DXF_FORMAT_GC_DimASz);
+        addVariable("$DIMEXE", RS_Units::convert(1.25, RS2::Millimeter, unit), DXF_FORMAT_GC_DimEXE);
+        addVariable("$DIMEXO", RS_Units::convert(0.625, RS2::Millimeter, unit), DXF_FORMAT_GC_DimExO);
+        addVariable("$DIMGAP", RS_Units::convert(0.625, RS2::Millimeter, unit), DXF_FORMAT_GC_DimGap);
+        addVariable("$DIMTXT", RS_Units::convert(2.5, RS2::Millimeter, unit), DXF_FORMAT_GC_DimTxt);
     }
     addVariable("$DIMTIH", 0, DXF_FORMAT_GC_DimTIH);
     //initialize printer vars bug #3602444
-    setPaperScale(getPaperScale());
+    m_plotSettings->setPaperScale(m_plotSettings->getPaperScale());
     setPaperInsertionBase(getPaperInsertionBase());
 
     //set default values for point style
@@ -149,22 +290,29 @@ RS_Graphic::RS_Graphic(RS_EntityContainer* parent)
 
     addVariable("$JOINSTYLE", 1, DXF_FORMAT_GC_JoinStyle);
     addVariable("$ENDCAPS", 1, DXF_FORMAT_GC_Endcaps);
-    modified = false;
+    m_modified = false;
 }
 
 /**
  * Destructor.
  */
-RS_Graphic::~RS_Graphic() = default;
+RS_Graphic::~RS_Graphic() {
+    invalidateLifetime();
+}
 
 void RS_Graphic::onLoadingCompleted() {
-    auto fallBackDimStyleFromVars = dimstyleList.getFallbackDimStyleFromVars();
+    m_layerList.settleActiveLayer();
+
+    const auto fallBackDimStyleFromVars = m_dimstyleList.getFallbackDimStyleFromVars();
     fallBackDimStyleFromVars->fillByDefaults(); // cleanup (is it redundant?)
     LC_DimStyleToVariablesMapper dimStyleToVariablesMapper;
     dimStyleToVariablesMapper.fromDictionary(fallBackDimStyleFromVars, getVariableDictObjectRef(), getUnit());
 
-    if (dimstyleList.isEmpty()) { // add content of vars to dimstyle list, to ensure that we have at least one style there
-        dimstyleList.addDimStyle(fallBackDimStyleFromVars->getCopy());
+    m_anglesCounterClockWize = getVariableBool("$ANGDIR", false);
+
+    if (m_dimstyleList.isEmpty()) {
+        // add content of vars to dimstyle list, to ensure that we have at least one style there
+        m_dimstyleList.addDimStyle(fallBackDimStyleFromVars->getCopy());
     }
     else {
         // some programs (like AutoCAD) may store in DXF not all fields for the dim style definition, but only
@@ -173,7 +321,7 @@ void RS_Graphic::onLoadingCompleted() {
         // are different to values in the base style is store.
         // Therefore, for dimension type-specific styles, we perform a merge of non-set variables with values
         // from base style.
-        dimstyleList.mergeStyles();
+        m_dimstyleList.mergeStyles();
     }
     updateDimensions(true);
 }
@@ -181,13 +329,11 @@ void RS_Graphic::onLoadingCompleted() {
 /**
  * Counts the m_entities on the given layer.
  */
-unsigned RS_Graphic::countLayerEntities(RS_Layer *layer) const
-{
+unsigned RS_Graphic::countLayerEntities(RS_Layer* layer) const {
     unsigned c = 0;
-    if (layer) {
-        for (RS_Entity *t: *this) {
-            if (t->getLayer() &&
-                t->getLayer()->getName() == layer->getName()) {
+    if (layer != nullptr) {
+        for (const RS_Entity* t : *this) {
+            if ((t->getLayer() != nullptr) && t->getLayer()->getName() == layer->getName()) {
                 c += t->countDeep();
             }
         }
@@ -196,119 +342,283 @@ unsigned RS_Graphic::countLayerEntities(RS_Layer *layer) const
 }
 
 /**
- * Removes the given layer and undoes all m_entities on it.
+ * Removes the layer, as the user chose it in a dock, where choosing a layer makes it current: the
+ * current layer is removed too, another layer that is not locked becoming current in its place
+ * (and, as the command line says, no entity moves to it). With no other layer unlocked, or for layer "0",
+ * the layer stays, and the command line says why.
+ *
+ * @return true if the layer was removed
  */
-void RS_Graphic::removeLayer(RS_Layer* layer) {
+bool RS_Graphic::removeChosenLayer(RS_Layer* layer) {
+    if (layer != nullptr && layer == m_layerList.getActive() && layer->getName() != "0") {
+        if (!m_layerList.canRemoveChosen(layer)) {
+            RS_DIALOGFACTORY->commandMessage(RS_LayerList::removalNoTakeoverText(layer->getName()));
+            return false;
+        }
+        const RS_Layer* replacement = m_layerList.handOverCurrentLayer();
+        RS_DIALOGFACTORY->commandMessage(
+            QObject::tr("Layer \"%1\" is being removed, so \"%2\" is the current layer now.")
+                .arg(layer->getName(), replacement->getName()));
+    }
+    return removeLayer(layer);
+}
+
+/**
+ * Removes the given layer and undoes all m_entities on it. Layer "0" is not removed, and neither is
+ * the current layer (RS_LayerList::canRemove()): the command line says so.
+ *
+ * @return true if the layer was removed
+ */
+bool RS_Graphic::removeLayer(RS_Layer* layer) {
+    // fixme - move to other class?
+    bool removed = false;
     if (layer != nullptr) {
-        const QString &layerName = layer->getName();
-        if (layerName != "0") {
-            std::vector<RS_Entity *> toRemove;
+        const QString& layerName = layer->getName();
+        if (m_layerList.canRemove(layer)) {
+            std::vector<RS_Entity*> toRemove;
             //find entities on layer
-            for(RS_Entity *e: *this) {
-                if (e->getLayer() &&
-                    e->getLayer()->getName() == layerName) {
+            for (RS_Entity* e : *this) {
+                const auto lay = e->getLayer();
+                if (lay != nullptr && lay->getName() == layerName) {
                     toRemove.push_back(e);
                 }
             }
             // remove all entities on that layer:
             if (!toRemove.empty()) {
                 startUndoCycle();
-                for (RS_Entity *e: toRemove) {
-                    e->setUndoState(true);
+                for (RS_Entity* e : toRemove) {
                     e->setLayer("0");
-                    addUndoable(e);
+                    undoableDelete(e);
                 }
                 endUndoCycle();
             }
 
             toRemove.clear();
+
             // remove all entities in blocks that are on that layer:
-            for (RS_Block *blk: blockList) {
-                if (!blk) continue;
-                for (auto e: *blk) {
-                    if (e->getLayer() &&
-                        e->getLayer()->getName() == layerName) {
+            for (RS_Block* blk : m_blockList) {
+                // fixme - REVIEW this logic, why entities are deleted in blocks??
+                if (blk == nullptr) {
+                    continue;
+                }
+                for (auto e : *blk) {
+                    const auto lay = e->getLayer();
+                    if ((lay != nullptr) && lay->getName() == layerName) {
                         toRemove.push_back(e);
                     }
                 }
             }
 
-            for (RS_Entity *e: toRemove) {
-                e->setUndoState(true);
+            for (RS_Entity* e : toRemove) {
+                e->mark(true);
                 e->setLayer("0");
             }
 
-            layerList.remove(layer);
+            m_layerList.remove(layer);
+            removed = true;
+        }
+        else if (m_layerList.contains(layer)) {
+            RS_DIALOGFACTORY->commandMessage(layerName == "0" ? QObject::tr("Layer \"0\" can never be removed.")
+                                                              : RS_LayerList::removalRefusedText(layerName));
+        }
+        validateSelection();
+    }
+    return removed;
+}
+
+/**
+ * The names are in the order first seen. It walks what the writers walk: the
+ * top level of model space and of each block, the children of pattern hatches,
+ * dimension overrides, layers, dim styles, header variables and MLINESTYLE
+ * elements. Names given by handle are left out: a handle only resolves through
+ * a record the file already has.
+ */
+LC_LineType* RS_Graphic::adoptLineType(const LC_LineType& entry) {
+    const bool wasModified = m_lineTypeList.isModified();
+    m_lineTypeList.merge(entry);
+    // Filling a name-only record is the merge's work, not the user's edit.
+    m_lineTypeList.setModified(wasModified);
+    return m_lineTypeList.find(entry.name);
+}
+
+std::vector<QString> RS_Graphic::referencedLineTypeNames() const {
+    std::vector<QString> names;
+    QSet<QString> seenNames;
+    std::unordered_set<std::uint16_t> seenIds;
+    const auto addName = [&](const QString& name) {
+        if (name.trimmed().isEmpty() || seenNames.contains(name)) {
+            return;
+        }
+        seenNames.insert(name);
+        names.push_back(name);
+    };
+    const auto addPen = [&](const RS_Pen& pen) {
+        if (pen.getLineTypeFoldId() != 0 && seenIds.insert(pen.getLineTypeId()).second) {
+            addName(pen.getLineTypeName());
+        }
+    };
+    const auto addDimStyle = [&](const LC_DimStyle& style) {
+        addName(style.dimensionLine()->lineTypeName());
+        addName(style.extensionLine()->lineTypeFirstRaw());
+        addName(style.extensionLine()->lineTypeSecondRaw());
+    };
+    const auto addEntities = [&](const RS_EntityContainer& container) {
+        for (RS_Entity* e : lc::LC_ContainerTraverser{container, RS2::ResolveNone}.entities()) {
+            if (e->getFlag(RS2::FlagDeleted)) {
+                continue;
+            }
+            addPen(e->getPen(false));
+            switch (e->rtti()) {
+                case RS2::EntityDimLinear:
+                case RS2::EntityDimOrdinate:
+                case RS2::EntityDimAligned:
+                case RS2::EntityDimAngular:
+                case RS2::EntityDimRadial:
+                case RS2::EntityDimDiametric:
+                case RS2::EntityDimArc:
+                    if (const LC_DimStyle* style = static_cast<RS_Dimension*>(e)->getDimStyleOverride()) {
+                        addDimStyle(*style);
+                    }
+                    break;
+                case RS2::EntityHatch:
+                    // R12 writes the pattern children with their own pens.
+                    if (!static_cast<RS_Hatch*>(e)->isSolid()) {
+                        for (RS_Entity* child :
+                             lc::LC_ContainerTraverser{*static_cast<RS_Hatch*>(e), RS2::ResolveNone}.entities()) {
+                            addPen(child->getPen(false));
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+    };
+
+    addEntities(*this);
+    for (int i = 0; i < m_blockList.count(); i++) {
+        const RS_Block* block = m_blockList.at(i);
+        if (!block->isDeleted()) {
+            addEntities(*block);
         }
     }
+    for (unsigned i = 0; i < m_layerList.count(); i++) {
+        addPen(m_layerList.at(i)->getPen());
+    }
+    for (const LC_DimStyle* style : *m_dimstyleList.getStylesList()) {
+        addDimStyle(*style);
+    }
+    for (const char* key : {"$CELTYPE", "$DIMLTYPE", "$DIMLTEX1", "$DIMLTEX2"}) {
+        addName(getVariableString(QLatin1String(key), QString()));
+    }
+    for (const auto& style : m_dwgAdvancedMetadata.mlineStyles()) {
+        for (const auto& element : style.elements) {
+            addName(QString::fromStdString(element.linetype));
+        }
+    }
+    return names;
 }
 
 /**
  * Clears all layers, blocks and entities of this graphic.
  * A default layer (0) is created.
  */
-void RS_Graphic::newDoc() {
-    RS_DEBUG->print("RS_Graphic::newDoc: before clear, autosaveFilename='%s'", autosaveFilename.toLatin1().data());
+void RS_Graphic::initForNewDocument() {
+    RS_DEBUG->print("RS_Graphic::newDoc: before clear, autosaveFilename='%s'", m_autosaveFilename.toLatin1().data());
     m_dwgAdvancedMetadata.clear();
+    m_plotSettings->setManualPrintLayout(false);
+    clearSourceFileIdentity();
+    m_dxfRecoverySourceFile.clear();
+    m_autosaveFingerprint.clear();
+    m_lineTypeList.clear();
     clear();
     clearLayers();
     clearBlocks();
     addLayer(new RS_Layer("0"));
     setModified(false);
-    RS_DEBUG->print("RS_Graphic::newDoc: after clear, autosaveFilename='%s'", autosaveFilename.toLatin1().data());
+    RS_DEBUG->print("RS_Graphic::newDoc: after clear, autosaveFilename='%s'", m_autosaveFilename.toLatin1().data());
+}
+
+bool RS_Graphic::isDxfRecoverySourceFile(const QString& file) const {
+    if (m_dxfRecoverySourceFile.isEmpty() || file.isEmpty())
+        return false;
+    // equivalent() also catches hard links; canonical paths alone do not.
+    std::error_code error;
+    if (std::filesystem::equivalent(
+            std::filesystem::u8path(m_dxfRecoverySourceFile.toUtf8().constData()),
+            std::filesystem::u8path(file.toUtf8().constData()), error))
+        return true;
+    const auto sourcePath = QFileInfo(m_dxfRecoverySourceFile).absoluteFilePath();
+    const auto targetPath = QFileInfo(file).absoluteFilePath();
+#ifdef Q_OS_WIN
+    return sourcePath.compare(targetPath, Qt::CaseInsensitive) == 0;
+#else
+    return sourcePath == targetPath;
+#endif
 }
 
 void RS_Graphic::clearVariables() {
     m_variableDict.clear();
 }
 
-QString RS_Graphic::getCustomProperty(const QString &key, const QString& defaultValue) {
-   return m_customVariablesDict.getString(key, defaultValue);
+QString RS_Graphic::getCustomProperty(const QString& key, const QString& defaultValue) const {
+    return m_customVariablesDict.getString(key, defaultValue);
 }
 
-void RS_Graphic::addCustomProperty(const QString &key, const QString& value) {
+void RS_Graphic::addCustomProperty(const QString& key, const QString& value) {
     m_customVariablesDict.add(key, value, 1);
     setModified(true);
 }
 
-void RS_Graphic::removeCustomProperty(const QString &key) {
+void RS_Graphic::removeCustomProperty(const QString& key) {
     m_customVariablesDict.remove(key);
 }
 
-bool RS_Graphic::hasCustomProperty(const QString& key) {
+bool RS_Graphic::hasCustomProperty(const QString& key) const {
     return m_customVariablesDict.has(key);
 }
 
-const QHash<QString, RS_Variable> & RS_Graphic::getCustomProperties() const {
+const QHash<QString, RS_Variable>& RS_Graphic::getCustomProperties() const {
     return m_customVariablesDict.getVariableDict();
 }
 
-int RS_Graphic::countVariables() const{
+int RS_Graphic::countVariables() const {
     return m_variableDict.count();
 }
 
-void RS_Graphic::addVariable(const QString& key, const RS_Vector& value, int code) {
-    m_variableDict.add(key, value, code);
+void RS_Graphic::addVariable(const QString& key, const RS_Vector& value, const int code) {
+    if (m_variableDict.add(key, value, code)) {
+        setModified(true);
+    }
 }
 
-void RS_Graphic::addVariable(const QString& key, const QString& value, int code) {
-    m_variableDict.add(key, value, code);
+void RS_Graphic::addVariable(const QString& key, const QString& value, const int code) {
+    if (m_variableDict.add(key, value, code)) {
+        setModified(true);
+    }
 }
 
-void RS_Graphic::addVariable(const QString& key, int value, int code) {
-    m_variableDict.add(key, value, code);
+void RS_Graphic::addVariable(const QString& key, const int value, const int code) {
+    if (m_variableDict.add(key, value, code)) {
+        setModified(true);
+    }
 }
 
-void RS_Graphic::addVariable(const QString& key, bool value, int code) {
-    m_variableDict.add(key, value, code);
+void RS_Graphic::addVariable(const QString& key, const bool value, const int code) {
+    if (m_variableDict.add(key, value, code)) {
+        setModified(true);
+    }
 }
 
-void RS_Graphic::addVariable(const QString& key, double value, int code) {
-    m_variableDict.add(key, value, code);
+void RS_Graphic::addVariable(const QString& key, const double value, const int code) {
+    if (m_variableDict.add(key, value, code)) {
+        setModified(true);
+    }
 }
 
 void RS_Graphic::removeVariable(const QString& key) {
     m_variableDict.remove(key);
+    setModified(true); // fixme - should we check for existence of such key?
 }
 
 RS_Vector RS_Graphic::getVariableVector(const QString& key, const RS_Vector& def) const {
@@ -319,15 +629,15 @@ QString RS_Graphic::getVariableString(const QString& key, const QString& def) co
     return m_variableDict.getString(key, def);
 }
 
-int RS_Graphic::getVariableInt(const QString& key, int def) const {
+int RS_Graphic::getVariableInt(const QString& key, const int def) const {
     return m_variableDict.getInt(key, def);
 }
 
-bool RS_Graphic::getVariableBool(const QString& key, bool def) const {
+bool RS_Graphic::getVariableBool(const QString& key, const bool def) const {
     return m_variableDict.getInt(key, def ? 1 : 0) != 0;
 }
 
-double RS_Graphic::getVariableDouble(const QString& key, double def) const {
+double RS_Graphic::getVariableDouble(const QString& key, const double def) const {
     return m_variableDict.getDouble(key, def);
 }
 
@@ -350,58 +660,66 @@ QHash<QString, RS_Variable>& RS_Graphic::getVariableDict() {
  * @return true if the grid is switched on (visible).
  */
 bool RS_Graphic::isGridOn() const {
-    int on = getVariableInt("$GRIDMODE", 1);
+    const int on = getVariableInt("$GRIDMODE", 1);
     return on != 0;
-//    return gridOn;
+    //    return gridOn;
 }
 
 /**
  * Enables / disables the grid.
  */
-void RS_Graphic::setGridOn(bool on) {
-//    gridOn = on;
-    addVariable("$GRIDMODE", (int)on, 70);
+void RS_Graphic::setGridOn(const bool on) {
+    //    gridOn = on;
+    addVariable("$GRIDMODE", on, 70);
 }
 
 /**
  * @return true if the isometric grid is switched on (visible).
  */
-bool RS_Graphic::isIsometricGrid() const{
+bool RS_Graphic::isIsometricGrid() const {
     //$ISOMETRICGRID == $SNAPSTYLE
-    int on = getVariableInt("$SNAPSTYLE", 0);
-    return on!=0;
+    const int on = getVariableInt("$SNAPSTYLE", 0);
+    return on != 0;
 }
 
 /**
  * Enables / disables isometric grid.
  */
-void RS_Graphic::setIsometricGrid(bool on) {
+void RS_Graphic::setIsometricGrid(const bool on) {
     //$ISOMETRICGRID == $SNAPSTYLE
-    addVariable("$SNAPSTYLE", (int)on, 70);
+    addVariable("$SNAPSTYLE", on, 70);
 }
 
-double RS_Graphic::getAnglesBase() const{
-    double result = getVariableDouble("$ANGBASE",0.0);
+double RS_Graphic::getAnglesBase() const {
+    const double result = getVariableDouble("$ANGBASE", 0.0);
     return result;
 }
 
-void RS_Graphic::setAnglesBase(double baseAngle){
+void RS_Graphic::setAnglesBase(const double baseAngle) {
     addVariable("$ANGBASE", baseAngle, 50);
 }
 
-bool RS_Graphic::areAnglesCounterClockWise() const{
-    int angDir = getVariableInt("$ANGDIR", 0);
-    return angDir == 0;
+bool RS_Graphic::areAnglesCounterClockWise() const {
+    return m_anglesCounterClockWize;
 }
 
-void RS_Graphic::setAnglesCounterClockwise(bool on){
-    addVariable("$ANGDIR", on ? 0: 1, 70);
+void RS_Graphic::setAnglesCounterClockwise(const bool on) {
+    addVariable("$ANGDIR", on, 70);
+    m_anglesCounterClockWize = on;
 }
 
-void RS_Graphic::setCurrentUCS(LC_UCS* ucs){
+RS_Vector RS_Graphic::getUserGridSpacing() const {
+    return getVariableVector("$GRIDUNIT", {0.0, 0.0});
+}
+
+void RS_Graphic::setUserGridSpacing(const RS_Vector &spacing) {
+    addVariable("$GRIDUNIT", spacing, 10);
+}
+
+void RS_Graphic::setCurrentUCS(const LC_UCS* ucs) {
     QString name = ucs->getName();
-    if (!ucs->isUCS()){
-        name = "";
+    if (!ucs->isUCS()) {
+        name.clear();
     }
     addVariable("$UCSNAME", name, 2);
     addVariable("$UCSORG", ucs->getOrigin(), 10);
@@ -428,14 +746,14 @@ void RS_Graphic::setCurrentUCS(LC_UCS* ucs){
 }
 
 LC_UCS* RS_Graphic::getCurrentUCS() const {
-    QString name = getVariableString("$UCSNAME", "");
-    RS_Vector origin = getVariableVector("$UCSORG", RS_Vector(0.0, 0.0));
-    int orthoType = getVariableInt("$UCSORTHOVIEW", 0);
-    RS_Vector xAxis = getVariableVector("$UCSXDIR", RS_Vector(1.0, 0.0));
+    const QString name = getVariableString("$UCSNAME", "");
+    const RS_Vector origin = getVariableVector("$UCSORG", RS_Vector(0.0, 0.0));
+    const int orthoType = getVariableInt("$UCSORTHOVIEW", 0);
+    const RS_Vector xAxis = getVariableVector("$UCSXDIR", RS_Vector(1.0, 0.0));
     RS_Vector yAxis = xAxis;
     yAxis = getVariableVector("$UCSYDIR", yAxis.rotate(M_PI_2));
 
-    LC_UCS* wcs = ucsList.getWCS();
+    const LC_UCS* wcs = m_ucsList.getWCS();
 
     auto result = new LC_UCS(name);
     result->setOrigin(origin);
@@ -443,29 +761,34 @@ LC_UCS* RS_Graphic::getCurrentUCS() const {
     result->setXAxis(xAxis);
     result->setYAxis(yAxis);
 
-    if (wcs->isSameTo(result)){
+    if (wcs->isSameTo(result)) {
         delete result;
         result = new LC_WCS();
     }
     return result;
 }
 
-RS2::IsoGridViewType RS_Graphic::getIsoView() const{
-    RS2::IsoGridViewType result = (RS2::IsoGridViewType) getVariableInt("$SNAPISOPAIR", RS2::IsoGridViewType::IsoTop);
+RS2::IsoGridViewType RS_Graphic::getIsoView() const {
+    const auto result = static_cast<RS2::IsoGridViewType>(getVariableInt("$SNAPISOPAIR", RS2::IsoGridViewType::IsoTop));
     return result;
 }
 
-void RS_Graphic::setIsoView(RS2::IsoGridViewType viewType){
+void RS_Graphic::setIsoView(const RS2::IsoGridViewType viewType) {
     addVariable("$SNAPISOPAIR", viewType, 70);
 }
 
 /**
  * Sets the unit of this graphic to 'u'
  */
-void RS_Graphic::setUnit(RS2::Unit u) {
+void RS_Graphic::setUnit(const RS2::Unit u) {
     // fixme - sand - add caching
-    setPaperSize(RS_Units::convert(getPaperSize(), getUnit(), u));
-    addVariable("$INSUNITS", (int)u, 70);
+    // The paper keeps its physical size, so only its numbers change with the unit.
+    // That is not a choice of paper by the user: the size remembered for new
+    // drawings (in millimetres) must not be touched. It used to be overwritten
+    // with these numbers read as millimetres, so every drawing set to inches
+    // divided it by 25.4 and every drawing made afterwards got a smaller page.
+    m_plotSettings->setDrawingPaperSize(RS_Units::convert(m_plotSettings->getPaperSize(), getUnit(), u));
+    addVariable("$INSUNITS", u, 70);
 }
 
 /**
@@ -473,22 +796,26 @@ void RS_Graphic::setUnit(RS2::Unit u) {
  */
 RS2::Unit RS_Graphic::getUnit() const {
     // fixme - sand - add caching
-    return static_cast<RS2::Unit>(getVariableInt("$INSUNITS", 0));
+    return static_cast<RS2::Unit>(getVariableInt("$INSUNITS", RS2::None));
 }
 
 /**
  * @return The linear format type for this document.
  * This is determined by the variable "$LUNITS".
  */
-RS2::LinearFormat RS_Graphic::getLinearFormat() const{
+RS2::LinearFormat RS_Graphic::getLinearFormat() const {
     // fixme - sand - add caching
-    int lunits = getVariableInt("$LUNITS", 2);
+    const int lunits = getVariableInt("$LUNITS", 2);
     return convertLinearFormatDXF2LC(lunits);
+}
+
+void RS_Graphic::setLinearFormat(const RS2::LinearFormat linearFormat) {
+    addVariable("$LUNITS", linearFormat + 1, 70);
 }
 
 void RS_Graphic::replaceCustomVars(const QHash<QString, QString>& vars) {
     m_customVariablesDict.clear();
-    QHashIterator<QString,QString> customVar(vars);
+    QHashIterator<QString, QString> customVar(vars);
     while (customVar.hasNext()) {
         customVar.next();
         m_customVariablesDict.add(customVar.key(), customVar.value(), 1);
@@ -500,7 +827,7 @@ void RS_Graphic::replaceCustomVars(const QHash<QString, QString>& vars) {
  * @return The linear format type used by the variable "$LUNITS" & "$DIMLUNIT".
  */
 // fixme - sand - move to generic utils!
-RS2::LinearFormat RS_Graphic::convertLinearFormatDXF2LC(int f){
+RS2::LinearFormat RS_Graphic::convertLinearFormatDXF2LC(const int f) {
     switch (f) {
         case 1:
             return RS2::Scientific;
@@ -523,19 +850,23 @@ RS2::LinearFormat RS_Graphic::convertLinearFormatDXF2LC(int f){
  * @return The linear precision for this document.
  * This is determined by the variable "$LUPREC".
  */
-int RS_Graphic::getLinearPrecision() const{
+int RS_Graphic::getLinearPrecision() const {
     // fixme - sand - add caching
     return getVariableInt("$LUPREC", 4);
+}
+
+void RS_Graphic::setLinearPrecision(const int value)  {
+    // fixme - sand - add caching
+    addVariable("$LUPREC", value, 70);
 }
 
 /**
  * @return The angle format type for this document.
  * This is determined by the variable "$AUNITS".
  */
-RS2::AngleFormat RS_Graphic::getAngleFormat() const
-{
+RS2::AngleFormat RS_Graphic::getAngleFormat() const {
     // fixme - sand - add caching
-    int aunits = getVariableInt("$AUNITS", 0);
+    const int aunits = getVariableInt("$AUNITS", 0);
 
     switch (aunits) {
         case 0:
@@ -553,13 +884,21 @@ RS2::AngleFormat RS_Graphic::getAngleFormat() const
     }
 }
 
+void RS_Graphic::setAngleFormat(const RS2::AngleFormat angleFormat) {
+    addVariable("$AUNITS", angleFormat, 70);
+}
+
 /**
- * @return The linear precision for this document.
- * This is determined by the variable "$LUPREC".
+ * @return The angle precision for this document.
+ * This is determined by the variable "$AUPREC".
  */
 int RS_Graphic::getAnglePrecision() const {
     // fixme - sand - add caching
     return getVariableInt("$AUPREC", 4);
+}
+
+void RS_Graphic::addAnglePrecision(const int value) {
+    addVariable("$AUPREC", value, 70);
 }
 
 /**
@@ -567,8 +906,8 @@ int RS_Graphic::getAnglePrecision() const {
  * This is the distance from the lower left paper edge to the zero
  * point of the drawing. DXF: $PINSBASE.
  */
-RS_Vector RS_Graphic::getPaperInsertionBase() {
-    return getVariableVector("$PINSBASE", RS_Vector(0.0,0.0));
+RS_Vector RS_Graphic::getPaperInsertionBase() const {
+    return getVariableVector("$PINSBASE", RS_Vector(0.0, 0.0));
 }
 
 /**
@@ -578,156 +917,85 @@ void RS_Graphic::setPaperInsertionBase(const RS_Vector& p) {
     addVariable("$PINSBASE", p, 10);
 }
 
-/**
- * @return Paper size in graphic units.
- */
-RS_Vector RS_Graphic::getPaperSize() const
-{
-    bool okX = false,okY = false;
-    double sX = 0., sY = 0.;
-    LC_GROUP_GUARD("Print");
-    {
-        sX = LC_GET_STR("PaperSizeX", "0.0").toDouble(&okX);
-        sY = LC_GET_STR("PaperSizeY", "0.0").toDouble(&okY);
-    }
-    RS_Vector def ;
-    if(okX&&okY && sX>RS_TOLERANCE && sY>RS_TOLERANCE) {
-        def=RS_Units::convert(RS_Vector(sX,sY),
-                              RS2::Millimeter, getUnit());
-    }else{
-        def= RS_Units::convert(g_paperSizeA4,
-                               RS2::Millimeter, getUnit());
+namespace {
+    struct PrintBounds {
+        RS_Vector min;
+        RS_Vector max;
+
+        RS_Vector size() const { return max - min; }
+        RS_Vector center() const { return min + size() * 0.5; }
+
+        void include(const RS_EntityContainer& container, const QSet<const RS_Layer*>& excluded) {
+            for (const auto* entity : container) {
+                if (!entity || excluded.contains(entity->getLayer(false)) || !entity->isVisible()) {
+                    continue;
+                }
+                // An insert can contain geometry on several layers. Its children
+                // already have the block transform applied.
+                if (entity->rtti() == RS2::EntityInsert) {
+                    include(static_cast<const RS_EntityContainer&>(*entity), excluded);
+                }
+                else if (entity->hasValidBorders()) {
+                    min = RS_Vector::minimum(min, entity->getMin());
+                    max = RS_Vector::maximum(max, entity->getMax());
+                }
+            }
+        }
+    };
+
+    PrintBounds printBounds(const RS_Graphic& graphic) {
+        // Keep the drawing's cached borders (used for zooming) intact.
+        QSet<const RS_Layer*> excluded;
+        for (unsigned i = 0; i < graphic.countLayers(); ++i) {
+            const auto* layer = graphic.layerAt(i);
+            if (layer && (!layer->isPrint() || layer->isConstruction())) {
+                excluded.insert(layer);
+            }
+        }
+        if (excluded.isEmpty()) {
+            return {graphic.getMin(), graphic.getMax()};
+        }
+        PrintBounds bounds;
+        bounds.include(graphic, excluded);
+        return bounds;
     }
 
-    RS_Vector v1 = getVariableVector("$PLIMMIN", RS_Vector(0.0,0.0));
-    RS_Vector v2 = getVariableVector("$PLIMMAX", def);
-
-    return v2-v1;
+    void centerOnPage(RS_Graphic& graphic, const PrintBounds& bounds) {
+        const auto* plot = graphic.getPlotSettings();
+        const RS_Vector paperSize = plot->getPrintAreaSize();
+        const RS_Vector paperMin{plot->getMarginLeftInUnits(), plot->getMarginBottomInUnits()};
+        const RS_Vector paperCenter = paperMin + paperSize * 0.5;
+        graphic.setPaperInsertionBase(paperCenter - bounds.center() * plot->getPaperScale());
+    }
 }
 
-/**
- * Sets a new paper size.
- */
-void RS_Graphic::setPaperSize(const RS_Vector& s) {
-    addVariable("$PLIMMIN", RS_Vector(0.0,0.0), 10);
-    addVariable("$PLIMMAX", s, 10);
-    //set default paper size
-    RS_Vector def = RS_Units::convert(s,
-                                     getUnit(), RS2::Millimeter);
-    LC_GROUP_GUARD("Print");
-    {
-        LC_SET("PaperSizeX", def.x);
-        LC_SET("PaperSizeY", def.y);
-    }
+RS_Vector RS_Graphic::getPrintSize() const {
+    return printBounds(*this).size();
 }
 
-/**
- * @return Print Area size in graphic units.
- */
-RS_Vector RS_Graphic::getPrintAreaSize(bool total) const {
-    RS_Vector printArea = getPaperSize();
-    RS2::Unit dest = getUnit();
-    printArea.x -= RS_Units::convert(marginLeft + marginRight, RS2::Millimeter, dest);
-    printArea.y -= RS_Units::convert(marginTop+marginBottom, RS2::Millimeter, dest);
-    if (total) {
-        printArea.x *= pagesNumH;
-        printArea.y *= pagesNumV;
-    }
-    return printArea;
-}
-
-/**
- * @return Paper format.
- * This is determined by the variables "$PLIMMIN" and "$PLIMMAX".
- *
- * @param landscape will be set to true for landscape and false for portrait if not nullptr.
- */
-RS2::PaperFormat RS_Graphic::getPaperFormat(bool* landscape) {
-    RS_Vector size = RS_Units::convert(getPaperSize(),
-                                       getUnit(), RS2::Millimeter);
-    if (landscape) {
-        *landscape = (size.x>size.y);
-    }
-    return RS_Units::paperSizeToFormat(size);
-}
-
-/**
- * Sets the paper format to the given format.
- */
-void RS_Graphic::setPaperFormat(RS2::PaperFormat f, bool landscape) {
-    RS_Vector size = RS_Units::paperFormatToSize(f);
-
-    if (landscape != (size.x > size.y)) {
-        std::swap(size.x, size.y);
-    }
-
-    setPaperSize(RS_Units::convert(size, RS2::Millimeter, getUnit()));
-}
-
-/**
- * @return Paper space scaling (DXF: $PSVPSCALE).
- */
-double RS_Graphic::getPaperScale() const {
-    double paperScale = getVariableDouble("$PSVPSCALE", 1.0);
-    return paperScale;
-}
-
-/**
- * Sets a new scale factor for the paper space.
- */
-void RS_Graphic::setPaperScale(double s) {
-    if(paperScaleFixed==false) {
-        addVariable("$PSVPSCALE", s, 40);
-    }
+RS_Vector RS_Graphic::getPrintCenter() const {
+    return printBounds(*this).center();
 }
 
 /**
  * Centers drawing on page. Affects DXF variable $PINSBASE.
  */
 void RS_Graphic::centerToPage() {
-    RS_Vector paperSize = getPrintAreaSize();
-    auto graphicSize=getSize();
-    auto graphicMin=getMin();
-    /** avoid zero size, bug#3573158 */
-    if(std::abs(graphicSize.x)<RS_TOLERANCE) {
-        graphicSize.x=10.;
-        graphicMin.x=-5.;
-    }
-    if(std::abs(graphicSize.y)<RS_TOLERANCE) {
-        graphicSize.y=10.;
-        graphicMin.y=-5.;
-    }
-
-    const RS2::Unit unit = getUnit();
-    RS_Vector paperMin{
-        RS_Units::convert(marginLeft, RS2::Millimeter, unit),
-        RS_Units::convert(marginBottom, RS2::Millimeter, unit)
-    };
-    // paper printable area center
-    RS_Vector paperCenter = paperMin + paperSize * 0.5;
-    const double scale = getPaperScale();
-    // graphic center
-    RS_Vector scaledCenter = (graphicMin + graphicSize * 0.5) * scale;
-
-    // align graphic center to the paper center
-    RS_Vector pinsbase = paperCenter - scaledCenter;
-
-    setPaperInsertionBase(pinsbase);
+    centerOnPage(*this, printBounds(*this));
 }
 
 /**
  * Fits drawing on page. Affects DXF variable $PINSBASE.
  */
-  // fixme - check margins support in single and tiled modes - looks like they are shown differently
-bool RS_Graphic::fitToPage()
-{
-    RS_Vector printSize = getPrintAreaSize(false);
-    RS_Vector graphicSize = getSize();
-    /** avoid zero size, bug#3573158 */
-    if(std::abs(graphicSize.x)<RS_TOLERANCE)
-        graphicSize.x=10.;
-    if(std::abs(graphicSize.y)<RS_TOLERANCE)
-        graphicSize.y=10.;
+// fixme - check margins support in single and tiled modes - looks like they are shown differently
+bool RS_Graphic::fitToPage() {
+    const RS_Vector printSize = m_plotSettings->getPrintAreaSize(false);
+    const auto bounds = printBounds(*this);
+    RS_Vector graphicSize = bounds.size();
+    // A horizontal or vertical line needs only its nonzero span to set the scale.
+    if (graphicSize.x <= RS_TOLERANCE && graphicSize.y <= RS_TOLERANCE) {
+        graphicSize = {10., 10.};
+    }
     double scaleX = RS_MAXDOUBLE;
     double scaleY = RS_MAXDOUBLE;
 
@@ -739,44 +1007,33 @@ bool RS_Graphic::fitToPage()
         scaleY = printSize.y / graphicSize.y;
     }
 
-    double scale = std::min(scaleX, scaleY);
+    const double scale = std::min(scaleX, scaleY);
     if (scale >= RS_MAXDOUBLE || scale <= 1.0e-10) {
-        setPaperSize(RS_Units::convert(g_paperSizeA4, RS2::Millimeter, getUnit()));
+        m_plotSettings->setPaperSize(RS_Units::convert(g_paperSizeA4, RS2::Millimeter, getUnit()));
         RS_DIALOGFACTORY->commandMessage(QObject::tr("Invalid printing scale %1. Cannot fit print preview to page").arg(scale));
         return false;
     }
-    setPaperScale(scale);
-    centerToPage();
+    m_plotSettings->setPaperScale(scale);
+    centerOnPage(*this, bounds);
     return true;
 }
 
-bool RS_Graphic::isBiggerThanPaper() {
-    RS_Vector ps = getPrintAreaSize();
-    RS_Vector s = getSize() * getPaperScale();
-    return !s.isInWindow(RS_Vector(0.0, 0.0), ps);
-}
-
-void RS_Graphic::addEntity(RS_Entity *entity) {
-    RS_EntityContainer::addEntity(entity);
-    if (entity->rtti() == RS2::EntityBlock ||
-        entity->rtti() == RS2::EntityContainer) {
-        auto *e = dynamic_cast<RS_EntityContainer *>(entity);
-        for (auto e1: *e) {
-            addEntity(e1);
-        }
-    }
-}
 
 /**
  * Dumps the entities to stdout.
  */
-std::ostream& operator << (std::ostream& os, RS_Graphic& g) {
+std::ostream& operator <<(std::ostream& os, RS_Graphic& g) {
     os << "--- Graphic: \n";
     os << "---" << *g.getLayerList() << "\n";
     os << "---" << *g.getBlockList() << "\n";
     os << "---" << (RS_Undo&)g << "\n";
-    os << "---" << (RS_EntityContainer&)g << "\n";
+    auto asContainer = static_cast<const RS_EntityContainer&>(g);
+    os << "---" << asContainer << "\n";
     return os;
+}
+
+LC_PlotSettings* RS_Graphic::getPlotSettings() const {
+    return m_plotSettings.get();
 }
 
 /**
@@ -784,55 +1041,22 @@ std::ostream& operator << (std::ostream& os, RS_Graphic& g) {
  * @return how many objects were removed
  */
 int RS_Graphic::clean() {
-    int how_many = 0;
+    int howMany = 0;
 
     forcedCalculateBorders();
 
-    for(RS_Entity *e: std::as_const(*this)) {
+    for (const RS_Entity* e : std::as_const(*this)) {
         if (e != nullptr) {
             if (!validRange(e->getMin(), e->getMax())) {
                 // fixme - sand - files restore, the issue with
                 // removeEntity(e);
-                how_many += 1;
+                howMany += 1;
             }
         }
     }
-    return how_many;
+    return howMany;
 }
 
-/**
- * Paper margins in graphic units
- */
-void RS_Graphic::setMarginsInUnits(double left, double top, double right, double bottom) {
-    RS2::Unit src = getUnit();
-    setMargins(RS_Units::convert(left, src, RS2::Millimeter),
-               RS_Units::convert(top, src, RS2::Millimeter),
-               RS_Units::convert(right, src, RS2::Millimeter),
-               RS_Units::convert(bottom, src, RS2::Millimeter));
-}
-
-double RS_Graphic::getMarginLeftInUnits() {
-    return RS_Units::convert(marginLeft, RS2::Millimeter, getUnit());
-}
-
-double RS_Graphic::getMarginTopInUnits() {
-    return RS_Units::convert(marginTop, RS2::Millimeter, getUnit());
-}
-
-double RS_Graphic::getMarginRightInUnits() {
-    return RS_Units::convert(marginRight, RS2::Millimeter, getUnit());
-}
-
-double RS_Graphic::getMarginBottomInUnits() {
-    return RS_Units::convert(marginBottom, RS2::Millimeter, getUnit());
-}
-
-void RS_Graphic::setPagesNum(int horiz, int vert) {
-    if (horiz > 0)
-        pagesNumH = horiz;
-    if (vert > 0)
-        pagesNumV = vert;
-}
 
 // ---- Paper-space layouts (PR 9) -----------------------------------------
 
@@ -900,7 +1124,7 @@ std::array<double, 4> RS_Graphic::activeLayoutMargins() const {
                     match->marginRight, match->marginBottom};
         }
     }
-    return {marginLeft, marginTop, marginRight, marginBottom};
+    return {m_plotSettings->getMarginLeftMm(), m_plotSettings->getMarginTopMm(), m_plotSettings->getMarginRightMm(), m_plotSettings->getMarginBottomMm()};
 }
 
 void RS_Graphic::setActiveLayoutMargins(double left, double top,
@@ -911,26 +1135,14 @@ void RS_Graphic::setActiveLayoutMargins(double left, double top,
     }
     // Fall through to document-singleton margins for DXF / no-layout
     // documents and for active handles that don't match a stored record.
-    setMargins(left, top, right, bottom);
+    m_plotSettings->setMarginsInMm(left, top, right, bottom);
 }
 
-void RS_Graphic::setPagesNum(const QString &horizXvert) {
-    if (horizXvert.contains('x')) {
-        bool ok1 = false;
-        bool ok2 = false;
-        int i = horizXvert.indexOf('x');
-        int h = (int)RS_Math::eval(horizXvert.left(i), &ok1);
-        int v = (int)RS_Math::eval(horizXvert.mid(i+1), &ok2);
-        if (ok1 && ok2)
-            setPagesNum(h, v);
-    }
-}
-
-QString RS_Graphic::formatAngle(double angle) const{
+QString RS_Graphic::formatAngle(const double angle) const{
     return RS_Units::formatAngle(angle, getAngleFormat(), getAnglePrecision());
 }
 
-QString RS_Graphic::formatLinear(double linear) const{
+QString RS_Graphic::formatLinear(const double linear) const {
     return RS_Units::formatLinear(linear, getUnit(), getLinearFormat(), getLinearPrecision(), false);
 }
 
@@ -938,98 +1150,127 @@ QString RS_Graphic::formatLinear(double linear) const{
   * @retval true The document has been modified since it was last saved.
   * @retval false The document has not been modified since it was last saved.
   */
-bool RS_Graphic::isModified() const{
-    return modified
-           || layerList.isModified()
-           || blockList.isModified()
-           || namedViewsList.isModified()
-           || ucsList.isModified()
-           || dimstyleList.isModified()
-        ;}
+bool RS_Graphic::isModified() const {
+    return m_modified || m_layerList.isModified() || m_blockList.isModified() || m_namedViewsList.isModified() || m_ucsList.isModified() ||
+        m_dimstyleList.isModified() || m_variableDict.isModified() || m_lineTypeList.isModified();
+}
 
 /**
  * Sets the documents modified status to 'm'.
  */
-void RS_Graphic::setModified(bool m) {
-    modified = m;
+void RS_Graphic::setModified(const bool m) {
+    m_modified = m;
     if (!m) {
-        layerList.setModified(m);
-        blockList.setModified(m);
-        namedViewsList.setModified(m);
-        ucsList.setModified(m);
-        dimstyleList.setModified(m);
+        m_layerList.setModified(m);
+        m_blockList.setModified(m);
+        m_namedViewsList.setModified(m);
+        m_ucsList.setModified(m);
+        m_dimstyleList.setModified(m);
+        m_variableDict.setModified(m);
+        m_lineTypeList.setModified(m);
     }
-    if (m_modificationListener != nullptr) {
-        m_modificationListener->graphicModified(this, m);
+
+    fireGraphicModified(m);
+}
+
+void RS_Graphic::fireGraphicModified(bool modified) const {
+    for (const auto listener: std::as_const(m_modificationListeners)) {
+        if (listener != nullptr) {
+            listener->graphicModified(this, modified);
+        }
     }
 }
 
-void RS_Graphic::markSaved(const QDateTime &lastSaveTime){
+void RS_Graphic::markSaved(const QDateTime& lastSaveTime) {
     setModified(false);
     setLastSaveTime(lastSaveTime);
 }
 
 RS2::FormatType RS_Graphic::getFormatType() const {
-    return formatType;
+    return m_formatType;
 }
 
-void RS_Graphic::setFormatType(RS2::FormatType formatType) {
-    RS_Graphic::formatType = formatType;
+void RS_Graphic::setFormatType(const RS2::FormatType formatType) {
+    m_formatType = formatType;
 }
 
-
-const QString &RS_Graphic::getAutosaveFilename() const {
-    return autosaveFilename;
+const QString& RS_Graphic::getAutosaveFilename() const {
+    return m_autosaveFilename;
 }
 
-void RS_Graphic::setAutosaveFileName(const QString &fileName) {
-    autosaveFilename = fileName;
+void RS_Graphic::setAutosaveFileName(const QString& fileName) {
+    m_autosaveFilename = fileName;
+    m_autosaveFingerprint.clear();
 }
 
-void RS_Graphic::fireUndoStateChanged(bool undoAvailable, bool redoAvailable) const{
-    if (m_modificationListener != nullptr) {
-        m_modificationListener->undoStateChanged(this, undoAvailable, redoAvailable);
+void RS_Graphic::recordAutosave() {
+    const QFileInfo info(m_autosaveFilename);
+    m_autosaveModified = info.lastModified();
+    m_autosaveSize = info.size();
+    m_autosaveFingerprint = lc::file::fingerprint(info);
+}
+
+bool RS_Graphic::hasCurrentAutosave() const {
+    if (m_autosaveFingerprint.isEmpty() || !m_autosaveModified.isValid()) {
+        return false;
     }
+    const QFileInfo info(m_autosaveFilename);
+    return info.lastModified() == m_autosaveModified && info.size() == m_autosaveSize &&
+           lc::file::fingerprint(info, m_autosaveFingerprint) == m_autosaveFingerprint;
 }
 
-
-LC_DimStyle* RS_Graphic::getDimStyleByName(const QString& name, RS2::EntityType dimType) const {
-    return dimstyleList.resolveByName(name, dimType);
+LC_DimStyle* RS_Graphic::getDimStyleByName(const QString& name, const RS2::EntityType dimType) const {
+    return m_dimstyleList.resolveByName(name, dimType);
 }
 
 LC_DimStyle* RS_Graphic::getFallBackDimStyleFromVars() const {
-    return dimstyleList.getFallbackDimStyleFromVars();
+    return m_dimstyleList.getFallbackDimStyleFromVars();
 }
 
-QString RS_Graphic::getDefaultDimStyleName() const{
+QString RS_Graphic::getDefaultDimStyleName() const {
     return getVariableString("$DIMSTYLE", "Standard");
 }
 
-void RS_Graphic::setDefaultDimStyleName(QString name) {
+void RS_Graphic::setDefaultDimStyleName(const QString& name) {
     addVariable("$DIMSTYLE", name, 2);
 }
 
-LC_DimStyle* RS_Graphic::getEffectiveDimStyle(const QString &styleName, RS2::EntityType dimType, LC_DimStyle* styleOverride) const{
-  auto globalDimStyle = getResolvedDimStyle(styleName, dimType);
-    LC_DimStyle* resolvedDimStyle = nullptr;
+LC_DimStyle* RS_Graphic::getEffectiveDimStyle(const QString& styleName, const RS2::EntityType dimType,
+                                              const LC_DimStyle* styleOverride) const {
+    LC_DimStyle* globalDimStyle = getResolvedDimStyle(styleName, dimType);
     if (styleOverride == nullptr) {
-        resolvedDimStyle = globalDimStyle;
+        return globalDimStyle;
     }
-    else {
-        // NOTE: If there is style override, the returned instance SHOULD BE DELETED by caller code!!!
-        // that's pretty ugly, yet avoid to eliminate additinal copy operation for most cases, as
-        // it's expected that style override is less commonly used feature comparing to just setting
-        // existing styles to the dimension entity
-        auto styleOverrideCopy = styleOverride->getCopy();
-        styleOverrideCopy->mergeWith(globalDimStyle, LC_DimStyle::ModificationAware::UNSET, LC_DimStyle::ModificationAware::UNSET);
-        resolvedDimStyle = styleOverrideCopy;
+    // NOTE: If there is style override, the returned instance SHOULD BE DELETED by caller code!!!
+    // that's pretty ugly, yet avoid to eliminate additional copy operation for most cases, as
+    // it's expected that style override is less commonly used feature comparing to just setting
+    // existing styles to the dimension entity
+    LC_DimStyle* styleOverrideCopy = styleOverride->getCopy();
+    if (globalDimStyle != nullptr) {
+        styleOverrideCopy->mergeWith(globalDimStyle, LC_DimStyle::ModificationAware::UNSET,
+                                     LC_DimStyle::ModificationAware::UNSET);
     }
-    return resolvedDimStyle;
+    return styleOverrideCopy;
 }
 
-LC_DimStyle* RS_Graphic::getResolvedDimStyle(const QString &dimStyleName, RS2::EntityType dimType) const {
+LC_DimStyle* RS_Graphic::getEffectiveDimStyleForEdit(const QString& styleName, const RS2::EntityType dimType,
+                                                     const LC_DimStyle* styleOverride) const {
+    LC_DimStyle* globalDimStyle = getResolvedDimStyle(styleName, dimType);
+    if (styleOverride == nullptr) {
+        return globalDimStyle != nullptr ? globalDimStyle->getCopy() : nullptr;
+    }
+    LC_DimStyle* styleOverrideCopy = styleOverride->getCopy();
+    if (globalDimStyle != nullptr) {
+        styleOverrideCopy->mergeWith(globalDimStyle, LC_DimStyle::ModificationAware::UNSET,
+                                     LC_DimStyle::ModificationAware::UNSET);
+    }
+    return styleOverrideCopy;
+}
+
+LC_DimStyle* RS_Graphic::getResolvedDimStyle(const QString& dimStyleName, const RS2::EntityType dimType) const {
     LC_DimStyle* result = nullptr;
-    if (dimStyleName != nullptr && !dimStyleName.isEmpty()) { // try to get style by explicit name, if any
+    if (dimStyleName != nullptr && !dimStyleName.isEmpty()) {
+        // try to get style by explicit name, if any
         result = getDimStyleByName(dimStyleName, dimType);
         if (result != nullptr) {
             return result;
@@ -1037,9 +1278,9 @@ LC_DimStyle* RS_Graphic::getResolvedDimStyle(const QString &dimStyleName, RS2::E
     }
 
     // try to find a style that is set as default
-    QString defaultStyleName = getDefaultDimStyleName();
+    const QString defaultStyleName = getDefaultDimStyleName();
     if (defaultStyleName != nullptr && !defaultStyleName.isEmpty()) {
-        result =  getDimStyleByName(defaultStyleName, dimType);
+        result = getDimStyleByName(defaultStyleName, dimType);
         if (result != nullptr) {
             return result;
         }
@@ -1048,10 +1289,10 @@ LC_DimStyle* RS_Graphic::getResolvedDimStyle(const QString &dimStyleName, RS2::E
     return getFallBackDimStyleFromVars();
 }
 
-void RS_Graphic::updateFallbackDimStyle(LC_DimStyle* style) {
-    if (style != nullptr) {
+void RS_Graphic::updateFallbackDimStyle(const LC_DimStyle* fromStyle) {
+    if (fromStyle != nullptr) {
         LC_DimStyle* fallBackStyle = getFallBackDimStyleFromVars();
-        style->copyTo(fallBackStyle);
+        fromStyle->copyTo(fallBackStyle);
 
         LC_DimStyleToVariablesMapper mapper;
         mapper.toDictionary(fallBackStyle, getVariableDictObjectRef());
@@ -1060,30 +1301,41 @@ void RS_Graphic::updateFallbackDimStyle(LC_DimStyle* style) {
 
 void RS_Graphic::replaceDimStylesList(const QString& defaultStyleName, const QList<LC_DimStyle*>& styles) {
     setDefaultDimStyleName(defaultStyleName);
-    dimstyleList.replaceStyles(styles);
+    m_dimstyleList.replaceStyles(styles);
     LC_DimArrowRegistry::insertStandardArrowBlocks(this, styles);
 }
 
 void RS_Graphic::prepareForSave() {
     // fixme - sand - check what if dimension
-    auto entities = lc::LC_ContainerTraverser{*this, RS2::ResolveNone}.entities();
-    for (const auto e: entities) {
-        if (e->isUndone()) {
+    const auto entities = lc::LC_ContainerTraverser{*this, RS2::ResolveNone}.entities();
+    QList<LC_DimStyle*> dimStyleOverrides;
+    QList<RS_Dimension*> dimsWithOverrides;
+    for (const auto e : entities) {
+        if (e->isDeleted()) {
             continue;
         }
-        QList<LC_DimStyle*> dimStyleOverrides;
-        RS2::EntityType rtti = e->rtti();
+        const RS2::EntityType rtti = e->rtti();
         if (RS2::isDimensionalEntity(rtti)) {
-             auto dim = dynamic_cast<RS_Dimension*>(e);
-             if (dim != nullptr) {
-                 LC_DimStyle* override = dim->getDimStyleOverride();
-                 if (override != nullptr) {
-                     dimStyleOverrides.append(override);
-                 }
-             }
+            const auto dim = dynamic_cast<RS_Dimension*>(e);
+            if (dim != nullptr) {
+                LC_DimStyle* override = dim->getDimStyleOverride();
+                if (override != nullptr) {
+                    dimStyleOverrides.append(override);
+                    dimsWithOverrides.append(dim);
+                }
+            }
         }
-        if (!dimStyleOverrides.isEmpty()) {
-            LC_DimArrowRegistry::insertStandardArrowBlocks(this, dimStyleOverrides);
+    }
+    if (!dimStyleOverrides.isEmpty()) {
+        LC_DimArrowRegistry::insertStandardArrowBlocks(this, dimStyleOverrides);
+        // An override's arrow can only become a real block reference once its
+        // block exists -- which the call above may have just made true for
+        // the first time. Recompute now so this save, not just the next
+        // reopen, draws it as an INSERT instead of falling back to a bare
+        // LC_DimArrow that the writer can only approximate (or not draw at
+        // all, for a kind with no export primitives of its own).
+        for (const auto dim : dimsWithOverrides) {
+            dim->update();
         }
     }
 }

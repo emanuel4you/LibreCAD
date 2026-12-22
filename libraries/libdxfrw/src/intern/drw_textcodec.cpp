@@ -1,6 +1,6 @@
 #include "drw_textcodec.h"
+#include <cstdio>
 #include <sstream>
-#include <iomanip>
 #include <algorithm>
 #include <cstring>
 #include "../drw_base.h"
@@ -19,6 +19,9 @@ DRW_TextCodec::DRW_TextCodec()
 DRW_TextCodec::~DRW_TextCodec() = default;
 
 void DRW_TextCodec::setVersion(DRW::Version v, bool dxfFormat){
+    sourceVersion = v;
+    m_sourceVersionSet = v != DRW::UNKNOWNV;
+    m_legacyDxfInputEligible = false;
     switch (v)
     {
         case DRW::UNKNOWNV:
@@ -38,7 +41,7 @@ void DRW_TextCodec::setVersion(DRW::Version v, bool dxfFormat){
         {
             version = DRW::AC1009;
             cp = "ANSI_1252";
-            setCodePage( cp, dxfFormat);
+            configureCodePage( cp, dxfFormat);
             break;
         }
 
@@ -50,7 +53,7 @@ void DRW_TextCodec::setVersion(DRW::Version v, bool dxfFormat){
             version = DRW::AC1015;
 //            if (cp.empty()) { //codepage not set, initialize ??
                 cp = "ANSI_1252";
-                setCodePage( cp, dxfFormat);
+                configureCodePage( cp, dxfFormat);
 //          }
             break;
         }
@@ -63,11 +66,11 @@ void DRW_TextCodec::setVersion(DRW::Version v, bool dxfFormat){
             version = DRW::AC1021;
             if (dxfFormat) {
                 cp = "UTF-8";
-                setCodePage(cp, dxfFormat);
+                configureCodePage(cp, dxfFormat);
             } else {
                 if (cp.empty() || cp == "ANSI_1252") {
                     cp = "UTF-16";
-                    setCodePage(cp, dxfFormat);
+                    configureCodePage(cp, dxfFormat);
                 }
             }
             break;
@@ -77,6 +80,9 @@ void DRW_TextCodec::setVersion(DRW::Version v, bool dxfFormat){
 
 void DRW_TextCodec::setVersion(const std::string &v, bool dxfFormat){
     version = DRW::UNKNOWNV;
+    sourceVersion = DRW::UNKNOWNV;
+    m_sourceVersionSet = false;
+    m_legacyDxfInputEligible = false;
     for (const auto& [verName, verId] : DRW::dwgVersionStrings)
     {
         if ( v == verName ) {
@@ -88,8 +94,29 @@ void DRW_TextCodec::setVersion(const std::string &v, bool dxfFormat){
 }
 
 void DRW_TextCodec::setCodePage(const std::string &c, bool dxfFormat){
+    configureCodePage(c, dxfFormat, true);
+}
+
+void DRW_TextCodec::configureCodePage(const std::string &c, bool dxfFormat,
+                                     bool explicitDeclaration){
     cp = correctCodePage(c);
+    // Only an explicit DXF declaration updates this gate. Internal default
+    // selection by setVersion() must not erase a preceding non-1252 choice.
+    if (dxfFormat && explicitDeclaration)
+        m_legacyDxfCodePageAllowed = cp == "ANSI_1252";
+    m_legacyDxfInputEligible = dxfFormat && m_sourceVersionSet
+        && sourceVersion >= DRW::AC1006 && sourceVersion <= DRW::AC1018
+        && cp == "ANSI_1252" && m_legacyDxfCodePageAllowed;
     conv.reset();
+    if (dxfFormat && m_sourceVersionSet && version == DRW::AC1021) {
+        // R2007+ DXF text is UTF-8 whatever $DWGCODEPAGE says (LibreCAD 2.2
+        // saves a drawing opened from a CP1250 file with ANSI_1250 above
+        // UTF-8 text); cp is kept so the header round-trips.
+        if (cp == "UTF-8")
+            cp = "ANSI_1252";
+        conv.reset( new DRW_Converter(nullptr, 0) );
+        return;
+    }
     if (cp == "ANSI_874")
         conv.reset( new DRW_ConvTable(DRW_Table874, CPLENGTHCOMMON) );
     else if (cp == "ANSI_932")
@@ -124,6 +151,12 @@ void DRW_TextCodec::setCodePage(const std::string &c, bool dxfFormat){
         conv.reset( new DRW_Converter(nullptr, 0) );
     } else if (cp == "UTF-16") {
         conv.reset( new DRW_ConvUTF16() );
+    } else if (dxfFormat && m_sourceVersionSet
+               && (version == DRW::AC1009 || version == DRW::AC1015)) {
+        // R12-R2004 DXF text is in the Windows codepage of the file, and
+        // ANSI_1252 is also what correctCodePage() makes of a name it does
+        // not know. A DXF that declares no version keeps its bytes.
+        conv.reset( new DRW_ConvTable(DRW_Table1252, CPLENGTHCOMMON) );
     } else if (dxfFormat) {
         conv.reset( new DRW_Converter(nullptr, 0) );
     } else {
@@ -132,11 +165,73 @@ void DRW_TextCodec::setCodePage(const std::string &c, bool dxfFormat){
 }
 
 std::string DRW_TextCodec::toUtf8(std::string_view s) {
+    if (m_dxfTextEncoding == DRW::DxfTextEncoding::LegacyLibreCadUtf8
+        && m_legacyDxfInputEligible) {
+        // The base converter keeps UTF-8 bytes while still interpreting DXF
+        // Unicode/MIF escapes. Leave conv alone: fromUtf8() must encode the
+        // declared output codepage, even on a codec used for recovery input.
+        DRW_Converter utf8(nullptr, 0);
+        return utf8.toUtf8(s);
+    }
     return conv->toUtf8(s);
 }
 
 std::string DRW_TextCodec::fromUtf8(std::string_view s) {
     return conv->fromUtf8(s);
+}
+
+std::string DRW_TextCodec::toUtf8Declared(std::string_view s) {
+    return conv->toUtf8(s);
+}
+
+std::string DRW_TextCodec::encodeDxfXDataString(std::string_view s) {
+    std::string result;
+    result.reserve(s.size());
+    for (const unsigned char c : s) {
+        if (c < 0x20 || c == '^') {
+            result.push_back('^');
+            result.push_back(c == '^' ? ' ' : static_cast<char>(c + 0x40));
+        } else {
+            result.push_back(static_cast<char>(c));
+        }
+    }
+    return result;
+}
+
+std::string DRW_TextCodec::decodeDxfXDataString(std::string_view s) {
+    std::string result;
+    result.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '^' && i + 1 < s.size()) {
+            const unsigned char next = static_cast<unsigned char>(s[i + 1]);
+            if (next == ' ' || (next >= 0x40 && next <= 0x5f)) {
+                result.push_back(next == ' ' ? '^' : static_cast<char>(next - 0x40));
+                ++i;
+                continue;
+            }
+        }
+        result.push_back(static_cast<char>(c));
+    }
+    return result;
+}
+
+std::string DRW_TextCodec::fromUtf8CP8(std::string_view s) {
+    return cp8Conv ? cp8Conv->fromUtf8(s) : std::string{s};
+}
+
+std::string DRW_TextCodec::fromUtf8TextArea(std::string_view s) {
+    return cp8Conv ? cp8Conv->fromUtf8(s) : fromUtf8(s);
+}
+
+std::string DRW_TextCodec::toUtf8CP8(std::string_view s) {
+    return cp8Conv ? cp8Conv->toUtf8(s) : std::string{s};
+}
+
+void DRW_TextCodec::setByteCodePage(const std::string &c) {
+    DRW_TextCodec byteCodec;
+    byteCodec.setCodePage(c, false);
+    cp8Conv = std::move(byteCodec.conv);
 }
 
 std::string DRW_Converter::toUtf8(std::string_view s) {
@@ -188,6 +283,10 @@ std::string DRW_ConvTable::fromUtf8(std::string_view s) {
             code = decodeNum(part1, &l);
             j = i+l;
             i = j - 1;
+            if (code < 0) { // not UTF-8 (a string the reader kept raw): keep the byte
+                result += static_cast<char>(c);
+                continue;
+            }
             notFound = true;
             for (int k=0; k<cpLength; k++){
                 if(table[k] == code) {
@@ -274,7 +373,12 @@ std::string DRW_Converter::encodeMifText(const std::string &tok){
     sd >> std::hex >> code;
     if (!sd) return std::string{};
 #endif
-    if (code <= 0) return std::string{};
+    // A MIF escape names a double-byte character, so the lead byte is
+    // code >> 8. Below 0x100 that lead is zero, which is not a DBCS lead at
+    // all: the pair {0x00, low} decoded straight through as a NUL, and a NUL
+    // in a layer name makes the DXF writers refuse the whole string. Reject
+    // it so the caller keeps the escape as literal text instead.
+    if (code < 0x100) return std::string{};
     DRW_TextCodec codec;
     codec.setVersion(DRW::AC1015, /*dxfFormat=*/false);
     codec.setCodePage(cpName, /*dxfFormat=*/false);
@@ -285,19 +389,30 @@ std::string DRW_Converter::encodeMifText(const std::string &tok){
 }
 
 std::string DRW_Converter::decodeText(int c){
-    std::string res = "\\U+";
-    std::string num;
-#if defined(__APPLE__)
-    std::string str(16, '\0');
-    snprintf (&(str[0]), 16, "%04X", c );
-    num = str;
-#else
-    std::stringstream ss;
-    ss << std::uppercase << std::setfill('0') << std::setw(4) << std::hex << c;
-    ss >> num;
-#endif
-    res += num;
-    return res;
+    // \U+ carries exactly four hex digits, so it cannot express a code point
+    // above the BMP. %04X is a minimum width, not a maximum, and the reader
+    // side reads a fixed four: emitting five digits made U+20021 come back as
+    // U+2002 followed by '1'. Fall back to the same '?' an unmappable
+    // double-byte sequence already produces.
+    if (c < 0 || c > 0xFFFF)
+        return "?";
+    // Format into a bounded buffer, not a sized std::string: such a string
+    // keeps its padding NULs, which the DXF writers reject and putCP8Text
+    // would embed in the file.
+    char digits[8];
+    std::snprintf(digits, sizeof digits, "%04X", c);
+    return std::string("\\U+") + digits;
+}
+
+std::string DRW_Converter::decodeTableValue(int v){
+    // Four big5-hkscs sequences stand for two code points rather than one
+    // (U+00CA/U+00EA followed by U+0304/U+030C). A table cell holds one int,
+    // so those cells carry the pair packed as (first << 16) | second. Every
+    // real code point is at most U+10FFFF, and the packed values start above
+    // 0x00CA0000, so the two cannot be confused.
+    if (v > 0x10FFFF)
+        return encodeNum(v >> 16) + encodeNum(v & 0xFFFF);
+    return encodeNum(v);
 }
 
 std::string DRW_Converter::encodeNum(int c){
@@ -324,36 +439,66 @@ std::string DRW_Converter::encodeNum(int c){
     return std::string(reinterpret_cast<char*>(ret));
 }
 
-/** 's' is a string with at least 4 bytes length
+int DRW_Converter::decodeNum(const std::string &s, int *b) {
+    return decodeUtf8Multibyte(s, b);
+}
+
+/** Decode the first multibyte sequence in 's', starting with a byte above 0x7F.
 ** returned 'b' is byte length of encoded char: 2,3 or 4
+** bytes that are not UTF-8 return -1, with 1 in 'b'
 **/
-int DRW_Converter::decodeNum(const std::string &s, int *b){
+int DRW_Converter::decodeUtf8Multibyte(std::string_view s, int *b) {
+    *b = 1;
+    if (s.empty())
+        return -1;
     int code= 0;
+    int length = 0;
     unsigned char c = s.at(0);
     if ( (c& 0xE0)  == 0xC0) { //2 bytes
-        code = ( c&0x1F)<<6;
-        code = (s.at(1) &0x3F) | code;
-        *b = 2;
+        code = c&0x1F;
+        length = 2;
     } else if ( (c& 0xF0)  == 0xE0) { //3 bytes
-        code = ( c&0x0F)<<12;
-        code = ((s.at(1) &0x3F)<<6) | code;
-        code = (s.at(2) &0x3F) | code;
-        *b = 3;
+        code = c&0x0F;
+        length = 3;
     } else if ( (c& 0xF8)  == 0xF0) { //4 bytes
-        code = ( c&0x07)<<18;
-        code = ((s.at(1) &0x3F)<<12) | code;
-        code = ((s.at(2) &0x3F)<<6) | code;
-        code = (s.at(3) &0x3F) | code;
-        *b = 4;
+        code = c&0x07;
+        length = 4;
+    } else {
+        return -1;
     }
+    if (s.length() < static_cast<std::size_t>(length))
+        return -1;
+    for (int k=1; k < length; k++) {
+        unsigned char t = s.at(k);
+        if ((t& 0xC0) != 0x80)
+            return -1;
+        code = (code<<6) | (t&0x3F);
+    }
+    // an overlong form, a surrogate and a value past U+10FFFF are not UTF-8
+    static const int minCode[] = {0, 0, 0x80, 0x800, 0x10000};
+    if (code < minCode[length] || code > 0x10FFFF
+        || (code >= 0xD800 && code <= 0xDFFF))
+        return -1;
 
+    *b = length;
     return code;
 }
 
 
+const std::unordered_map<int, int>& DRW_Converter::reverseIndex(
+        const int (*doubles)[2]) {
+    if (m_reverse.empty() && cpLength > 0 && doubles != nullptr) {
+        m_reverse.reserve(static_cast<std::size_t>(cpLength));
+        for (int k = 0; k < cpLength; ++k) {
+            m_reverse.emplace(doubles[k][1], doubles[k][0]);
+        }
+    }
+    return m_reverse;
+}
+
 std::string DRW_ConvDBCSTable::fromUtf8(std::string_view s) {
+    const auto& index = reverseIndex(doubleTable);
     std::string result;
-    bool notFound;
     int code;
 
     int j = 0;
@@ -366,21 +511,17 @@ std::string DRW_ConvDBCSTable::fromUtf8(std::string_view s) {
             code = decodeNum(part1, &l);
             j = i+l;
             i = j - 1;
-            notFound = true;
-                for (int k=0; k<cpLength; k++){
-                    if(doubleTable[k][1] == code) {
-                        int data = doubleTable[k][0];
-                        char d[3];
-                        d[0] = data >> 8;
-                        d[1] = data & 0xFF;
-                        d[2]= '\0';
-                        result += d; //translate from table
-                        notFound = false;
-                        break;
-                    }
-                }
-            if (notFound)
+            if (code < 0) { // not UTF-8 (a string the reader kept raw): keep the byte
+                result += static_cast<char>(c);
+                continue;
+            }
+            const auto it = index.find(code);
+            if (it != index.end()) {
+                result += static_cast<char>(it->second >> 8);
+                result += static_cast<char>(it->second & 0xFF);
+            } else {
                 result += decodeText(code);
+            }
         } //direct conversion
     }
     result += s.substr(j);
@@ -417,6 +558,11 @@ std::string DRW_ConvDBCSTable::toUtf8(std::string_view s) {
         } else if(c == 0x80 ){//1 byte table
             notFound = false;
             res += encodeNum(0x20AC);//euro sign
+        } else if (it + 1 == s.end()) {
+            // Trailing lead byte with no trail byte. Fixed-width DWG fields are
+            // NUL-padded and can cut a double-byte character in half, so this is
+            // reachable; fall through to the not-found replacement rather than
+            // stepping past the end.
         } else {//2 bytes
             ++it;
             int code = (c << 8) | static_cast<unsigned char >(*it);
@@ -424,7 +570,7 @@ std::string DRW_ConvDBCSTable::toUtf8(std::string_view s) {
             int end = leadTable[c-0x80];
             for (int k=sta; k<end; k++){
                 if(doubleTable[k][0] == code) {
-                    res += encodeNum(doubleTable[k][1]); //translate from table
+                    res += decodeTableValue(doubleTable[k][1]); //translate from table
                     notFound = false;
                     break;
                 }
@@ -442,6 +588,7 @@ DRW_Conv932Table::DRW_Conv932Table()
 }
 
 std::string DRW_Conv932Table::fromUtf8(std::string_view s) {
+    const auto& index = reverseIndex(DRW_DoubleTable932);
     std::string result;
     bool notFound;
     int code;
@@ -456,6 +603,10 @@ std::string DRW_Conv932Table::fromUtf8(std::string_view s) {
             code = decodeNum(part1, &l);
             j = i+l;
             i = j - 1;
+            if (code < 0) { // not UTF-8 (a string the reader kept raw): keep the byte
+                result += static_cast<char>(c);
+                continue;
+            }
             notFound = true;
             // 1 byte table
             if (code > 0xff60 && code < 0xFFA0) {
@@ -464,17 +615,11 @@ std::string DRW_Conv932Table::fromUtf8(std::string_view s) {
             }
             if (notFound && ( code<0xF8 || (code>0x390 && code<0x542) ||
                     (code>0x200F && code<0x9FA1) || code>0xF928 )) {
-                for (int k=0; k<cpLength; k++){
-                    if(DRW_DoubleTable932[k][1] == code) {
-                        int data = DRW_DoubleTable932[k][0];
-                        char d[3];
-                        d[0] = data >> 8;
-                        d[1] = data & 0xFF;
-                        d[2]= '\0';
-                        result += d; //translate from table
-                        notFound = false;
-                        break;
-                    }
+                const auto it = index.find(code);
+                if (it != index.end()) {
+                    result += static_cast<char>(it->second >> 8);
+                    result += static_cast<char>(it->second & 0xFF);
+                    notFound = false;
                 }
             }
             if (notFound)
@@ -515,6 +660,8 @@ std::string DRW_Conv932Table::toUtf8(std::string_view s) {
         } else if(c > 0xA0 && c < 0xE0 ){//1 byte table
             notFound = false;
             res += encodeNum(c + CPOFFSET932); //translate from table
+        } else if (it + 1 == s.end()) {
+            // Trailing lead byte with no trail byte; see DRW_ConvDBCSTable.
         } else {//2 bytes
             ++it;
             int code = (c << 8) | static_cast<unsigned char>(*it);

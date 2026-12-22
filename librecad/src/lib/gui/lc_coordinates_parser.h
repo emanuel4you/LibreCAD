@@ -32,14 +32,31 @@ class RS_GraphicView;
 
 class LC_CoordinatesParser{
 public:
-    LC_CoordinatesParser(RS_GraphicView* gview);
-    RS_CoordinateEvent parseCoordinate(const QString& inputStr, bool &stringContainsCoordinate);
+    /** What a typed coordinate says, before a view places it. */
+    struct Syntax {
+        enum Kind {None, Origin, RelativeZero, Cartesian, Polar};
+        enum Reference {Absolute, Relative, Wcs};
+        Kind kind = None;
+        Reference reference = Absolute;
+        // x and y, or the distance and the angle in degrees
+        double first = 0.;
+        double second = 0.;
+        // the values were read
+        bool valid = false;
+    };
+
+    explicit LC_CoordinatesParser(RS_GraphicView* gview);
+    RS_CoordinateEvent parseCoordinate(const QString& inputStr, bool &stringContainsCoordinate) const;
+    // the angle base (in radians) and direction are needed to read a bearing as a direction
+    static Syntax parseSyntax(const QString& input, double anglesBase = 0.0, bool anglesCounterClockwise = true);
+    /** Whether the input is a coordinate that can be read */
+    static bool isCoordinate(const QString& input);
 private:
     RS_GraphicView* m_graphicView;
-    RS_Vector toWCS(const RS_Vector& ucs);
-    RS_Vector toUCS(const RS_Vector& wcs);
-    double toAbsUCSAngle(double ucsBasisAngle);
-    double toWCSAngle(double ucsAngle);
+    RS_Vector toWCS(const RS_Vector& ucs) const;
+    RS_Vector toUCS(const RS_Vector& wcs) const;
+    double toAbsUCSAngle(double ucsBasisAngle) const;
+    double toWCSAngle(double ucsAngle) const;
 };
 
-#endif // LC_COORDINATESPARSER_H
+#endif

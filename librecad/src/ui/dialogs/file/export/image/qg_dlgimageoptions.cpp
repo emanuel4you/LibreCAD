@@ -21,6 +21,7 @@
  * *********************************************************************
  */
 #include "qg_dlgimageoptions.h"
+
 #include "rs_math.h"
 #include "rs_settings.h"
 
@@ -54,7 +55,8 @@ void QG_ImageOptionsDialog::init() {
     LC_GROUP_GUARD("Export");
     {
         if (LC_GET_BOOL("UseResolution", true)) {
-            cbResolution->setCurrentIndex(cbResolution->findText(QString("%1").arg(LC_GET_STR("Resolution", "1"))));
+            const QString resolution = LC_GET_STR("Resolution", "1");
+            cbResolution->setCurrentIndex(resolution == "auto" ? 0 : cbResolution->findText(resolution));
         } else {
             leWidth->setText(LC_GET_STR("Width", "640"));
             leHeight->setText(LC_GET_STR("Height", "480"));
@@ -98,7 +100,8 @@ void QG_ImageOptionsDialog::ok() {
     LC_GROUP_GUARD("Export");
     {
         LC_SET("UseResolution", m_useResolution);
-        LC_SET("Resolution", cbResolution->currentText());
+        const QString resolution = cbResolution->currentText();
+        LC_SET("Resolution", resolution == cbResolution->itemText(0) ? QStringLiteral("auto") : resolution);
         LC_SET("Width", leWidth->text());
         LC_SET("Height", leHeight->text());
         LC_SET("BorderLeftRight", leLeftRight->text());
@@ -110,7 +113,7 @@ void QG_ImageOptionsDialog::ok() {
     accept();
 }
 
-void QG_ImageOptionsDialog::sameBordersChanged() {
+void QG_ImageOptionsDialog::sameBordersChanged() const {
     if(cbSameBorders->isChecked()) {
         leTopBottom->setText(leLeftRight->text());
         leTopBottom->setDisabled(true);
@@ -120,7 +123,7 @@ void QG_ImageOptionsDialog::sameBordersChanged() {
     }
 }
 
-void QG_ImageOptionsDialog::borderChanged() {
+void QG_ImageOptionsDialog::borderChanged() const {
     if(cbSameBorders->isChecked()) {
         leTopBottom->setText(leLeftRight->text());
     }
@@ -130,7 +133,7 @@ void QG_ImageOptionsDialog::sizeChanged() {
     if (m_updateEnabled) {
         m_updateEnabled = false;
         m_useResolution = false;
-        cbResolution->setCurrentIndex(cbResolution->findText("auto"));
+        cbResolution->setCurrentIndex(0);
         m_updateEnabled = true;
     }
 }
@@ -143,8 +146,8 @@ void  QG_ImageOptionsDialog::resolutionChanged() {
         if (!ok) {
             res = 1.0;
         }
-        int w = RS_Math::round(res * m_graphicSize.x);
-        int h = RS_Math::round(res * m_graphicSize.y);
+        const int w = RS_Math::round(res * m_graphicSize.x);
+        const int h = RS_Math::round(res * m_graphicSize.y);
         m_useResolution = true;
         leWidth->setText(QString("%1").arg(w));
         leHeight->setText(QString("%1").arg(h));
@@ -152,20 +155,20 @@ void  QG_ImageOptionsDialog::resolutionChanged() {
     }
 }
 
-QSize QG_ImageOptionsDialog::getSize() {
+QSize QG_ImageOptionsDialog::getSize() const {
     return QSize(RS_Math::round(RS_Math::eval(leWidth->text())),
                     RS_Math::round(RS_Math::eval(leHeight->text())));
 }
 
-QSize QG_ImageOptionsDialog::getBorders() {
+QSize QG_ImageOptionsDialog::getBorders() const {
     return QSize(RS_Math::round(RS_Math::eval(leLeftRight->text())),
                    RS_Math::round(RS_Math::eval(leTopBottom->text())));
 }
 
-bool QG_ImageOptionsDialog::isBackgroundBlack() {
+bool QG_ImageOptionsDialog::isBackgroundBlack() const {
     return rbBlack->isChecked();
 }
 
-bool QG_ImageOptionsDialog::isBlackWhite() {
+bool QG_ImageOptionsDialog::isBlackWhite() const {
     return rbBlackWhite->isChecked();
 }

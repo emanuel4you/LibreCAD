@@ -24,9 +24,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #ifndef LC_SPLINEHELPER_H
 #define LC_SPLINEHELPER_H
 
-#include "rs_spline.h"
 #include <cstddef>
 #include <vector>
+
+#include "rs_spline.h"
 
 /**
  * @class LC_SplineHelper
@@ -79,7 +80,7 @@ convertClosedToOpenKnotVector(const std::vector<double> &closedKnotVector,
  *
  * @param openKnots Input open knot vector.
  * @param n Number of control points.
- * @param m Spline order (degree + 1).
+ * @param splineDegree Spline order (degree + 1).
  * @return Closed knot vector, or empty if period <= 0 or invalid sizes.
  */
 std::vector<double>
@@ -131,6 +132,21 @@ unclampKnotVector(const std::vector<double> &inputKnotVector,
 std::vector<double>
 clampKnotVector(const std::vector<double> &inputKnotVector,
                 size_t controlPointCount, size_t splineOrder);
+
+/**
+ * @brief Rewrite an open B-spline as a clamped one drawing the same curve.
+ *
+ * The spline has control points with weights and control points + degree + 1
+ * knots, and draws its curve over [knots[degree], knots[count]]. The ends of
+ * that range are inserted as knots (Boehm's algorithm, which keeps the curve)
+ * until each is a knot degree + 1 times, and the control points and knots
+ * outside it are dropped. clampKnotVector() replaces the end knots instead,
+ * which changes the curve of a spline that is not clamped.
+ *
+ * @param splineData Spline data to rewrite; made ClampedOpen.
+ * @return false, leaving @p splineData unchanged, if it is no such spline.
+ */
+bool clampPreservingShape(RS_SplineData &splineData);
 
        // ============================================================================
        // Spline Type Conversions
@@ -331,6 +347,6 @@ void ensureMonotonic(std::vector<double> &knots);
  */
 bool validate(const RS_SplineData &data);
 
-}; // namespace LC_SplineHelper
+} // namespace LC_SplineHelper
 
-#endif // LC_SPLINEHELPER_H
+#endif

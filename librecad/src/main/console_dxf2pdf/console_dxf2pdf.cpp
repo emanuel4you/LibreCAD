@@ -25,10 +25,14 @@
 
 #include <cstdlib>
 
-#include <QtCore>
-#include <QCoreApplication>
-#include <QApplication>
+#include "console_dxf2pdf.h"
 
+#include <QApplication>
+#include <QCoreApplication>
+#include <QtCore>
+
+#include "main.h"
+#include "pdf_print_loop.h"
 #include "rs_debug.h"
 #include "rs_fontlist.h"
 #include "rs_patternlist.h"
@@ -42,9 +46,9 @@
 #include "pdf_print_loop.h"
 
 
-static RS_Vector parsePageSizeArg(QString);
-static void parsePagesNumArg(QString, PdfPrintParams&);
-static void parseMarginsArg(QString, PdfPrintParams&);
+static bool parsePageSizeArg(const QString& arg, RS_Vector& pageSize);
+static bool parsePagesNumArg(const QString&, PdfPrintParams&);
+static bool parseMarginsArg(const QString&, PdfPrintParams&);
 
 namespace {
 
@@ -148,8 +152,9 @@ int runPdfCommand(int argc, char* argv[], const PdfCommandSpec& spec) {
 
     const QStringList args = parser.positionalArguments();
 
-    if (args.isEmpty())
+    if (args.isEmpty() || (args.size() == 1 && args[0] == "dxf2pdf")) {
         parser.showHelp(EXIT_FAILURE);
+    }
 
     PdfPrintParams params;
 
@@ -157,35 +162,78 @@ int runPdfCommand(int argc, char* argv[], const PdfCommandSpec& spec) {
     params.centerOnPage = parser.isSet(centerOpt);
     params.grayscale = parser.isSet(grayOpt);
     params.monochrome = parser.isSet(monoOpt);
-    params.pageSize = parsePageSizeArg(parser.value(pageSizeOpt));
 
-    bool resOk;
-    int res = parser.value(resOpt).toInt(&resOk);
-    if (resOk)
+    // An option value that cannot be read is refused rather than ignored: a
+    // silently dropped value prints the drawing at the wrong size or scale.
+    if (!parsePageSizeArg(parser.value(pageSizeOpt), params.pageSize)) {
+        qCritical("ERROR: invalid paper size '%s'; use WxH in mm, such as 210x297.",
+                  qPrintable(parser.value(pageSizeOpt)));
+        return EXIT_FAILURE;
+    }
+
+    if (parser.isSet(resOpt)) {
+        bool resOk = false;
+        const int res = parser.value(resOpt).toInt(&resOk);
+        if (!resOk || res <= 0) {
+            qCritical("ERROR: invalid resolution '%s'; use a positive number of DPI.",
+                      qPrintable(parser.value(resOpt)));
+            return EXIT_FAILURE;
+        }
         params.resolution = res;
+    }
 
-    bool scaleOk;
-    double scale = parser.value(scaleOpt).toDouble(&scaleOk);
-    if (scaleOk)
+    if (parser.isSet(scaleOpt)) {
+        bool scaleOk = false;
+        const double scale = parser.value(scaleOpt).toDouble(&scaleOk);
+        if (!scaleOk || scale <= 0.0) {
+            qCritical("ERROR: invalid scale '%s'; use a positive number, such as 0.01 for 1:100.",
+                      qPrintable(parser.value(scaleOpt)));
+            return EXIT_FAILURE;
+        }
         params.scale = scale;
+    }
 
-    parseMarginsArg(parser.value(marginsOpt), params);
-    parsePagesNumArg(parser.value(pagesNumOpt), params);
+    if (!parseMarginsArg(parser.value(marginsOpt), params)) {
+        qCritical("ERROR: invalid margins '%s'; use L,T,R,B in mm, such as 10,10,10,10.",
+                  qPrintable(parser.value(marginsOpt)));
+        return EXIT_FAILURE;
+    }
+
+    if (!parsePagesNumArg(parser.value(pagesNumOpt), params)) {
+        qCritical("ERROR: invalid number of pages '%s'; use HxV, such as 2x1.",
+                  qPrintable(parser.value(pagesNumOpt)));
+        return EXIT_FAILURE;
+    }
 
     params.outFile = parser.value(outFileOpt);
     params.outDir = parser.value(outDirOpt);
 
-    params.inputFiles = LC_Console::collectInputFiles(args, spec.acceptedExts);
+    QStringList skippedArgs;
+    params.inputFiles = LC_Console::collectInputFiles(args, spec.acceptedExts, &skippedArgs);
 
     if (params.inputFiles.isEmpty()) {
         qCritical("ERROR: no %s files found in arguments.",
                   qPrintable(LC_Console::extensionDescription(spec.acceptedExts)));
         return EXIT_FAILURE;
     }
+    for (const QString& skipped : skippedArgs) {
+        qWarning("WARNING: '%s' is not a %s file and was skipped.", qPrintable(skipped),
+                 qPrintable(LC_Console::extensionDescription(spec.acceptedExts)));
+    }
 
     if (LC_Console::containsDwgInput(params.inputFiles) &&
         !LC_Console::dwgSupportAvailable()) {
         qCritical("ERROR: DWG input requires a build with DWGSUPPORT enabled.");
+        return EXIT_FAILURE;
+    }
+
+    // -o names the single PDF every input is printed into, so it is allowed
+    // with several inputs, but not together with an output directory.
+    QString outputOptionsError;
+    if (!LC_Console::validateOutputOptions(params.inputFiles.size(), params.outFile,
+                                           params.outDir, true, false,
+                                           &outputOptionsError)) {
+        qCritical("ERROR: %s", qPrintable(outputOptionsError));
         return EXIT_FAILURE;
     }
 
@@ -195,10 +243,24 @@ int runPdfCommand(int argc, char* argv[], const PdfCommandSpec& spec) {
         return EXIT_FAILURE;
     }
 
+    QStringList outputFiles;
+    if (params.outFile.isEmpty()) {
+        for (const QString& inputFile : params.inputFiles)
+            outputFiles.append(LC_Console::defaultOutputPath(inputFile, "pdf", params.outDir));
+    } else {
+        outputFiles.append(params.outFile);
+    }
+
+    QString outputTargetsError;
+    if (!LC_Console::validateOutputTargets(params.inputFiles, outputFiles, &outputTargetsError)) {
+        qCritical("ERROR: %s", qPrintable(outputTargetsError));
+        return EXIT_FAILURE;
+    }
+
     RS_FONTLIST->init();
     RS_PATTERNLIST->init();
 
-    PdfPrintLoop *loop = new PdfPrintLoop(params, &app);
+    auto *loop = new PdfPrintLoop(params, &app);
 
     QObject::connect(loop, &PdfPrintLoop::finished, &app,
                      [&app](int exitCode) { app.exit(exitCode); });
@@ -230,69 +292,58 @@ int console_dwg2pdf(int argc, char* argv[])
 }
 
 
-static RS_Vector parsePageSizeArg(QString arg)
-{
-    RS_Vector v(0.0, 0.0);
+static bool parsePageSizeArg(const QString& arg, RS_Vector& pageSize){
+    pageSize = RS_Vector(0.0, 0.0);
 
-    if (arg.isEmpty())
-        return v;
-
-    QRegularExpression re("^(?<width>\\d+)[x|X]{1}(?<height>\\d+)$");
-    QRegularExpressionMatch match = re.match(arg);
-
-    if (match.hasMatch()) {
-        QString width = match.captured("width");
-        QString height = match.captured("height");
-        v.x = width.toDouble();
-        v.y = height.toDouble();
-    } else {
-        qDebug() << "WARNING: Ignoring bad page size:" << arg;
+    if (arg.isEmpty()) {
+        return true;
     }
 
-    return v;
-}
-
-
-static void parsePagesNumArg(QString arg, PdfPrintParams& params)
-{
-    if (arg.isEmpty())
-        return;
-
-    QRegularExpression re("^(?<horiz>\\d+)[x|X](?<vert>\\d+)$");
-    QRegularExpressionMatch match = re.match(arg);
-
-    if (match.hasMatch()) {
-        QString h = match.captured("horiz");
-        QString v = match.captured("vert");
-        params.pagesH = h.toInt();
-        params.pagesV = v.toInt();
-    } else {
-        qDebug() << "WARNING: Ignoring bad number of pages:" << arg;
+    const QRegularExpression re("^(?<width>\\d+)[xX](?<height>\\d+)$");
+    const QRegularExpressionMatch match = re.match(arg);
+    if (!match.hasMatch()) {
+        return false;
     }
+
+    pageSize.x = match.captured("width").toDouble();
+    pageSize.y = match.captured("height").toDouble();
+    return pageSize.x > 0.0 && pageSize.y > 0.0;
 }
 
+static bool parsePagesNumArg(const QString& arg, PdfPrintParams& params){
+    if (arg.isEmpty()) {
+        return true;
+    }
 
-static void parseMarginsArg(QString arg, PdfPrintParams& params)
-{
-    if (arg.isEmpty())
-        return;
+    const QRegularExpression re("^(?<horiz>\\d+)[xX](?<vert>\\d+)$");
+    const QRegularExpressionMatch match = re.match(arg);
+    if (!match.hasMatch()) {
+        return false;
+    }
 
-    QRegularExpression re("^(?<left>\\d+(?:\\.\\d+)?),"
+    params.pagesH = match.captured("horiz").toInt();
+    params.pagesV = match.captured("vert").toInt();
+    return params.pagesH > 0 && params.pagesV > 0;
+}
+
+static bool parseMarginsArg(const QString& arg, PdfPrintParams& params){
+    if (arg.isEmpty()) {
+        return true;
+    }
+
+    const QRegularExpression re("^(?<left>\\d+(?:\\.\\d+)?),"
                           "(?<top>\\d+(?:\\.\\d+)?),"
                           "(?<right>\\d+(?:\\.\\d+)?),"
                           "(?<bottom>\\d+(?:\\.\\d+)?)$");
-    QRegularExpressionMatch match = re.match(arg);
+    const QRegularExpressionMatch match = re.match(arg);
 
-    if (match.hasMatch()) {
-        QString left = match.captured("left");
-        QString top = match.captured("top");
-        QString right = match.captured("right");
-        QString bottom = match.captured("bottom");
-        params.margins.left = left.toDouble();
-        params.margins.top = top.toDouble();
-        params.margins.right = right.toDouble();
-        params.margins.bottom = bottom.toDouble();
-    } else {
-        qDebug() << "WARNING: Ignoring bad paper margins:" << arg;
+    if (!match.hasMatch()) {
+        return false;
     }
+
+    params.margins.left = match.captured("left").toDouble();
+    params.margins.top = match.captured("top").toDouble();
+    params.margins.right = match.captured("right").toDouble();
+    params.margins.bottom = match.captured("bottom").toDouble();
+    return true;
 }

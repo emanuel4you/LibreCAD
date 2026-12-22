@@ -29,6 +29,7 @@
 #ifndef RS_COMMANDS_H
 #define RS_COMMANDS_H
 
+#include <QStringList>
 #include <map>
 
 #include "rs.h"
@@ -54,14 +55,21 @@ public:
      */
     static RS_Commands* instance();
 
+    void reloadTranslations();
+    bool isCloseCommand(const QString& input) const;
     QStringList complete(const QString& cmd) const;
-    // The case sensitive version
+    // The case-sensitive version
     RS2::ActionType commandToAction(const QString& cmd) const;
-    // The case insensitive version
+    // The case-insensitive version
     RS2::ActionType cmdToAction(const QString& cmd, bool verbose = true) const;
     RS2::ActionType keycodeToAction(const QString& code) const;
 
     static QString command(const QString& cmd);
+    static QString localizedCommand(const char* source, const char* disambiguation = nullptr,
+                                    const char* context = "QObject");
+    static bool matchesLocalizedCommand(const QString& command, const char* source,
+                                        const char* disambiguation = nullptr,
+                                        const char* context = "QObject");
 
     static bool checkCommand(const QString& cmd, const QString& str,
                              RS2::ActionType action=RS2::ActionNone);
@@ -70,6 +78,11 @@ public:
 
     static QString getAliasFile();
     void updateAlias();
+
+    QString getCommandForAction(RS2::ActionType action) const {
+        const auto it = m_actionToCommand.find(action);
+        return it != m_actionToCommand.end() ? it->second : QString{};
+    }
 
     ~RS_Commands()=delete;
     RS_Commands(const RS_Commands &) = delete;
@@ -84,6 +97,7 @@ private:
 
     std::map<QString, RS2::ActionType> m_mainCommands;
     std::map<QString, RS2::ActionType> m_shortCommands;
+    std::map<QString, RS2::ActionType> m_aliasOverrides;
     // from action to commands
     std::map<RS2::ActionType, QString> m_actionToCommand;
     // key=english command , value = translated

@@ -28,12 +28,14 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 #include "console_command_utils.h"
 #include "console_dxf2dwg.h"
 #include "main.h"
 #include "rs.h"
 #include "rs_debug.h"
+#include "rs_filterdxfrw.h"
 #include "rs_fileio.h"
 #include "rs_fontlist.h"
 #include "rs_graphic.h"
@@ -50,53 +52,18 @@ RS2::FormatType parseDxfVersion(const QString& ver) {
     if (v == "2000") return RS2::FormatDXFRW2000;
     if (v == "2004") return RS2::FormatDXFRW2004;
     if (v == "2007") return RS2::FormatDXFRW;
+    if (v == "2010") return RS2::FormatDXFRW2010;
+    if (v == "2013") return RS2::FormatDXFRW2013;
     if (v == "2018") return RS2::FormatDXFRW2018;
     return RS2::FormatUnknown;
 }
 
-#ifdef DWGSUPPORT
-RS2::FormatType parseDwgVersion(const QString& ver) {
-    QString v = ver.toLower().remove('r');
-    if (v == "2000") return RS2::FormatDWG;
-    if (v == "2004") return RS2::FormatDWG2004;
-    if (v == "2010") return RS2::FormatDWG2010;
-    if (v == "2013") return RS2::FormatDWG2013;
-    if (v == "2018") return RS2::FormatDWG2018;
-    return RS2::FormatUnknown;
-}
-#endif
-
 bool convertFile(const QString& inputFile, const QString& outputFile, RS2::FormatType outFmt) {
-    // Fix 7: check existence before hitting the parser with a cryptic error
-    if (!QFileInfo::exists(inputFile)) {
-        qCritical("ERROR: input file does not exist: '%s'", qPrintable(inputFile));
-        return false;
-    }
-
-    RS_Graphic graphic;
-    graphic.newDoc();
-
-    // Fix 3: pass callback so partial/full failures print to stderr, no dialog
-    bool imported = RS_FileIO::instance()->fileImport(
-        graphic, inputFile, RS2::FormatUnknown,
-        [&](bool partial, const QString& errMsg) -> bool {
-            if (partial) {
-                qWarning("WARNING: partial import of '%s': %s",
-                         qPrintable(inputFile), qPrintable(errMsg));
-                return true;
-            }
-            qCritical("ERROR: import failed for '%s': %s",
-                      qPrintable(inputFile), qPrintable(errMsg));
-            return false;
-        });
-
-    if (!imported)
+    auto graphic = LC_Console::importGraphic(inputFile);
+    if (!graphic)
         return false;
 
-    // Fix 2: finalise dimension styles before export
-    graphic.onLoadingCompleted();
-
-    if (!RS_FileIO::instance()->fileExport(graphic, outputFile, outFmt)) {
+    if (!RS_FileIO::instance()->fileExport(*graphic, outputFile, outFmt)) {
         qCritical("ERROR: failed to export '%s'", qPrintable(outputFile));
         return false;
     }
@@ -106,6 +73,8 @@ bool convertFile(const QString& inputFile, const QString& outputFile, RS2::Forma
         qInfo("%s -> %s OK (DWG R2000 / AC1015)", qPrintable(inputFile), qPrintable(outputFile));
     else if (outFmt == RS2::FormatDWG2004)
         qInfo("%s -> %s OK (DWG R2004 / AC1018)", qPrintable(inputFile), qPrintable(outputFile));
+    else if (outFmt == RS2::FormatDWG2007)
+        qInfo("%s -> %s OK (DWG R2007 / AC1021)", qPrintable(inputFile), qPrintable(outputFile));
     else if (outFmt == RS2::FormatDWG2010)
         qInfo("%s -> %s OK (DWG R2010 / AC1024)", qPrintable(inputFile), qPrintable(outputFile));
     else if (outFmt == RS2::FormatDWG2013)
@@ -118,6 +87,79 @@ bool convertFile(const QString& inputFile, const QString& outputFile, RS2::Forma
 
     return true;
 }
+
+#ifdef DWGSUPPORT
+RS2::FormatType formatForDwgVersion(DRW::Version version) {
+    switch (version) {
+    case DRW::AC1015: return RS2::FormatDWG;
+    case DRW::AC1018: return RS2::FormatDWG2004;
+    case DRW::AC1021: return RS2::FormatDWG2007;
+    case DRW::AC1024: return RS2::FormatDWG2010;
+    case DRW::AC1027: return RS2::FormatDWG2013;
+    case DRW::AC1032: return RS2::FormatDWG2018;
+    default: return RS2::FormatUnknown;
+    }
+}
+
+int runDwgAdmissionReport(int argc, char** argv) {
+    RS_DEBUG->setLevel(RS_Debug::D_NOTHING);
+    const LC_Console::CommandContext context =
+        LC_Console::contextForCommand(argc, argv, "dwg-admission-report");
+    LC_Console::NormalizedArgv normalizedArgs(argc, argv, context);
+    int normalizedArgc = normalizedArgs.argc();
+    char** normalizedArgv = normalizedArgs.argv();
+    QCoreApplication app(normalizedArgc, normalizedArgv);
+    QCoreApplication::setOrganizationName("LibreCAD");
+    QCoreApplication::setApplicationName("LibreCAD");
+    QCoreApplication::setApplicationVersion(XSTR(LC_VERSION));
+    RS_Settings::init(app.organizationName(), app.applicationName());
+    RS_SYSTEM->init(app.applicationName(), app.applicationVersion(),
+                    XSTR(QC_APPDIR), normalizedArgv[0]);
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        "Inspect the DWG export-admission decision for one explicit DWG path.");
+    parser.addHelpOption();
+    parser.addPositionalArgument("dwg_file", "Input DWG file.");
+    parser.process(app);
+    const QStringList inputs = parser.positionalArguments();
+    if (inputs.size() != 1) {
+        qCritical("ERROR: dwg-admission-report requires exactly one DWG file.");
+        return EXIT_FAILURE;
+    }
+    const QString input = inputs.front();
+    if (QFileInfo(input).suffix().compare("dwg", Qt::CaseInsensitive) != 0
+        || !QFileInfo(input).isFile()) {
+        qCritical("ERROR: input must name an existing .dwg file.");
+        return EXIT_FAILURE;
+    }
+
+    RS_FONTLIST->init();
+    RS_PATTERNLIST->init();
+    auto graphic = LC_Console::importGraphic(input, RS2::FormatDWG);
+    if (!graphic) {
+        return EXIT_FAILURE;
+    }
+    const RS2::FormatType target = formatForDwgVersion(
+        graphic->dwgAdvancedMetadata().sourceDwgVersion());
+    if (target == RS2::FormatUnknown) {
+        qCritical("ERROR: imported DWG version has no LibreCAD DWG export target.");
+        return EXIT_FAILURE;
+    }
+
+    QTemporaryDir temporaryDirectory;
+    if (!temporaryDirectory.isValid()) {
+        qCritical("ERROR: unable to create temporary DWG report directory.");
+        return EXIT_FAILURE;
+    }
+    RS_FilterDXFRW filter;
+    const bool published = filter.fileExport(
+        *graphic, temporaryDirectory.filePath("admission-check.dwg"), target);
+    qInfo().noquote() << filter.dwgExportAdmissionReport();
+    qInfo("publish=%s", published ? "success" : "refused");
+    return published ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+#endif
 
 int runConversion(int argc, char** argv,
                   const QString& commandName,
@@ -174,13 +216,13 @@ int runConversion(int argc, char** argv,
     parser.addOption(outDirOpt);
 
     QCommandLineOption versionOpt(QStringList() << "V" << "dxf-version",
-        QObject::tr("DXF output version: r12, r14, r2000, r2004, r2007 (default), r2018."), "version");
+        QObject::tr("DXF output version: r12, r14, r2000, r2004, r2007 (default), r2010, r2013, r2018."), "version");
     if (allowVersionOption)
         parser.addOption(versionOpt);
 
 #ifdef DWGSUPPORT
     QCommandLineOption dwgVersionOpt(QStringList() << "V" << "dwg-version",
-        QObject::tr("DWG output version: r2000 (default), r2004, r2010, r2013, r2018."), "version");
+        QObject::tr("DWG output version: r2000 (default), r2004, r2007, r2010, r2013, r2018."), "version");
     if (outputExt == "dwg")
         parser.addOption(dwgVersionOpt);
 #endif
@@ -204,9 +246,9 @@ int runConversion(int argc, char** argv,
     }
 #ifdef DWGSUPPORT
     if (outputExt == "dwg" && parser.isSet(dwgVersionOpt)) {
-        outFmt = parseDwgVersion(parser.value(dwgVersionOpt));
+        outFmt = LC_Console::dwgFormatForVersion(parser.value(dwgVersionOpt));
         if (outFmt == RS2::FormatUnknown) {
-            qCritical("ERROR: unknown DWG version '%s'; use r2000, r2004, r2010, r2013, or r2018.",
+            qCritical("ERROR: unknown DWG version '%s'; use r2000, r2004, r2007, r2010, r2013, or r2018.",
                       qPrintable(parser.value(dwgVersionOpt)));
             return EXIT_FAILURE;
         }
@@ -217,13 +259,18 @@ int runConversion(int argc, char** argv,
     QString outFile = parser.value(outFileOpt);
     QString outDir  = parser.value(outDirOpt);
 
+    QStringList skippedArgs;
     const QStringList inputFiles =
-        LC_Console::collectInputFiles(args, LC_Console::acceptedExtensions(inputExt));
+        LC_Console::collectInputFiles(args, LC_Console::acceptedExtensions(inputExt), &skippedArgs);
 
     // Fix 8: clear diagnostic instead of dumping the full help page
     if (inputFiles.isEmpty()) {
         qCritical("ERROR: no .%s files found in arguments.", qPrintable(inputExt));
         return EXIT_FAILURE;
+    }
+    for (const QString& skipped : skippedArgs) {
+        qWarning("WARNING: '%s' is not a .%s file and was skipped.", qPrintable(skipped),
+                 qPrintable(inputExt));
     }
 
     if (inputExt == "dwg" && !LC_Console::dwgSupportAvailable()) {
@@ -258,16 +305,22 @@ int runConversion(int argc, char** argv,
         return EXIT_FAILURE;
     }
 
-    int failed = 0;
+    QStringList outputFiles;
     for (const auto& inputFile : inputFiles) {
-        QString outputFile;
-        if (!outFile.isEmpty()) {
-            outputFile = outFile;
-        } else {
-            outputFile = LC_Console::defaultOutputPath(inputFile, outputExt, outDir);
-        }
+        outputFiles.append(outFile.isEmpty()
+            ? LC_Console::defaultOutputPath(inputFile, outputExt, outDir)
+            : outFile);
+    }
 
-        if (!convertFile(inputFile, outputFile, outFmt))
+    QString outputTargetsError;
+    if (!LC_Console::validateOutputTargets(inputFiles, outputFiles, &outputTargetsError)) {
+        qCritical("ERROR: %s", qPrintable(outputTargetsError));
+        return EXIT_FAILURE;
+    }
+
+    int failed = 0;
+    for (int i = 0; i < inputFiles.size(); ++i) {
+        if (!convertFile(inputFiles.at(i), outputFiles.at(i), outFmt))
             ++failed;
     }
 
@@ -299,5 +352,16 @@ int consoleDwg2dxf(int argc, char** argv) {
                          "dwg2dxf", "dwg", "dxf",
                          RS2::FormatDXFRW,
                          true);
+#endif
+}
+
+int consoleDwgAdmissionReport(int argc, char** argv) {
+#ifdef DWGSUPPORT
+    return runDwgAdmissionReport(argc, argv);
+#else
+    (void)argc;
+    (void)argv;
+    qCritical("ERROR: DWG input requires a build with DWGSUPPORT enabled.");
+    return EXIT_FAILURE;
 #endif
 }

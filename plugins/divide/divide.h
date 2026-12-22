@@ -34,9 +34,7 @@ public slots:
     void gotReturnedDataSlot( QString );
 
 private:
-    QString getStrData( Plug_Entity *ent );
-    double polylineRadius( const Plug_VertexData& ptA,
-                           const Plug_VertexData& ptB );
+    QString entityName( int entityType ) const;
     Document_Interface *d;
     QString returnedData;
     double findHypLength( double, double, double, double );
@@ -44,8 +42,8 @@ private:
     QPoint findWindowCentre();
     QPointF findStartX( double, double, QPointF );
     void drawTick( QPointF, double, double );
-    void segmentLine( QPointF, QPointF, QPointF, QString, int, int );
-    void segment( QPointF *, double, double, double, QString);
+    void segmentLine( QPointF, QPointF, QPointF, QString, int, int ) const;
+    void segment( QPointF *, double, double, double, QString) const;
 };
 
-#endif //end DIVIDE_H
+#endif

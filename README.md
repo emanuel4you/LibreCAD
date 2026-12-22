@@ -27,35 +27,97 @@ The 2.0 branch will be the last to support the QCAD toolbar.
 
 (https://travis-ci.org/LibreCAD/LibreCAD.svg?branch=2.0)](https://travis-ci.org/LibreCAD/LibreCAD) 
 
-## DXF Converter
+## Command-Line Converters
 
-LibreCAD can be used as DXF to a PDF, PNG, or SVG converter. For example, to convert a `foo.dxf` to `foo.pdf`, `foo.png`, or `foo.svg`:
+Run `librecad <command> [options] <input files>` to convert drawings without
+opening the editor:
+
+| DXF input | DWG input | Output |
+| --- | --- | --- |
+| `dxf2pdf` | `dwg2pdf` | PDF document |
+| `dxf2png` | `dwg2png` | PNG raster image |
+| `dxf2svg` | `dwg2svg` | SVG vector image |
+| `dxf2dwg` | `dwg2dxf` | DWG or DXF drawing, respectively |
+
+DWG input and output require a build with `DWGSUPPORT` enabled.
+By default, each output is saved beside its input with the same base name and
+the new extension. Use `-t <directory>` to choose an output directory, or
+`-o <file>` to name the output file; these options cannot be combined.
+`-o` requires a single input, except for PDF conversion, where multiple inputs
+are combined into one PDF.
+
+Format-specific options include:
+
+- PDF: `-a` fits and centers the drawing on the page; `-p <WxH>` sets paper size
+  in millimeters; `-r <DPI>` sets print resolution.
+- PNG: `-r <WxH>` sets image dimensions in pixels.
+- DWG output: `-V <version>` selects `r2000` (default), `r2004`, `r2007`, `r2010`,
+  `r2013`, or `r2018`.
+- DXF output: `-V <version>` selects `r12`, `r14`, `r2000`, `r2004`, `r2007`
+  (default), `r2010`, `r2013`, or `r2018`.
+
+For example, convert a DWG drawing to a DXF R2018 file:
 
 ```bash
-$ librecad dxf2pdf foo.dxf
-$ librecad dxf2png foo.dxf
-$ librecad dxf2svg foo.dxf
+librecad dwg2dxf -V r2018 -o drawing.dxf drawing.dwg
 ```
+
+Convert a DXF drawing to a PDF, fitted and centered on the page:
+
+```bash
+librecad dxf2pdf -a -o drawing.pdf drawing.dxf
+```
+
+Use `librecad <command> -h` for the full list of options. On systems without a
+display, set `QT_QPA_PLATFORM=offscreen` for PDF, PNG, and SVG conversion.
+
+On Windows, `LibreCAD.exe` is a GUI program: at an interactive cmd or
+PowerShell prompt, and in PowerShell scripts, the prompt returns before the
+conversion ends and no exit code is set, while cmd batch files wait for it. To
+wait and get the exit code, use `start /wait "" LibreCAD.exe dxf2pdf ...` in
+cmd (it sets `%ERRORLEVEL%`), or `Start-Process` with `-Wait -PassThru` in
+PowerShell.
 
 ## Releases and Milestones
 
 ### Quick Downloads
 - [Latest stable release](https://github.com/LibreCAD/LibreCAD/releases/latest)
 - [Latest build from stable branch 2.2.1](https://github.com/LibreCAD/LibreCAD/releases/tag/2.2.1-latest)
-- [Latest build from master](https://github.com/LibreCAD/LibreCAD/releases/tag/2.2.2_alpha-latest)
+- [Latest build from master](https://github.com/LibreCAD/LibreCAD/releases/tag/continuous)
 
 ### Releases
 - [Releases and Prereleases](https://github.com/LibreCAD/LibreCAD/releases)
 
-For macOS arm64 builds, the app is __NOT__ signed. To workaround the "damaged" error ([#2162](https://github.com/LibreCAD/LibreCAD/issues/2162)):
+The macOS build is a universal (Apple Silicon + Intel) app. CI verifies the app's
+ad-hoc code signature both before packaging and from the mounted DMG, and release
+assets include a `.sha256` file that can be checked with:
 ```bash
-xattr -rc LibreCAD.app
-sudo codesign --force --deep --sign - LibreCAD.app
+shasum -a 256 -c LibreCAD-*.dmg.sha256
 ```
+
+Ad-hoc signing does not provide an Apple Developer ID or notarization, so macOS
+blocks the first launch with "Apple could not verify LibreCAD is free of malware".
+Drag LibreCAD to Applications, open it once and dismiss that dialog, then open
+System Settings &rarr; Privacy &amp; Security, scroll to the Security section and
+click "Open Anyway" next to LibreCAD. On macOS 14 and earlier, right-click &rarr;
+Open on the app is enough. If macOS still refuses, clear the download quarantine
+attribute only ([#2162](https://github.com/LibreCAD/LibreCAD/issues/2162)):
+```bash
+xattr -dr com.apple.quarantine /Applications/LibreCAD.app
+```
+
+A different message, "LibreCAD is damaged and can't be opened", means the app's
+code signature is invalid. The v2.2.1.5 Apple Silicon build had that problem
+([#2574](https://github.com/LibreCAD/LibreCAD/issues/2574)); later builds from
+both branches are signed correctly.
 
 
 ## Built with libdxfrw
 [`libdxfrw`](https://github.com/LibreCAD/libdxfrw) is an associated project that allows LibreCAD to read DXF and DWG files.
+
+
+## ESRI Shapefile (.shp) Import
+LibreCAD can natively import ESRI Shapefiles (`.shp`/`.shx`/`.dbf`), built with [`shapelib`](https://shapelib.maptools.org/). Points, polylines/arcs, and polygons are imported as native entities (Z preserved), with DBF-driven layers and per-entity styling (color, linetype, width) where the corresponding fields are present. Import is read-only; there is no Shapefile export.
 
 
 ## Requests and Bug Reports
@@ -84,6 +146,26 @@ sudo codesign --force --deep --sign - LibreCAD.app
 - [Boost](https://www.boost.org/) 1.55.0+
 
 More information: [Build from source](https://github.com/LibreCAD/LibreCAD/wiki/Build-from-source)
+
+### Plugin Installation
+
+CMake accepts `-DLIBRECAD_PLUGIN_INSTALL_DIR=lib/librecad/plugins` to override
+the plugin installation directory. Relative destinations use `CMAKE_INSTALL_PREFIX`;
+absolute destinations are also accepted. The resulting absolute path is compiled
+into LibreCAD and added to the runtime plugin search locations, so plugins are
+found there in addition to the default locations. macOS packaging expects
+plugins in `LibreCAD.app/Contents/PlugIns/LibreCAD`.
+
+With qmake, pass an absolute destination, for example
+`qmake6 librecad.pro "LIBRECAD_PLUGIN_INSTALL_DIR=/usr/lib/librecad/plugins"`.
+This enables plugin installation with `make -C plugins install` without changing
+the build-output directories. As with CMake, the destination is also added to
+the runtime plugin search locations. Omitting the variable keeps the existing
+behavior.
+
+Pixi CI runs `pixi run check-plugin-install`, reusing the compiled sample plugin
+to check default and custom destinations. qmake checks run on Linux and macOS;
+Windows CI continues using CMake.
 
 ### Building Unit Tests
 

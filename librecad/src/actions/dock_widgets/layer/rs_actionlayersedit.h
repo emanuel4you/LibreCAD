@@ -29,18 +29,23 @@
 
 #include "rs_actioninterface.h"
 
+class RS_Layer;
+
 /**
  * This action class can handle user events to edit layers.
  *
  * @author Andrew Mustun
  */
 class RS_ActionLayersEdit : public RS_ActionInterface {
-	Q_OBJECT
+    Q_OBJECT
 public:
-    RS_ActionLayersEdit(LC_ActionContext *actionContext);
+    RS_ActionLayersEdit(LC_ActionContext* actionContext, RS_Layer* layer);
 
-	void init(int status) override;
-	void trigger() override;
+    void init(int status) override;
+    void trigger() override;
+
+protected:
+    RS_Layer* m_layer = nullptr;
 };
 
 #endif

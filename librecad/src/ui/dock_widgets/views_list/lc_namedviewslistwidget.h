@@ -23,10 +23,10 @@
 #ifndef LC_NAMEDVIEWSLISTWIDGET_H
 #define LC_NAMEDVIEWSLISTWIDGET_H
 
+#include "lc_viewslist.h"
 #include <QIcon>
 #include <QItemSelection>
 
-#include "rs.h"
 #include "lc_graphicviewaware.h"
 #include "lc_graphicviewawarewidget.h"
 
@@ -42,26 +42,27 @@ namespace Ui {
     class LC_NamedViewsListWidget;
 }
 
-class LC_NamedViewsListWidget : public LC_GraphicViewAwareWidget{
+class LC_NamedViewsListWidget : public LC_GraphicViewAwareWidget, LC_ViewListListener {
  Q_OBJECT
 public:
     explicit LC_NamedViewsListWidget(const QString& title, QWidget* parent);
     ~LC_NamedViewsListWidget() override;
     void setViewsList(LC_ViewList* viewsList);
+    /// the list is being destroyed with its drawing: forget it, the view and the viewport, and clear the table
+    void viewsListDestroyed() override;
     void setGraphicView(RS_GraphicView* gv) override;
     void reload();
-    void restoreView(int index);
+    void restoreView(int number);
     void restoreView(const QString &name);
     void restoreSelectedView();
     void fillViewsList(QList<LC_View *> &list) const;
-    QIcon getViewTypeIcon(LC_View *view) const;
+    QIcon getViewTypeIcon(const LC_View *view) const;
     QWidget* createSelectionWidget(QAction* saveViewAction, QAction* defaultAction);
 signals:
     void viewListChanged(int itemsCount);
 public slots:
     void addNewView();
     void onUcsListChanged() const;
-    void updateWidgetSettings() const;
 protected slots:
     void invokeOptionsDialog();
     void updateView();
@@ -69,14 +70,15 @@ protected slots:
     void removeView();
     void removeAllViews();
     void renameView();
-    void onCustomContextMenu(const QPoint &point);
-    void slotTableClicked(const QModelIndex& layerIdx);
+    void onCustomContextMenu(const QPoint &pos);
+    void slotTableClicked(const QModelIndex& modelIndex);
     void onTableSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected) const;
     void onTableDoubleClicked();
 protected:
     void doCreateNewView(const QString& name);
     void updateViewsUCSNames() const;
     void refresh();
+    QLayout* getTopLevelLayout() const override;
 private:
     Ui::LC_NamedViewsListWidget *ui;
     LC_ViewList* m_currentViewList{nullptr};
@@ -84,20 +86,16 @@ private:
     LC_NamedViewsListOptions *m_options {nullptr};
     LC_NamedViewsButton *m_namedViewsButton {nullptr};
     QAction* m_saveViewAction {nullptr};
-    RS2::LinearFormat m_linearFormat;
-    RS2::AngleFormat m_angleFormat;
-    int m_precision;
-    int m_anglePrecision;
-    RS2::Unit drawingUnit;
     RS_GraphicView *m_graphicView {nullptr};
     LC_GraphicViewport *m_viewport {nullptr};
+    int m_itemHeight = 21;
 
     void initToolbar() const;
     void updateData(bool restoreSelectionIfPossible);
     void loadOptions();
     void createModel();
-    void restoreView(LC_View* view);
-    void updateExistingView(LC_View *pView);
+    void restoreView(const LC_View* view);
+    void updateExistingView(LC_View *view);
     LC_View *getSelectedView() const;
     void removeExistingView(LC_View *view) const;
     QModelIndex getSelectedItemIndex() const;
@@ -107,9 +105,6 @@ private:
     void renameExistingView(LC_View *selectedView);
     void updateButtonsState() const;
     void selectView(const LC_View *view) const;
-    int getSingleSelectedRow() const;
-    void restoreSingleSelectedRow(bool restoreSelectionIfPossible, int selectedRow) const;
-    void loadFormats(const RS_Graphic *graphic);
 };
 
-#endif // LC_NAMEDVIEWSLISTWIDGET_H
+#endif

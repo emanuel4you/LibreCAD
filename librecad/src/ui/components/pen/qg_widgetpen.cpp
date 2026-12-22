@@ -30,31 +30,41 @@
 
 #include "rs_debug.h"
 #include "rs_entity.h"
+#include "rs_graphic.h"
 #include "rs_layer.h"
 
 /*
  *  Constructs a QG_WidgetPen as a child of 'parent', with the
  *  name 'name' and widget flags set to 'f'.
  */
-QG_WidgetPen::QG_WidgetPen(QWidget* parent, Qt::WindowFlags fl)
-    : QWidget(parent, fl)
-{
+QG_WidgetPen::QG_WidgetPen(QWidget* parent, const Qt::WindowFlags fl)
+    : QWidget(parent, fl) {
     setupUi(this);
     connect(cbColor, &QG_ColorBox::colorChanged, this, &QG_WidgetPen::onColorChanged);
     connect(cbWidth, &QG_WidthBox::widthChanged, this, &QG_WidgetPen::onWidthChanged);
     connect(cbLineType, &QG_LineTypeBox::lineTypeChanged, this, &QG_WidgetPen::onLineTypeChanged);
-//    cbColor->setFocusPolicy(Qt::StrongFocus);
-//    cbWidth->setFocusPolicy(Qt::StrongFocus);
-//    cbLineType->setFocusPolicy(Qt::StrongFocus);
-//    setTabOrder(cbColor, cbWidth); // cbColor to cbWidth
-//    setTabOrder(cbWidth, cbLineType); // cbColor to cbWidth to cbLineType
+    //    cbColor->setFocusPolicy(Qt::StrongFocus);
+    //    cbWidth->setFocusPolicy(Qt::StrongFocus);
+    //    cbLineType->setFocusPolicy(Qt::StrongFocus);
+    //    setTabOrder(cbColor, cbWidth); // cbColor to cbWidth
+    //    setTabOrder(cbWidth, cbLineType); // cbColor to cbWidth to cbLineType
 }
 
-void QG_WidgetPen::disableVerticalSpacer() {
-    vsSpacerVertical->changeSize(0,0);
+void QG_WidgetPen::disableVerticalSpacer() const {
+    vsSpacerVertical->changeSize(0, 0);
 }
 
-void QG_WidgetPen::onColorChanged([[maybe_unused]]const RS_Color& color) {
+void QG_WidgetPen::setLineTypesOf(const RS_Graphic* graphic) {
+    if (!m_initialized) {
+        // The first setPen() knows the flags the combo needs; hold the drawing
+        // until then.
+        m_pendingGraphic = graphic;
+        return;
+    }
+    cbLineType->rebuild(graphic != nullptr ? &graphic->getLineTypeList() : nullptr);
+}
+
+void QG_WidgetPen::onColorChanged([[maybe_unused]] const RS_Color& color) {
     notifyPenChanged();
 }
 
@@ -70,18 +80,20 @@ void QG_WidgetPen::notifyPenChanged() {
     emit penChanged();
 }
 
-void QG_WidgetPen::setPen(RS_Pen pen, bool showByLayer, 
-                          bool showUnchanged, const QString& title) {
+void QG_WidgetPen::setPen(const RS_Pen& pen, const bool showByLayer, const bool showUnchanged, const QString& title) {
     if (!m_initialized) {
+        const LC_LineTypeList* list =
+            m_pendingGraphic != nullptr ? &m_pendingGraphic->getLineTypeList() : nullptr;
         cbColor->init(showByLayer, showUnchanged);
         cbWidth->init(showByLayer, showUnchanged);
-        cbLineType->init(showByLayer, showUnchanged);
+        cbLineType->init(list, showByLayer, showUnchanged);
+        m_pendingGraphic = nullptr;
         m_initialized = true;
     }
     if (!showUnchanged) {
-       cbColor->setColor(pen.getColor());
-       cbWidth->setWidth(pen.getWidth());
-       cbLineType->setLineType(pen.getLineType());
+        cbColor->setColor(pen.getColor());
+        cbWidth->setWidth(pen.getWidth());
+        cbLineType->setLineTypeOf(pen);
     }
 
     if (!title.isEmpty()) {
@@ -89,7 +101,7 @@ void QG_WidgetPen::setPen(RS_Pen pen, bool showByLayer,
     }
 }
 
-void QG_WidgetPen::setPen(RS_Entity* entity, RS_Layer* layer, const QString &title){
+void QG_WidgetPen::setPen(const RS_Entity* entity, const RS_Layer* layer, const QString& title) {
     RS_Pen entityPen = entity->getPen(false);
     RS_Pen entityResolvedPen = entity->getPen(true);
 
@@ -98,43 +110,44 @@ void QG_WidgetPen::setPen(RS_Entity* entity, RS_Layer* layer, const QString &tit
     resolvedColor.applyFlags(originalColor);
     entityResolvedPen.setColor(resolvedColor);
 
-    entityResolvedPen.setLineType(entityPen.getLineType());
+    entityResolvedPen.setLineTypeFromPen(entityPen);
     entityResolvedPen.setWidth(entityPen.getWidth());
 
     setPen(entityResolvedPen, layer, title);
 }
 
-void QG_WidgetPen::setPen(RS_Pen pen, RS_Layer* layer, bool showUnchanged, const QString &title){
+void QG_WidgetPen::setPen(const RS_Pen& pen, const RS_Layer* layer, const bool showUnchanged, const QString& title) {
     setPen(pen, true, showUnchanged, title);
-    if (layer != nullptr){
-        RS_Pen layerPen = layer->getPen();
-        RS_Color layerColor = layerPen.getColor();
+    if (layer != nullptr) {
+        const RS_Pen layerPen = layer->getPen();
+        const RS_Color layerColor = layerPen.getColor();
         cbColor->setLayerColor(layerColor);
     }
 }
-void QG_WidgetPen::setPen(RS_Pen pen, RS_Layer* layer, const QString &title){
+
+void QG_WidgetPen::setPen(const RS_Pen& pen, const RS_Layer* layer, const QString& title) {
     setPen(pen, layer, false, title);
 }
 
-RS_Pen QG_WidgetPen::getPen() {
+RS_Pen QG_WidgetPen::getPen() const {
     RS_Pen pen;
 
     pen.setColor(cbColor->getColor());
     pen.setWidth(cbWidth->getWidth());
-    pen.setLineType(cbLineType->getLineType());
+    cbLineType->applyLineTypeTo(pen);
 
     return pen;
 }
 
-bool QG_WidgetPen::isColorUnchanged() {
+bool QG_WidgetPen::isColorUnchanged() const {
     return cbColor->isUnchanged();
 }
 
-bool QG_WidgetPen::isLineTypeUnchanged() {
+bool QG_WidgetPen::isLineTypeUnchanged() const {
     return cbLineType->isUnchanged();
 }
 
-bool QG_WidgetPen::isWidthUnchanged() {
+bool QG_WidgetPen::isWidthUnchanged() const {
     return cbWidth->isUnchanged();
 }
 
@@ -149,7 +162,7 @@ QG_WidgetPen::~QG_WidgetPen() {
  *  Sets the strings of the subwidgets using the current
  *  language.
  */
-void QG_WidgetPen::languageChange(){
+void QG_WidgetPen::languageChange() {
     retranslateUi(this);
 }
 
@@ -158,7 +171,7 @@ void QG_WidgetPen::languageChange(){
  *  cbColor subwidget.
  */
 void QG_WidgetPen::focusInEvent(QFocusEvent* event) {
-    int reason = event->reason();
+    const int reason = event->reason();
     RS_DEBUG->print(RS_Debug::D_ERROR, "QG_WidgetPen::focusInEvent, reason '%d'", reason);
     //	if ( reason == Qt::BacktabFocusReason )
     //	    cbLineType->setFocus();
@@ -166,7 +179,7 @@ void QG_WidgetPen::focusInEvent(QFocusEvent* event) {
     //	    cbColor->setFocus();
 }
 
-void QG_WidgetPen::focusOutEvent(QFocusEvent *event){
-    int reason = event->reason();
-    RS_DEBUG->print(RS_Debug::D_ERROR,"QG_WidgetPen::focusOutEvent, reason '%d'",reason);
+void QG_WidgetPen::focusOutEvent(QFocusEvent* event) {
+    const int reason = event->reason();
+    RS_DEBUG->print(RS_Debug::D_ERROR, "QG_WidgetPen::focusOutEvent, reason '%d'", reason);
 }

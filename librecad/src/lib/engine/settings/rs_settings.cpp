@@ -25,13 +25,13 @@
 **********************************************************************/
 
 // RVT_PORT changed QSettings s(QSettings::Ini) to QSettings s("./qcad.ini", QSettings::IniFormat);
+#include "rs_settings.h"
+
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSettings>
 
 #include "rs_debug.h"
-#include "rs_settings.h"
-
 #include "rs_pen.h"
 
 namespace {
@@ -87,7 +87,7 @@ RS_Settings::GroupGuard::~GroupGuard(){
 }
 
 
-bool RS_Settings::save_is_allowed = true;
+bool RS_Settings::saveIsAllowed = true;
 
 
 RS_Settings *RS_Settings::instance() {
@@ -103,14 +103,26 @@ RS_Settings *RS_Settings::instance() {
  *        with a "/". E.g. "/LibreCAD"
  */
 void RS_Settings::init(const QString &companyKey,const QString &appKey) {
-    auto* settings = new QSettings(companyKey, appKey);
+    // The application calls this once; every test file calls it again. A repeat
+    // keeps the singleton and swaps its backing store, so the pointers and
+    // signal connections held to it stay valid. Flush the old store first so
+    // the new one reads what it wrote.
+    if (INSTANCE != nullptr) {
+        INSTANCE->m_settings->sync();
+    }
+
+    // QSettings(company, app) always opens the native store; the default format
+    // is the native one too, unless the program has chosen another (the tests
+    // keep their settings in an INI file of their own).
+    auto settings = std::make_unique<QSettings>(QSettings::defaultFormat(), QSettings::UserScope,
+                                                companyKey, appKey);
 
     // First-run migration: if this is a versioned production store and
     // it's empty, look for a prior-major sibling and copy its contents.
     // Test app names (e.g. "LibreCAD-tests") skip migration so test
     // runs don't inherit real user settings from prior majors.
     if (isVersionedAppName(appKey) && isStoreEmpty(*settings)) {
-        migrateFromPriorMajor(companyKey, settings,
+        migrateFromPriorMajor(companyKey, settings.get(),
                               LC_SETTINGS_SCHEMA_MAJOR);
     }
 
@@ -125,7 +137,12 @@ void RS_Settings::init(const QString &companyKey,const QString &appKey) {
     //  here as: if (schemaMinor < 1) { ...; schemaMinor = 1; })
     settings->setValue(QLatin1String(G_KEY_SCHEMA_MINOR), schemaMinor);
 
-    INSTANCE = new RS_Settings(settings);
+    if (INSTANCE == nullptr) {
+        INSTANCE = new RS_Settings(settings.release());
+    }
+    else {
+        INSTANCE->replaceStore(settings.release());
+    }
 }
 
 void RS_Settings::copyAll(QSettings* src, QSettings* dst) {
@@ -155,7 +172,7 @@ QString RS_Settings::migrateFromPriorMajor(const QString& companyKey,
                                             QSettings* dst,
                                             int currentMajor) {
     auto tryCopy = [&](const QString& priorApp) -> bool {
-        QSettings prior(companyKey, priorApp);
+        QSettings prior(QSettings::defaultFormat(), QSettings::UserScope, companyKey, priorApp);
         if (isStoreEmpty(prior)) {
             return false;
         }
@@ -184,17 +201,27 @@ QString RS_Settings::migrateFromPriorMajor(const QString& companyKey,
 }
 
 RS_Settings::RS_Settings(QSettings *qsettings) {
-    settings = qsettings;
-    m_group = "";
+    m_settings = qsettings;
+    m_group.clear();
 }
 
 RS_Settings::~RS_Settings() {
-    delete settings;
-    cache.clear();
+    delete m_settings;
+    m_cache.clear();
+}
+
+// Points the singleton at a new store. The cache and the open group belong to
+// the old store, so they go with it; keeping them would answer reads for the
+// new store with the old store's values.
+void RS_Settings::replaceStore(QSettings* qsettings) {
+    const std::unique_ptr<QSettings> previous{m_settings};
+    m_settings = qsettings;
+    m_group.clear();
+    m_cache.clear();
 }
 
 
-void RS_Settings::beginGroup(QString group)  {
+void RS_Settings::beginGroup(const QString& group)  {
     QString actualGroup = group;
     m_group = std::move(actualGroup);
 }
@@ -204,19 +231,23 @@ void RS_Settings::endGroup()  {
 }
 
 std::unique_ptr<RS_Settings::GroupGuard> RS_Settings::beginGroupGuard(QString group) {
-    auto guard = std::make_unique<RS_Settings::GroupGuard>(std::move(m_group));
+    auto guard = std::make_unique<GroupGuard>(std::move(m_group));
     m_group = std::move(group);
     return guard;
 }
 
-bool RS_Settings::write(const QString &key, int value) {
+bool RS_Settings::write(const QString& key, const QVariant& variant) {
+    return writeEntrySingle(m_group, key, variant);
+}
+
+bool RS_Settings::write(const QString &key, const int value) {
     return writeSingle(m_group, key, value);
 }
-bool RS_Settings::writeColor(const QString &key, int value) {    ;
+bool RS_Settings::writeColor(const QString &key, const int value) {
     return writeEntry(key, QVariant(value % 0x80000000));
 }
 
-bool RS_Settings::writeSingle(const QString& group, const QString &key, int value) {
+bool RS_Settings::writeSingle(const QString& group, const QString &key, const int value) {
     return writeEntrySingle(group, key, QVariant(value));
 }
 
@@ -228,27 +259,27 @@ bool RS_Settings::writeSingle(const QString& group, const QString &key, const QS
     return writeEntrySingle(group, key, QVariant(value));
 }
 
-bool RS_Settings::write(const QString &key, double value) {
+bool RS_Settings::write(const QString &key, const double value) {
     return writeSingle(m_group, key, value);
 }
 
-bool RS_Settings::writeSingle(const QString & group, const QString &key, double value) {
+bool RS_Settings::writeSingle(const QString & group, const QString &key, const double value) {
     return writeEntrySingle(group, key, QVariant(value));
 }
-bool RS_Settings::write(const QString &key, bool value) {
+bool RS_Settings::write(const QString &key, const bool value) {
     return writeSingle(m_group, key, value);
 }
 
-bool RS_Settings::writeSingle(const QString &group, const QString &key, bool value) {
+bool RS_Settings::writeSingle(const QString &group, const QString &key, const bool value) {
     return writeSingle(group, key, value ? 1 : 0);
 }
 
-bool RS_Settings::readBool(const QString &key, bool defaultValue) {
+bool RS_Settings::readBool(const QString &key, const bool defaultValue) {
     return readBoolSingle(m_group, key, defaultValue);
 }
 
-bool RS_Settings::readBoolSingle(const QString &group, const QString &key, bool defaultValue) {
-    int def = defaultValue ? 1 : 0;
+bool RS_Settings::readBoolSingle(const QString &group, const QString &key, const bool defaultValue) {
+    const int def = defaultValue ? 1 : 0;
     return readIntSingle(group, key, def) == 1;
 }
 
@@ -270,128 +301,129 @@ QString RS_Settings::readStr(const QString &key,const QString &def) {
 }
 
 bool RS_Settings::writeEntrySingle(const QString& group, const QString &key, const QVariant &value) {
-    QString fullName = getFullName(group, key);
+    const QString fullName = getFullName(group, key);
 
     // Skip writing operations if the key is found in the cache and
     // its value is the same as the new one (it was already written).
 
-    QVariant ret = readEntryCache(fullName);
+    const QVariant ret = readEntryCache(fullName);
     if (ret.isValid() && ret == value) {
-        return true;
+        return false;
     }
 
     // RVT_PORT not supported anymore s.insertSearchPath(QSettings::Windows, companyKey);
 
-    settings->setValue(fullName, value);
-    cache[fullName] = value;
+    m_settings->setValue(fullName, value);
+    m_cache[fullName] = value;
 
     // basically, that's a shortcut that we put value from cache as old value (instead of actual reading of it).
     // however, in most cases, properties will be read before modification, so that's fine
-    emit optionChanged(m_group, key, ret, value);
+    emit optionChanged(group, key, ret, value);
 
     return true;
 }
 
 QString RS_Settings::readStrSingle(const QString& group, const QString &key,const QString &def) {
-    QString fullName = getFullName(group, key);
+    const QString fullName = getFullName(group, key);
     QVariant value = readEntryCache(fullName);
     if (!value.isValid()) {
-        value = settings->value(fullName, QVariant(def)).toString();
-        cache[fullName] = value;
+        value = m_settings->value(fullName, QVariant(def))/*.toString()*/;
+        m_cache[fullName] = value;
     }
     return value.toString();
 }
 
-int RS_Settings::readColor(const QString &key, int def) {
+int RS_Settings::readColor(const QString &key, const int def) {
     return readColorSingle(m_group, key, def);
 }
 
 QStringList RS_Settings::getAllKeys() const {
-    return settings->allKeys();
+    return m_settings->allKeys();
 }
 
 QStringList RS_Settings::getChildKeys() const {
-    QString currentGroup = settings->group();
-    settings->beginGroup(m_group);
-    auto result = settings->childKeys();
-    settings->endGroup();
-    settings->beginGroup(currentGroup);
+    const QString currentGroup = m_settings->group();
+    m_settings->beginGroup(m_group);
+    auto result = m_settings->childKeys();
+    m_settings->endGroup();
+    m_settings->beginGroup(currentGroup);
     return result;
 }
 
-void RS_Settings::remove(const QString& key) const {
-    QString fullName = getFullName(m_group, key);
-    settings->remove(fullName);
+void RS_Settings::remove(const QString& key) {
+    const QString fullName = getFullName(m_group, key);
+    m_settings->remove(fullName);
+    m_cache.erase(fullName); // or the next read returns what was removed
 }
 
-int RS_Settings::readColorSingle(const QString& group, const QString &key, int def) {
-    QString fullName = getFullName(group, key);
+int RS_Settings::readColorSingle(const QString& group, const QString &key, const int def) {
+    const QString fullName = getFullName(group, key);
     QVariant value = readEntryCache(fullName);
     if (!value.isValid()) {
-        value = settings->value(fullName, QVariant(def));
-        cache[fullName] = value;
+        value = m_settings->value(fullName, QVariant(def));
+        m_cache[fullName] = value;
     }
     unsigned long long uValue = value.toULongLong();
-    uValue = uValue % 0x80000000ull;
-    int result = int(uValue);
+    uValue = uValue % 0x80000000ULL;
+    const int result = static_cast<int>(uValue);
     return result;
 }
 
-int RS_Settings::readInt(const QString &key, int def) {
+int RS_Settings::readInt(const QString &key, const int def) {
     return readIntSingle(m_group, key, def);
 }
 
-int RS_Settings::readIntSingle(const QString& group, const QString &key, int def) {
-    QString fullName = getFullName(group, key);
+int RS_Settings::readIntSingle(const QString& group, const QString &key, const int def) {
+    const QString fullName = getFullName(group, key);
     QVariant value = readEntryCache(fullName);
     if (!value.isValid()) {
-        value = settings->value(fullName, QVariant(def));
-        cache[fullName] = value;
+        value = m_settings->value(fullName, QVariant(def));
+        m_cache[fullName] = value;
     }
-    int result = value.toInt();
+    const int result = value.toInt();
     return result;
 }
 
-QByteArray RS_Settings::readByteArray(const QString &key) {
+QByteArray RS_Settings::readByteArray(const QString &key) const {
     return readByteArraySingle(m_group, key);
 }
 
-QByteArray RS_Settings::readByteArraySingle(const QString& group, const QString &key) {
-    QString fullName = getFullName(group, key);
-    return settings->value(fullName, "").toByteArray();
+QByteArray RS_Settings::readByteArraySingle(const QString& group, const QString &key) const {
+    const QString fullName = getFullName(group, key);
+    return m_settings->value(fullName, "").toByteArray();
 }
 
 QVariant RS_Settings::readEntryCache(const QString &key) {
-    if (cache.count(key) == 0) {
+    if (m_cache.count(key) == 0) {
         return QVariant();
     }
-    return cache[key];
+    return m_cache[key];
 }
 
-void RS_Settings::clear_all() {
-    settings->clear();
-    cache.clear();
-    save_is_allowed = false;
+void RS_Settings::clearAll() {
+    m_settings->clear();
+    m_cache.clear();
+    saveIsAllowed = false;
 }
 
-void RS_Settings::clear_geometry() {
-    settings->remove("/Geometry");
-    cache.clear();
-    save_is_allowed = false;
+void RS_Settings::clearGeometry() {
+    m_settings->remove("/Geometry");
+    m_cache.clear();
+    saveIsAllowed = false;
 }
 
-void RS_Settings::writePen(QString name, RS_Pen const &pen){
+void RS_Settings::writePen(const QString& name, const RS_Pen&pen){
     LC_SET("pen" + name + "Color", pen.getColor().name());
     LC_SET("pen" + name + "LineType", pen.getLineType());
     LC_SET("pen" + name + "Width", pen.getWidth());
 }
 
-RS_Pen RS_Settings::readPen(QString name, RS_Pen &defaultPen){
-    RS_Color color = QColor(LC_GET_STR("pen" + name + "Color", defaultPen.getColor().name()));
+RS_Pen RS_Settings::readPen(const QString& name, const RS_Pen &defaultPen){
+    const auto color = RS_Color(LC_GET_STR("pen" + name + "Color", defaultPen.getColor().name()));
     // FIXME - well, that's a bit ugly - if there is a mess in setting value, cast from int to short will be illegal. Need additional validation there?
-    RS2::LineType lineType = static_cast<RS2::LineType> (LC_GET_INT("pen" + name + "LineType", defaultPen.getLineType()));
-    RS2::LineWidth lineWidth = static_cast<RS2::LineWidth> (LC_GET_INT("pen" + name + "Width", defaultPen.getWidth()));
+    const auto lineType = static_cast<RS2::LineType> (LC_GET_INT("pen" + name + "LineType", defaultPen.getLineType()));
+    const auto lineWidth = static_cast<RS2::LineWidth> (LC_GET_INT("pen" + name + "Width", defaultPen.getWidth()));
 
-    RS_Pen result = RS_Pen(color, lineWidth, lineType);
+    auto result = RS_Pen(color, lineWidth, lineType);
     return result;
 }

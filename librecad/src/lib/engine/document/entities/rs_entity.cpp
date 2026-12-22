@@ -25,7 +25,9 @@
 **
 **********************************************************************/
 
+#include "rs_entity.h"
 
+#include <QString>
 #include <iostream>
 #include <map>
 #include <utility>
@@ -34,16 +36,17 @@
 #include <QString>
 
 #include "drw_base.h"
+#include "lc_hyperbola.h"
 #include "lc_quadratic.h"
 #include "rs_arc.h"
 #include "rs_block.h"
 #include "rs_circle.h"
 #include "rs_ellipse.h"
-#include "rs_entity.h"
 #include "rs_graphic.h"
 #include "rs_information.h"
 #include "rs_insert.h"
 #include "rs_layer.h"
+#include "rs_layerlist.h"
 #include "rs_line.h"
 #include "rs_math.h"
 #include "rs_mtext.h"
@@ -54,13 +57,17 @@
 #include "rs_vector.h"
 
 struct RS_Entity::Impl {
+    std::shared_ptr<RS_BlockList> ownedInsertBlockSource;
     //! pen (attributes) for this entity
-    RS_Pen pen{};
+    RS_Pen pen;
     std::map<QString, QString> varList;
     /// Raw XDATA / EED from libdxfrw, preserved verbatim across an
     /// import → save cycle. Each shared_ptr<DRW_Variant> is a single
     /// group-code/value pair (see DRW_Entity::extData for the exact
     /// schema). Empty for the common case of entities without XDATA.
+    /// Copies of an entity share the items: nothing modifies them once an
+    /// entity holds them (the DWG reader edits them before the entity
+    /// exists), so replace the whole list with setDrwExtData() instead.
     std::vector<std::shared_ptr<DRW_Variant>> drwExtData;
 
     // Passive metadata sidecars (DBCOLOR-style). All defaults map to
@@ -69,39 +76,19 @@ struct RS_Entity::Impl {
     quint32 m_materialHandle = 0;   // DXF 347
     quint32 m_plotStyleHandle = 0;  // DXF 390
     int m_shadowMode = 0;           // DXF 284, DRW::CastAndReceieveShadows
+    quint32 m_shadowHandle = 0;     // DWG R2007+ AcDbShadow object
     quint32 m_fullVisualStyleH = 0; // DWG R2010+
     quint32 m_faceVisualStyleH = 0;
     quint32 m_edgeVisualStyleH = 0;
+    std::vector<quint32> m_reactorHandles;
+    quint32 m_xDictHandle = 0;
     // Source DXF/DWG entity handle (group code 5) captured on import. 0 = not
     // set / minted by LibreCAD. Lets the writer build an old->new handle map
     // for refs that point at model entities (e.g. GROUP code-340 members).
     quint32 m_sourceHandle = 0;
-
-    void fromOther(Impl* other) {
-        if (other != nullptr) {
-            pen = other->pen;
-            varList = other->varList;
-            // Deep-copy so the destination owns independent DRW_Variants;
-            // shared_ptrs would otherwise alias, which is correct only
-            // for read-only consumers.
-            drwExtData.clear();
-            drwExtData.reserve(other->drwExtData.size());
-            for (const auto &sp : other->drwExtData) {
-              if (sp) {
-                drwExtData.push_back(std::make_shared<DRW_Variant>(*sp));
-              } else {
-                drwExtData.push_back(nullptr);
-              }
-            }
-            m_materialHandle = other->m_materialHandle;
-            m_plotStyleHandle = other->m_plotStyleHandle;
-            m_shadowMode = other->m_shadowMode;
-            m_fullVisualStyleH = other->m_fullVisualStyleH;
-            m_faceVisualStyleH = other->m_faceVisualStyleH;
-            m_edgeVisualStyleH = other->m_edgeVisualStyleH;
-            m_sourceHandle = other->m_sourceHandle;
-        }
-    }
+    // What the entity is across its replacing clones, and what it belongs to (see lineage()).
+    unsigned long long m_lineage = RS_Entity::newLineage();
+    unsigned long long m_ownerLineage = 0;
 };
 
 /**
@@ -109,9 +96,8 @@ struct RS_Entity::Impl {
  *               E.g. a line might have a graphic entity or
  *               a polyline entity as parent.
  */
-RS_Entity::RS_Entity(RS_EntityContainer *parent)
-    : parent{parent}
-    , m_pImpl{std::make_unique<Impl>()}{
+RS_Entity::RS_Entity(RS_EntityContainer* parent)
+    : m_parent{parent}, m_pImpl{std::make_unique<Impl>()} {
     init(true);
 }
 
@@ -121,57 +107,42 @@ RS_Entity::RS_Entity(RS_EntityContainer *parent)
 //     init(setPenToActive);
 // }
 
-RS_Entity::RS_Entity(const RS_Entity& other):
-                                               parent{other.parent}
-                                               , minV {other.minV}
-                                               , maxV {other.maxV}
-                                               , m_layer {other.m_layer}
-                                               , updateEnabled {other.updateEnabled}
-                                               , m_pImpl{std::make_unique<Impl>(*other.m_pImpl)}{
-  setFlag(RS2::FlagVisible);
-  initId();
-}
-
-RS_Entity& RS_Entity::operator = (const RS_Entity& other){
-  if (this != &other) {
-    parent = other.parent;
-    minV  = other.minV;
-    maxV  = other.maxV;
-    m_layer  = other.m_layer;
-    updateEnabled = other.updateEnabled;
-    m_pImpl = std::make_unique<Impl>(*other.m_pImpl);
-    setFlag(RS2::FlagVisible);
+RS_Entity::RS_Entity(const RS_Entity& other) : RS_Undoable{other}, m_parent{other.m_parent}, m_minV{other.m_minV}, m_maxV{other.m_maxV},
+                                               m_layer{other.m_layer}, m_updateEnabled{other.m_updateEnabled},
+                                               m_pImpl{std::make_unique<Impl>(*other.m_pImpl)} {
+    delFlag(RS2::FlagsTransient);
     initId();
-  }
-  return *this;
 }
 
-RS_Entity::RS_Entity(RS_Entity&& other):
-                                          parent{other.parent}
-                                          , minV {other.minV}
-                                          , maxV {other.maxV}
-                                          , m_layer {other.m_layer}
-                                          , updateEnabled {other.updateEnabled}
-                                          , m_pImpl{std::move(other.m_pImpl)}{
-  setFlag(RS2::FlagVisible);
-  initId();
-}
-
-RS_Entity& RS_Entity::operator = (RS_Entity&& other){
-  if (this != &other) {
-    parent = other.parent;
-    minV  = other.minV;
-    maxV  = other.maxV;
-    m_layer  = other.m_layer;
-    updateEnabled = other.updateEnabled;
-    m_pImpl = std::move(other.m_pImpl);
-    setFlag(RS2::FlagVisible);
-    initId();
-  }
-  return *this;
+RS_Entity& RS_Entity::operator =(const RS_Entity& other) {
+    if (this != &other) {
+        m_parent = other.m_parent;
+        m_minV = other.m_minV;
+        m_maxV = other.m_maxV;
+        m_layer = other.m_layer;
+        m_updateEnabled = other.m_updateEnabled;
+        auto replacement = std::make_unique<Impl>(*other.m_pImpl);
+        // Base assignment does not replace an INSERT's source data. Preserve
+        // the destination's private owner and do not copy the source's owner.
+        replacement->ownedInsertBlockSource = m_pImpl->ownedInsertBlockSource;
+        m_pImpl = std::move(replacement);
+        setFlags((getFlags() & RS2::FlagsTransient) | (other.getFlags() & ~RS2::FlagsTransient));
+        initId();
+    }
+    return *this;
 }
 
 RS_Entity::~RS_Entity() = default;
+
+const std::shared_ptr<RS_BlockList>& RS_Entity::ownedInsertBlockSource() const noexcept {
+    return m_pImpl->ownedInsertBlockSource;
+}
+
+void RS_Entity::setOwnedInsertBlockSource(std::shared_ptr<RS_BlockList> source) noexcept {
+    // A retired block list can notify listeners that delete this entity. Swap
+    // first; releasing the old owner is the last action on return from here.
+    m_pImpl->ownedInsertBlockSource.swap(source);
+}
 
 /**
  * Copy constructor.
@@ -190,16 +161,15 @@ RS_Entity::~RS_Entity() = default;
 /**
  * Initialisation. Called from all constructors.
  */
-void RS_Entity::init(bool setPenAndLayerToActive) {
+void RS_Entity::init(const bool updatePenAndLayerToActive) {
     if (m_pImpl == nullptr) {
         m_pImpl = std::make_unique<Impl>();
     }
     resetBorders();
     setFlag(RS2::FlagVisible);
-    updateEnabled = true;
-    if (setPenAndLayerToActive) {
-        setLayerToActive();
-        setPenToActive();
+    m_updateEnabled = true;
+    if (updatePenAndLayerToActive && m_parent != nullptr) {
+        setPenAndLayerToActive();
     }
     initId();
 }
@@ -208,11 +178,11 @@ void RS_Entity::init(bool setPenAndLayerToActive) {
  * Gives this entity a new unique m_id.
  */
 void RS_Entity::initId() {
-    static unsigned long long idCounter=0;
+    static unsigned long long idCounter = 0;
     m_id = ++idCounter;
 }
 
-RS_Entity *RS_Entity::cloneProxy() const {
+RS_Entity* RS_Entity::cloneProxy() const {
     return clone();
 }
 
@@ -221,22 +191,45 @@ RS_Entity *RS_Entity::cloneProxy() const {
  */
 void RS_Entity::resetBorders() {
     // TODO: Check that. windoze XP crashes with MAXDOUBLE
-    double maxd = RS_MAXDOUBLE;
-    double mind = RS_MINDOUBLE;
+    constexpr double maxd = RS_MAXDOUBLE;
+    constexpr double mind = RS_MINDOUBLE;
 
-    minV.set(maxd, maxd);
-    maxV.set(mind, mind);
+    m_minV.set(maxd, maxd);
+    m_maxV.set(mind, mind);
 }
 
-
-void RS_Entity::moveBorders(const RS_Vector& offset){
-    minV.move(offset);
-    maxV.move(offset);
+void RS_Entity::moveBorders(const RS_Vector& offset) {
+    m_minV.move(offset);
+    m_maxV.move(offset);
 }
 
-void RS_Entity::scaleBorders(const RS_Vector& center, const RS_Vector& factor){
-    minV.scale(center,factor);
-    maxV.scale(center,factor);
+void RS_Entity::scaleBorders(const RS_Vector& center, const RS_Vector& factor) {
+    m_minV.scale(center, factor);
+    m_maxV.scale(center, factor);
+}
+
+void RS_Entity::addToSelectionSet(const bool select, const RS_Document* doc) {
+    Q_ASSERT(doc != nullptr);
+    const auto selectedSet = doc->getSelection();
+    if (select) {
+        selectedSet->add(this);
+    }
+    else {
+        selectedSet->remove(this);
+    }
+}
+
+void RS_Entity::clearSelectionFlag() {
+    setSelectionFlag(false);
+}
+
+void RS_Entity::setSelectionFlag(const bool select) {
+    if (select) {
+        setFlag(RS2::FlagSelected);
+    }
+    else {
+        delFlag(RS2::FlagSelected);
+    }
 }
 
 /**
@@ -244,27 +237,30 @@ void RS_Entity::scaleBorders(const RS_Vector& center, const RS_Vector& factor){
  *
  * @param select True to select, false to deselect.
  */
-bool RS_Entity::setSelected(bool select) {
-    // layer is locked:
-    if (select && isLocked()) {
-        return false;
+bool RS_Entity::setSelected(const bool select) {
+    if (select != getFlag(RS2::FlagSelected)) {
+        // layer is locked:
+        if (select && isLocked()) {
+            return false;
+        }
+        setSelectionFlag(select);
+        const auto doc = getDocument();
+        addToSelectionSet(select, doc);
+        return true;
     }
-
-    if (select) {
-        setFlag(RS2::FlagSelected);
-    } else {
-        delFlag(RS2::FlagSelected);
-    }
-
-    return true;
+    return false;
 }
 
-/**
- * Toggles select on this entity.
- */
-bool RS_Entity::toggleSelected() {
-    return setSelected(!isSelected());
-    //toggleFlag(RS2::FlagSelected);
+bool RS_Entity::doSelectInDocument(const bool select, RS_Document* doc) {
+    if (select != getFlag(RS2::FlagSelected)) {
+        if (select && isLocked()) {
+            return false;
+        }
+        setSelectionFlag(select);
+        addToSelectionSet(select, doc);
+        return true;
+    }
+    return false;
 }
 
 /**
@@ -273,18 +269,18 @@ bool RS_Entity::toggleSelected() {
  * this function returns false.
  */
 bool RS_Entity::isSelected() const {
-	//bug 557, Selected entities in invisible layers are deleted
-	return getFlag(RS2::FlagSelected) && isVisible(); // fixme - renderperf - isVisible is costly
+    //bug 557, Selected entities in invisible layers are deleted
+    return getFlag(RS2::FlagSelected) && isVisible(); // fixme - renderperf - isVisible is costly
 }
 
 /**
  * @return true if a parent entity of this entity is selected.
  */
-bool RS_Entity::isParentSelected() const{
-    RS_Entity const* p = this;
-    while(p) {
+bool RS_Entity::isParentSelected() const {
+    auto p = this;
+    while (p != nullptr) {
         p = p->getParent();
-        if (p && p->isSelected()==true) {
+        if ((p != nullptr) && p->isSelected()) {
             return true;
         }
     }
@@ -296,10 +292,11 @@ bool RS_Entity::isParentSelected() const{
  *
  * @param on True to set, false to reset.
  */
-void RS_Entity::setProcessed(bool on) {
+void RS_Entity::setProcessed(const bool on) {
     if (on) {
         setFlag(RS2::FlagProcessed);
-    } else {
+    }
+    else {
         delFlag(RS2::FlagProcessed);
     }
 }
@@ -317,7 +314,7 @@ bool RS_Entity::isProcessed() const {
  * @param undone true: entity has become invisible.
  *               false: entity has become visible.
  */
-void RS_Entity::undoStateChanged([[maybe_unused]] bool undone){
+void RS_Entity::deletedStateChanged([[maybe_unused]] bool undone) {
     setSelected(false);
     update();
 }
@@ -325,44 +322,46 @@ void RS_Entity::undoStateChanged([[maybe_unused]] bool undone){
 /**
  * @return true if this entity or any parent entities are undone.
  */
-bool RS_Entity::isUndone() const {
-    if (!parent) {
-        return RS_Undoable::isUndone();
+bool RS_Entity::isDeleted() const {
+    if (m_parent == nullptr) {
+        return RS_Undoable::isDeleted();
     }
-    else {
-        return RS_Undoable::isUndone() || parent->isUndone();
-    }
+    return RS_Undoable::isDeleted() || m_parent->isDeleted();
 }
 
 /**
  * @return True if the entity is in the given range.
  */
-bool RS_Entity::isInWindow(RS_Vector v1, RS_Vector v2) const{
-    return
-        RS_Math::inBetween(getMin().x, v1.x, v2.x)
-        && RS_Math::inBetween(getMax().x, v1.x, v2.x)
-        && RS_Math::inBetween(getMin().y, v1.y, v2.y)
-        && RS_Math::inBetween(getMax().y, v1.y, v2.y);
+//******************************************************************************************************************************
+// FIXME!!! - sand - this method works incorrectly for the case where UCS is applied. So stretch etc that relies on it will fail!
+//******************************************************************************************************************************
+bool RS_Entity::isInWindow(const RS_Vector& v1, const RS_Vector& v2) const {
+    return RS_Math::inBetween(getMin().x, v1.x, v2.x) && RS_Math::inBetween(getMax().x, v1.x, v2.x) &&
+        RS_Math::inBetween(getMin().y, v1.y, v2.y) && RS_Math::inBetween(getMax().y, v1.y, v2.y);
 }
 
-double RS_Entity::areaLineIntegral() const{
+double RS_Entity::areaLineIntegral() const {
     return 0.;
 }
 
 LC_FirstMoment RS_Entity::firstMomentLineIntegral() const
 {
-    return {};
+    return momentLineIntegrals(RS_Vector{0.0, 0.0}).first;
 }
 
 LC_SecondMoment RS_Entity::secondMomentLineIntegral() const {
+    return momentLineIntegrals(RS_Vector{0.0, 0.0}).second;
+}
+
+LC_AreaMoments RS_Entity::momentLineIntegrals(const RS_Vector& /*origin*/) const {
     return {};
 }
 
-bool RS_Entity::isArc() const{
+bool RS_Entity::isArc() const {
     switch (rtti()) {
         case RS2::EntityArc:
         case RS2::EntityCircle:
-//ellipse implements its own test
+        //ellipse implements its own test
         case RS2::EntityEllipse:
             return true;
         default:
@@ -370,7 +369,7 @@ bool RS_Entity::isArc() const{
     }
 }
 
-bool RS_Entity::isArcCircleLine() const{
+bool RS_Entity::isArcCircleLine() const {
     switch (rtti()) {
         case RS2::EntityArc:
         case RS2::EntityCircle:
@@ -403,33 +402,38 @@ bool RS_Entity::isArcCircleLine() const{
 }*/
 
 /**
+ * @param coord
  * @param tolerance Tolerance.
  *
  * @retval true if the given point is on this entity.
  * @retval false otherwise
  */
-bool RS_Entity::isPointOnEntity(const RS_Vector& coord,
-                                double tolerance) const {
-    double dist = getDistanceToPoint(coord, nullptr, RS2::ResolveNone);
+bool RS_Entity::doIsPointOnEntity(const RS_Vector& coord, const double tolerance) const {
+    const double dist = getDistanceToPoint(coord, nullptr, RS2::ResolveNone);
     return dist <= std::abs(tolerance);
 }
 
-double RS_Entity::getDistanceToPoint(const RS_Vector& coord,
-                                     RS_Entity** entity,
-                                     RS2::ResolveLevel /*level*/,
-                                     double /*solidDist*/) const{
-    if (entity) {
-        *entity=const_cast<RS_Entity*>(this);
+bool RS_Entity::hasValidBorders() const {
+    return m_minV.valid && m_maxV.valid && std::isfinite(m_minV.x) && std::isfinite(m_minV.y) && std::isfinite(m_maxV.x)
+        && std::isfinite(m_maxV.y) && m_minV.x <= m_maxV.x && m_minV.y <= m_maxV.y;
+}
+
+double RS_Entity::doGetDistanceToPoint(const RS_Vector& coord, RS_Entity** entity, [[maybe_unused]]RS2::ResolveLevel level, [[maybe_unused]]double solidDist) const {
+    if (entity != nullptr) {
+        *entity = const_cast<RS_Entity*>(this);
     }
     double dToEntity = RS_MAXDOUBLE;
-    (void) getNearestPointOnEntity(coord, true, &dToEntity, entity);
+    (void)getNearestPointOnEntity(coord, true, &dToEntity, entity);
 
-    // RVT 6 Jan 2011 : Add selection by center point
-    if(getCenter().valid){
-        double dToCenter=getCenter().distanceTo(coord);
-        return std::min(dToEntity,dToCenter);
-    }else
-        return dToEntity;
+    // RVT 6 Jan 2011 : Add selection by center point.
+    // Only an entity of the drawing itself is picked by its center: the center of an arc inside a
+    // polyline, block reference, dimension or text does not pick that container, so a container is
+    // never nearer than its borders.
+    if (getCenter().valid && (m_parent == nullptr || m_parent->isDocument())) {
+        const double dToCenter = getCenter().distanceTo(coord);
+        return std::min(dToEntity, dToCenter);
+    }
+    return dToEntity;
 }
 
 /**
@@ -440,45 +444,48 @@ double RS_Entity::getDistanceToPoint(const RS_Vector& coord,
 * is ignored.
  */
 bool RS_Entity::isVisible() const {
+    // FIXME _ ADD _ isInvisible method to avoid negations over the code
     if (!getFlag(RS2::FlagVisible)) {
         return false;
     }
 
-    if (isUndone()) {
+    if (isDeleted()) {
         return false;
     }
 
-    // inserts are usually visible - the entities in them have their own
-    //   layers which might be frozen
-    // upd: i'm not sure if that is the best behaviour
-    //if (rtti()==RS2::EntityInsert) {
-    //	return true;
-    //}
-    // blocks are visible in editing window, issue#253
+    /*// blocks are visible in editing window, issue#253
     if (isDocument() && (rtti() == RS2::EntityBlock || rtti() == RS2::EntityInsert)) {
         return true;
-    }
+    }*/
     if (m_layer != nullptr) {
-        return !m_layer->isFrozen();
-    } else {
-        /*RS_EntityContainer* parent = getParent();
+        // An expansion child's layer pointer is copied verbatim from the
+        // entity it was cloned from (see the RS_Entity copy constructor);
+        // RS_Graphic::removeLayer() does not sweep a nested INSERT's own
+        // cached children, so this can already be dangling here once the
+        // entity belongs to a graphic (select an insert after deleting a
+        // layer a block it inserts, in turn, draws on). validatedLayer()
+        // only compares the pointer, so it is safe to call even then; the
+        // same fallback getLayerResolved() uses below when there is no
+        // explicit layer applies when the pointer no longer names one.
+        RS_Layer *layer = getGraphic() != nullptr ? validatedLayer(m_layer) : m_layer;
+        return layer == nullptr || !layer->isFrozen();
+    }
+    /*RS_EntityContainer* parent = getParent();
 if (parent && parent->isUndone()) {
         return false;
 }*/
-        RS_Layer* resolvedLayer = getLayerResolved();
-        if (resolvedLayer == nullptr) {
-            return true;
-        }
-        else {
-            return !resolvedLayer ->isFrozen();
-        }
+    const RS_Layer* resolvedLayer = getLayerResolved();
+    if (resolvedLayer == nullptr) {
+        return true;
     }
+    return !resolvedLayer->isFrozen();
 }
 
-void RS_Entity::setVisible(bool v) {
+void RS_Entity::setVisible(const bool v) {
     if (v) {
         setFlag(RS2::FlagVisible);
-    } else {
+    }
+    else {
         delFlag(RS2::FlagVisible);
     }
 }
@@ -487,22 +494,24 @@ void RS_Entity::setVisible(bool v) {
  * Sets the highlight status of the entity. Highlighted entities
  * usually indicate a feedback to a user action.
  */
-void RS_Entity::setHighlighted(bool on) {
+void RS_Entity::setHighlighted(const bool on) {
     if (on) {
         setFlag(RS2::FlagHighlighted);
-    } else {
+    }
+    else {
         delFlag(RS2::FlagHighlighted);
     }
 }
 
-bool RS_Entity::isTransparent() const{
+bool RS_Entity::isTransparent() const {
     return getFlag(RS2::FlagTransparent);
 }
 
-void RS_Entity::setTransparent(bool on) {
+void RS_Entity::setTransparent(const bool on) {
     if (on) {
         setFlag(RS2::FlagTransparent);
-    } else {
+    }
+    else {
         delFlag(RS2::FlagTransparent);
     }
 }
@@ -512,32 +521,46 @@ RS_Vector RS_Entity::getStartpoint() const {
 }
 
 RS_Vector RS_Entity::getEndpoint() const {
-	return {};
+    return {};
 }
 
 RS_VectorSolutions RS_Entity::getTangentPoint(const RS_Vector& /*point*/) const {
-	return {};
+    return {};
 }
 
-RS_Vector RS_Entity::getTangentDirection(const RS_Vector& /*point*/)const{
-	return {};
+RS_Vector RS_Entity::getTangentDirection(const RS_Vector& /*point*/) const {
+    return {};
 }
+
 /**
  * @return true if the entity is highlighted.
  */
-bool RS_Entity::isHighlighted() const{
+bool RS_Entity::isHighlighted() const {
     return getFlag(RS2::FlagHighlighted);
 }
 
 RS_Vector RS_Entity::getSize() const {
-    return maxV-minV;
+    return m_maxV - m_minV;
 }
 
 /**
  * @return true if the layer this entity is on is locked.
  */
-bool RS_Entity::isLocked() const{
-    return getLayer(true) && getLayer()->isLocked();
+bool RS_Entity::isLocked() const {
+    const auto layer = getLayer(true);
+    return layer != nullptr && layer->isLocked();
+}
+
+// FIXME - add something like isEditable() for entity
+bool RS_Entity::isEditable() const {
+    const auto layer = m_layer;
+    if (layer == nullptr) {
+        if (m_parent != nullptr) {
+            return m_parent->isEditable();
+        }
+        return true;
+    }
+    return layer->isLocked();
 }
 
 RS_Vector RS_Entity::getCenter() const {
@@ -545,24 +568,26 @@ RS_Vector RS_Entity::getCenter() const {
 }
 
 double RS_Entity::getRadius() const {
-	return RS_MAXDOUBLE;
+    return RS_MAXDOUBLE;
 }
 
-void RS_Entity::setRadius([[maybe_unused]] double r){}
+void RS_Entity::setRadius([[maybe_unused]] double r) {
+}
 
 /**
  * @return The parent graphic in which this entity is stored
  * or the parent's parent graphic or nullptr if none of the parents
  * are stored in a graphic.
  */
-RS_Graphic* RS_Entity::getGraphic() const{
-    if (rtti()==RS2::EntityGraphic) {
-        auto const* ret=static_cast<RS_Graphic const*>(this);
+RS_Graphic* RS_Entity::getGraphic() const {
+    if (rtti() == RS2::EntityGraphic) {
+        const auto* ret = static_cast<const RS_Graphic*>(this);
         return const_cast<RS_Graphic*>(ret);
-    } else if (!parent) {
+    }
+    if (m_parent == nullptr) {
         return nullptr;
     }
-    return parent->getGraphic();
+    return m_parent->getGraphic();
 }
 
 /**
@@ -570,14 +595,15 @@ RS_Graphic* RS_Entity::getGraphic() const{
  * or the parent's parent block or nullptr if none of the parents
  * are stored in a block.
  */
-RS_Block* RS_Entity::getBlock() const{
-    if (rtti()==RS2::EntityBlock) {
-        RS_Block const* ret=static_cast<RS_Block const*>(this);
+RS_Block* RS_Entity::getBlock() const {
+    if (rtti() == RS2::EntityBlock) {
+        const auto ret = static_cast<const RS_Block*>(this);
         return const_cast<RS_Block*>(ret);
-    } else if (!parent) {
+    }
+    if (m_parent == nullptr) {
         return nullptr;
     }
-    return parent->getBlock();
+    return m_parent->getBlock();
 }
 
 /** return the equation of the entity
@@ -589,8 +615,8 @@ m0 x^2 + m1 xy + m2 y^2 + m3 x + m4 y + m5 =0
 for linear:
 m0 x + m1 y + m2 =0
 **/
-LC_Quadratic RS_Entity::getQuadratic() const{
-		return LC_Quadratic{};
+LC_Quadratic RS_Entity::getQuadratic() const {
+    return LC_Quadratic{};
 }
 
 /**
@@ -598,15 +624,15 @@ LC_Quadratic RS_Entity::getQuadratic() const{
  * or the parent's parent block or nullptr if none of the parents
  * are stored in a block.
  */
-RS_Insert* RS_Entity::getInsert() const{
-    if (rtti()==RS2::EntityInsert) {
-        RS_Insert const* ret=static_cast<RS_Insert const*>(this);
+RS_Insert* RS_Entity::getInsert() const {
+    if (rtti() == RS2::EntityInsert) {
+        const auto ret = static_cast<const RS_Insert*>(this);
         return const_cast<RS_Insert*>(ret);
-    } else if (!parent) {
-        return nullptr;
-    } else {
-        return parent->getInsert();
     }
+    if (m_parent == nullptr) {
+        return nullptr;
+    }
+    return m_parent->getInsert();
 }
 
 /**
@@ -614,16 +640,16 @@ RS_Insert* RS_Entity::getInsert() const{
  * or the parent's parent block or insert or nullptr if none of the parents
  * are stored in a block or insert.
  */
-RS_Entity* RS_Entity::getBlockOrInsert() const{
+RS_Entity* RS_Entity::getBlockOrInsert() const {
     RS_Entity* ret{nullptr};
-    switch(rtti()){
+    switch (rtti()) {
         case RS2::EntityBlock:
         case RS2::EntityInsert:
-            ret=const_cast<RS_Entity*>(this);
+            ret = const_cast<RS_Entity*>(this);
             break;
         default:
-            if(parent) {
-                return parent->getBlockOrInsert();
+            if (m_parent != nullptr) {
+                return m_parent->getBlockOrInsert();
             }
     }
     return ret;
@@ -635,14 +661,15 @@ RS_Entity* RS_Entity::getBlockOrInsert() const{
  * are stored in a document. Note that a document is usually
  * either a Graphic or a Block.
  */
-RS_Document* RS_Entity::getDocument() const{
+RS_Document* RS_Entity::getDocument() const {
     if (isDocument()) {
-        RS_Document const* ret=static_cast<RS_Document const*>(this);
+        const auto ret = static_cast<const RS_Document*>(this);
         return const_cast<RS_Document*>(ret);
-    } else if (!parent) {
+    }
+    if (m_parent == nullptr) {
         return nullptr;
     }
-    return parent->getDocument();
+    return m_parent->getDocument();
 }
 
 /**
@@ -650,10 +677,11 @@ RS_Document* RS_Entity::getDocument() const{
  *
  * @param key Variable name (e.g. "$DIMASZ")
  * @param val Default value
+ * @param code
  */
-void RS_Entity::addGraphicVariable(const QString& key, double val, int code) {
-    RS_Graphic* graphic = getGraphic();
-    if (graphic) {
+void RS_Entity::addGraphicVariable(const QString& key, const double val, const int code) const {
+    const auto graphic = getGraphic();
+    if (graphic != nullptr) {
         graphic->addVariable(key, val, code);
     }
 }
@@ -663,10 +691,11 @@ void RS_Entity::addGraphicVariable(const QString& key, double val, int code) {
  *
  * @param key Variable name (e.g. "$DIMASZ")
  * @param val Default value
+ * @param code
  */
-void RS_Entity::addGraphicVariable(const QString& key, int val, int code) {
+void RS_Entity::addGraphicVariable(const QString& key, const int val, const int code) const {
     RS_Graphic* graphic = getGraphic();
-    if (graphic) {
+    if (graphic != nullptr) {
         graphic->addVariable(key, val, code);
     }
 }
@@ -676,11 +705,11 @@ void RS_Entity::addGraphicVariable(const QString& key, int val, int code) {
  *
  * @param key Variable name (e.g. "$DIMASZ")
  * @param val Default value
+ * @param code
  */
-void RS_Entity::addGraphicVariable(const QString& key,
-                                   const QString& val, int code) {
+void RS_Entity::addGraphicVariable(const QString& key, const QString& val, const int code) const {
     RS_Graphic* graphic = getGraphic();
-    if (graphic) {
+    if (graphic != nullptr) {
         graphic->addVariable(key, val, code);
     }
 }
@@ -694,10 +723,10 @@ void RS_Entity::addGraphicVariable(const QString& key,
  * @return value of variable or default value if the given variable
  *    doesn't exist.
  */
-double RS_Entity::getGraphicVariableDouble(const QString& key, double def) {
-    RS_Graphic* graphic = getGraphic();
-    double ret=def;
-    if (graphic) {
+double RS_Entity::getGraphicVariableDouble(const QString& key, const double def) const {
+    const RS_Graphic* graphic = getGraphic();
+    double ret = def;
+    if (graphic != nullptr) {
         ret = graphic->getVariableDouble(key, def);
     }
     return ret;
@@ -712,15 +741,14 @@ double RS_Entity::getGraphicVariableDouble(const QString& key, double def) {
  * @return value of variable or default value if the given variable
  *    doesn't exist.
  */
-int RS_Entity::getGraphicVariableInt(const QString& key, int def) const{
-    RS_Graphic* graphic = getGraphic();
-    int ret=def;
-    if (graphic) {
+int RS_Entity::getGraphicVariableInt(const QString& key, const int def) const {
+    const RS_Graphic* graphic = getGraphic();
+    int ret = def;
+    if (graphic != nullptr) {
         ret = graphic->getVariableInt(key, def);
     }
     return ret;
 }
-
 
 /**
  * A safe member function to return the given variable.
@@ -731,12 +759,10 @@ int RS_Entity::getGraphicVariableInt(const QString& key, int def) const{
  * @return value of variable or default value if the given variable
  *    doesn't exist.
  */
-QString RS_Entity::getGraphicVariableString(const QString& key,
-                                            const QString&  def) const
-{
-    RS_Graphic* graphic = getGraphic();
-    QString ret=def;
-    if (graphic) {
+QString RS_Entity::getGraphicVariableString(const QString& key, const QString& def) const {
+    const RS_Graphic* graphic = getGraphic();
+    QString ret = def;
+    if (graphic != nullptr) {
         ret = graphic->getVariableString(key, def);
     }
     return ret;
@@ -746,11 +772,10 @@ QString RS_Entity::getGraphicVariableString(const QString& key,
  * @return The unit the parent graphic works on or None if there's no
  * parent graphic.
  */
-RS2::Unit RS_Entity::getGraphicUnit() const
-{
-    RS_Graphic* graphic = getGraphic();
+RS2::Unit RS_Entity::getGraphicUnit() const {
+    const RS_Graphic* graphic = getGraphic();
     RS2::Unit ret = RS2::None;
-	if (graphic) {
+    if (graphic != nullptr) {
         ret = graphic->getUnit();
     }
     return ret;
@@ -759,16 +784,37 @@ RS2::Unit RS_Entity::getGraphicUnit() const
 RS_Layer* RS_Entity::getLayerResolved() const {
     // we have no layer but a parent that might have one.
     // return parent's layer instead:
+    RS_Layer *l = nullptr;
     if (m_layer == nullptr /*|| layer->getName()=="ByBlock"*/) {
-        if (parent != nullptr) {
-            return parent->getLayerResolved();
-        } else {
-            return nullptr;
+        if (m_parent != nullptr) {
+            return m_parent->getLayerResolved();
         }
+        return nullptr;
     }
-    else{
-        return m_layer;
-    }
+    l = m_layer;
+    // When the entity is in a document, never hand out dangling layer
+    // pointers (block expand / hover quick-info crashed on getName()).
+    if (getGraphic() != nullptr)
+        return validatedLayer(l);
+    return l;
+}
+
+RS_Layer *RS_Entity::validatedLayer(RS_Layer *layer) const {
+    if (layer == nullptr)
+        return nullptr;
+    RS_Graphic *g = getGraphic();
+    if (g == nullptr)
+        return nullptr;
+    RS_LayerList *list = g->getLayerList();
+    // contains() only compares pointers — safe even if layer is dangling.
+    if (list == nullptr || !list->contains(layer))
+        return nullptr;
+    return layer;
+}
+
+bool RS_Entity::layerNameEquals(RS_Layer *layer, const QString &name) const {
+    RS_Layer *valid = validatedLayer(layer);
+    return valid != nullptr && valid->getName() == name;
 }
 
 /**
@@ -781,22 +827,25 @@ RS_Layer* RS_Entity::getLayerResolved() const {
  * @return pointer to the layer this entity is on. If the layer
  * is set to nullptr the layer of the next parent that is not on
  * layer nullptr is returned. If all parents are on layer nullptr, nullptr
- * is returned.
+ * is returned. When resolve is true and the entity belongs to a graphic,
+ * unregistered (dangling) layer pointers are treated as nullptr.
  */
-RS_Layer* RS_Entity::getLayer(bool resolve) const {
+RS_Layer* RS_Entity::getLayer(const bool resolve) const {
     if (resolve) {
         // we have no layer but a parent that might have one.
         // return parent's layer instead:
         if (m_layer == nullptr /*|| layer->getName()=="ByBlock"*/) {
-            if (parent != nullptr) {
-                return parent->getLayer(true);
-            } else {
-                return nullptr;
+            if (m_parent != nullptr) {
+                return m_parent->getLayer(true);
             }
+            return nullptr;
         }
+        if (getGraphic() != nullptr)
+            return validatedLayer(m_layer);
+        return m_layer;
     }
 
-// return our layer. might still be nullptr:
+    // return our layer. might still be nullptr (unresolved / raw pointer):
     return m_layer;
 }
 
@@ -805,9 +854,10 @@ RS_Layer* RS_Entity::getLayer(bool resolve) const {
  */
 void RS_Entity::setLayer(const QString& name) {
     RS_Graphic* graphic = getGraphic();
-    if (graphic) {
+    if (graphic != nullptr) {
         m_layer = graphic->findLayer(name);
-    } else {
+    }
+    else {
         m_layer = nullptr;
     }
 }
@@ -825,74 +875,74 @@ void RS_Entity::setLayer(RS_Layer* l) {
  * of its parents) are in a graphic the layer is set to nullptr.
  */
 void RS_Entity::setLayerToActive() {
-    RS_Graphic* graphic = getGraphic();
+    const RS_Graphic* graphic = getGraphic();
+    setLayer(graphic != nullptr ? graphic->getActiveLayer() : nullptr);
+}
 
-    if (graphic) {
-        m_layer = graphic->getActiveLayer();
-    } else {
-        m_layer = nullptr;
+void RS_Entity::setPenAndLayerToActive() {
+    setLayerToActive();
+    const auto doc = getDocument();
+    if (doc != nullptr) {
+        m_pImpl->pen = doc->getActivePen();
     }
 }
 
 RS_Pen RS_Entity::getPenResolved() const {
     RS_Pen p = m_pImpl->pen;
-    // use parental attributes (e.g. vertex of a polyline, block
-    // entities when they are drawn in block documents):
-    if (parent != nullptr && parent->rtti() != RS2::EntityGraphic) {
-        //if pen is invalid gets all from parent
-        if (!p.isValid()) {
-            p = parent->getPen(false);
-        }
-        //pen is valid, verify byBlock parts
-        RS_EntityContainer *ep = parent;
-        //If parent is byblock check parent.parent (nested blocks)
-        while (p.isColorByBlock()) {
-            if (ep) {
-                p.setColorFromPen(parent->getPen(false)); // fixme - check whether resolved pen is actually needed there...
-                ep = ep->parent;
-            } else
-                break;
-        }
-        ep = parent;
-        while (p.isWidthByBlock()) {
-            if (ep) {
-                p.setWidthFromPen(parent->getPen(false)); // fixme - check whether resolved pen is actually needed there...
-                ep = ep->parent;
-            } else
-                break;
-        }
-        ep = parent;
-        while (p.isLineTypeByBlock()) {
-            if (ep) {
-                p.setLineTypeFromPen(parent->getPen(false)); // fixme - check whether resolved pen is actually needed there...
-                ep = ep->parent;
-            } else
-                break;
+    const RS_Entity *owner = this;
+    // Invalid container pens mean transparent inheritance, not a default pen.
+    // Graphic is a document boundary, never a containing INSERT's block pen.
+    while (!p.isValid() && owner->m_parent != nullptr && owner->m_parent->rtti() != RS2::EntityGraphic) {
+        owner = owner->m_parent;
+        p = owner->getPen(false);
+    }
+    if (!p.isValid()) return p;
+    const RS_Entity *colorOwner=owner, *widthOwner=owner, *typeOwner=owner;
+    // Only a ByBlock component looks further up. This function runs for every
+    // entity of every repaint, and most pens have no such component.
+    if (p.isColorByBlock() || p.isWidthByBlock() || p.isLineTypeByBlock()) {
+        for (const RS_Entity *ancestor=owner->m_parent;
+             ancestor != nullptr && ancestor->rtti() != RS2::EntityGraphic;
+             ancestor=ancestor->m_parent) {
+            const RS_Pen inherited=ancestor->getPen(false);
+            if (!inherited.isValid()) continue;
+            if (p.isColorByBlock()) { p.setColorFromPen(inherited);colorOwner=ancestor; }
+            if (p.isWidthByBlock()) { p.setWidthFromPen(inherited);widthOwner=ancestor; }
+            if (p.isLineTypeByBlock()) { p.setLineTypeFromPen(inherited);typeOwner=ancestor; }
+            if (!p.isColorByBlock()&&!p.isWidthByBlock()&&!p.isLineTypeByBlock()) break;
         }
     }
 
-    // use layer's color:
-    bool colorByLayer = p.isColorByLayer();
-    bool widthByLayer = p.isWidthByLayer();
-    bool lineByLayer = p.isLineTypeByLayer();
+    // Each ByLayer component belongs to the nearest valid pen that supplied
+    // that component. A child's own layer must not replace an INSERT's layer
+    // after ByBlock has explicitly inherited the INSERT's ByLayer component.
+    const bool colorByLayer = p.isColorByLayer();
+    const bool widthByLayer = p.isWidthByLayer();
+    const bool lineByLayer = p.isLineTypeByLayer();
     if (colorByLayer || widthByLayer || lineByLayer) {
-        RS_Layer *l = getLayerResolved();
-        // check byLayer attributes:
-        if (l != nullptr) {
-            const RS_Pen &layerPen = l->getPen();
-            if (colorByLayer) {
-                p.setColorFromPen(layerPen);
+        // Drop dangling layer pointers left on block members after import
+        // (updateInserts crash: getName/getPen on freed RS_Layer).
+        // An ancestor that has no layer leaves the layer of this entity in
+        // charge, as it was before the components were told apart.
+        const auto layerOf = [this](const RS_Entity *supplier) {
+            RS_Layer *layer = supplier->validatedLayer(supplier->getLayerResolved());
+            if (layer == nullptr && supplier != this)
+                layer = validatedLayer(getLayerResolved());
+            return layer;
+        };
+        if (colorOwner == widthOwner && widthOwner == typeOwner) {
+            // The rule: one entity supplies all three components. One lookup
+            // and one copy of the layer's pen, on every repaint of every entity.
+            if (RS_Layer *layer = layerOf(colorOwner)) {
+                const RS_Pen layerPen = layer->getPen();
+                if (colorByLayer) p.setColorFromPen(layerPen);
+                if (widthByLayer) p.setWidthFromPen(layerPen);
+                if (lineByLayer) p.setLineTypeFromPen(layerPen);
             }
-
-            // use layer's width:
-            if (widthByLayer) {
-                p.setWidthFromPen(layerPen);
-            }
-
-            // use layer's linetype:
-            if (lineByLayer) {
-                p.setLineTypeFromPen(layerPen);
-            }
+        } else {
+            if (colorByLayer) if (RS_Layer *layer = layerOf(colorOwner)) p.setColorFromPen(layer->getPen());
+            if (widthByLayer) if (RS_Layer *layer = layerOf(widthOwner)) p.setWidthFromPen(layer->getPen());
+            if (lineByLayer) if (RS_Layer *layer = layerOf(typeOwner)) p.setLineTypeFromPen(layer->getPen());
         }
     }
     return p;
@@ -909,11 +959,11 @@ RS_Pen RS_Entity::getPenResolved() const {
  *
  * @return Pen for this entity.
  */
-RS_Pen RS_Entity::getPen(bool resolve) const {
+RS_Pen RS_Entity::getPen(const bool resolve) const {
     return resolve ? getPenResolved() : m_pImpl->pen;
 }
 
-void RS_Entity::setPen(const RS_Pen& pen) {
+void RS_Entity::setPen(const RS_Pen& pen) const {
     m_pImpl->pen = pen;
 }
 
@@ -922,11 +972,12 @@ void RS_Entity::setPen(const RS_Pen& pen) {
  * the graphic this entity is in. If this entity (and none
  * of its parents) are in a graphic the pen is not changed.
  */
-void RS_Entity::setPenToActive() {
-    RS_Document* doc = getDocument();
+void RS_Entity::setPenToActive() const {
+    const RS_Document* doc = getDocument();
     if (doc != nullptr) {
         m_pImpl->pen = doc->getActivePen();
-    } else {
+    }
+    else {
         //RS_DEBUG->print(RS_Debug::D_WARNING, "RS_Entity::setPenToActive(): "
         //                "No document / active pen linked to this entity.");
     }
@@ -940,17 +991,13 @@ void RS_Entity::setPenToActive() {
  * by the given offset. This default implementation moves the
  * whole entity if it is completely inside the given range.
  */
-void RS_Entity::stretch(const RS_Vector& firstCorner,
-                        const RS_Vector& secondCorner,
-                        const RS_Vector& offset) {
-
+void RS_Entity::stretch(const RS_Vector& firstCorner, const RS_Vector& secondCorner, const RS_Vector& offset) {
     //e->calculateBorders();
-    if (getMin().isInWindow(firstCorner, secondCorner) &&
-            getMax().isInWindow(firstCorner, secondCorner)) {
-
+    if (getMin().isInWindow(firstCorner, secondCorner) && getMax().isInWindow(firstCorner, secondCorner)) {
         move(offset);
     }
 }
+
 // fixme - sand - it seems  this method is   not used
 /**
  * @return Factor for scaling the line styles considering the current
@@ -1005,7 +1052,7 @@ void RS_Entity::stretch(const RS_Vector& firstCorner,
  * @return User defined variable connected to this entity or nullptr if not found.
  */
 QString RS_Entity::getUserDefVar(const QString& key) const {
-    auto it=m_pImpl->varList.find(key);
+    const auto it = m_pImpl->varList.find(key);
     return (it == m_pImpl->varList.end()) ? QString{} : it->second;
 }
 
@@ -1015,41 +1062,55 @@ QString RS_Entity::getUserDefVar(const QString& key) const {
  * @bool
  * return a line tangent to entity and orthogonal to the line (*normal)
  */
-RS_Vector RS_Entity::getNearestOrthTan(const RS_Vector& /*coord*/,
-                    const RS_Line& /*normal*/,
-					bool /*onEntity = false*/) const{
-        return RS_Vector(false);
+RS_Vector RS_Entity::getNearestOrthTan(const RS_Vector& /*coord*/, const RS_Line& /*normal*/, bool /*onEntity = false*/) const {
+    return RS_Vector(false);
 }
-
 
 /**
  * Add a user defined variable to this entity.
  */
-void RS_Entity::setUserDefVar(QString key, QString val) {
+void RS_Entity::setUserDefVar(QString key, QString val) const {
     m_pImpl->varList.emplace(key, val);
 }
 
 /**
  * Deletes the given user defined variable.
  */
-void RS_Entity::delUserDefVar(QString key) {
+void RS_Entity::delUserDefVar(const QString& key) const {
     m_pImpl->varList.erase(key);
 }
 
 /**
  * @return A list of all keys connected to this entity.
  */
-std::vector<QString> RS_Entity::getAllKeys() const{
+std::vector<QString> RS_Entity::getAllKeys() const {
     std::vector<QString> ret;
-    for(auto const& [key, val]: m_pImpl->varList){
+    for (const auto& [key, val] : m_pImpl->varList) {
         ret.push_back(key);
     }
     return ret;
 }
 
+std::size_t RS_Entity::userDefVarCount() const {
+    return m_pImpl->varList.size();
+}
+
 const std::vector<std::shared_ptr<DRW_Variant>> &
 RS_Entity::getDrwExtData() const {
   return m_pImpl->drwExtData;
+}
+
+bool RS_Entity::cloneMetadataFits(std::size_t variables, std::size_t stringUnits,
+                                 std::size_t reactors) const noexcept {
+    if (m_pImpl->varList.size() > variables || m_pImpl->m_reactorHandles.size() > reactors) return false;
+    for (const auto& [key, value] : m_pImpl->varList) {
+        const auto a = static_cast<std::size_t>(key.size()), b = static_cast<std::size_t>(value.size());
+        if (a > stringUnits) return false;
+        stringUnits -= a;
+        if (b > stringUnits) return false;
+        stringUnits -= b;
+    }
+    return true;
 }
 
 void RS_Entity::setDrwExtData(
@@ -1069,6 +1130,8 @@ void RS_Entity::setPlotStyleHandle(quint32 h) {
 }
 int RS_Entity::shadowMode() const { return m_pImpl->m_shadowMode; }
 void RS_Entity::setShadowMode(int mode) { m_pImpl->m_shadowMode = mode; }
+quint32 RS_Entity::shadowHandle() const { return m_pImpl->m_shadowHandle; }
+void RS_Entity::setShadowHandle(quint32 h) { m_pImpl->m_shadowHandle = h; }
 quint32 RS_Entity::fullVisualStyleHandle() const {
   return m_pImpl->m_fullVisualStyleH;
 }
@@ -1084,87 +1147,137 @@ void RS_Entity::setVisualStyleHandles(quint32 full, quint32 face,
   m_pImpl->m_faceVisualStyleH = face;
   m_pImpl->m_edgeVisualStyleH = edge;
 }
+const std::vector<quint32>& RS_Entity::reactorHandles() const {
+  return m_pImpl->m_reactorHandles;
+}
+void RS_Entity::setReactorHandles(std::vector<quint32> handles) {
+  m_pImpl->m_reactorHandles = std::move(handles);
+}
+quint32 RS_Entity::xDictHandle() const { return m_pImpl->m_xDictHandle; }
+void RS_Entity::setXDictHandle(quint32 h) { m_pImpl->m_xDictHandle = h; }
 quint32 RS_Entity::sourceHandle() const { return m_pImpl->m_sourceHandle; }
 void RS_Entity::setSourceHandle(quint32 h) { m_pImpl->m_sourceHandle = h; }
 
+unsigned long long RS_Entity::lineage() const { return m_pImpl->m_lineage; }
+void RS_Entity::setLineage(const unsigned long long lineage) { m_pImpl->m_lineage = lineage; }
+unsigned long long RS_Entity::newLineage() {
+    static unsigned long long counter = 0;
+    return ++counter;
+}
+unsigned long long RS_Entity::ownerLineage() const { return m_pImpl->m_ownerLineage; }
+void RS_Entity::setOwnerLineage(const unsigned long long lineage) { m_pImpl->m_ownerLineage = lineage; }
+
+void RS_Entity::clearDwgProvenance(const unsigned what) {
+    if ((what & Identity) != 0) {
+        m_pImpl->m_sourceHandle = 0;
+        m_pImpl->m_xDictHandle = 0;
+        m_pImpl->m_reactorHandles.clear();
+    }
+    if ((what & TableRefs) != 0) {
+        m_pImpl->m_materialHandle = 0;
+        m_pImpl->m_plotStyleHandle = 0;
+        m_pImpl->m_shadowHandle = 0;
+        m_pImpl->m_fullVisualStyleH = 0;
+        m_pImpl->m_faceVisualStyleH = 0;
+        m_pImpl->m_edgeVisualStyleH = 0;
+    }
+}
+
 //! constructionLayer contains entities of infinite length, constructionLayer doesn't show up in print
-bool RS_Entity::isConstruction(bool typeCheck) const{
-    if(typeCheck &&  getParent() &&  rtti() != RS2::EntityLine){
+bool RS_Entity::isConstruction(const bool typeCheck) const {
+    if (typeCheck && (getParent() != nullptr) && rtti() != RS2::EntityLine) {
         // do not expand entities on construction layers, except lines
         return false;
     }
 
     // Issue #1773, hatch filling curves are not shown as infinite on construction layers
-    if (getFlag(RS2::FlagHatchChild)){
+    if (getFlag(RS2::FlagHatchChild)) {
         return false;
     }
     /*if (isHatchMember(this))
         return false;*/
 
-    return (m_layer != nullptr) && m_layer->isConstruction();
+    // A polyline's segments and the lines a spline is drawn with carry no
+    // layer of their own, so that they follow their owner's; they are its own
+    // geometry and are drawn and caught as construction lines with it. The
+    // parts a dimension, a leader or a glyph is built from carry none either,
+    // and are not drawn as construction lines, so only a polyline and a
+    // spline are looked through. The layer is walked to rather than resolved
+    // with getLayer(): this is called for every entity of a frame, and no
+    // name is read from the layer.
+    const RS_Entity* entity = this;
+    while (entity->m_layer == nullptr && entity->m_parent != nullptr &&
+           (entity->m_parent->rtti() == RS2::EntityPolyline ||
+            entity->m_parent->rtti() == RS2::EntitySpline)) {
+        entity = entity->m_parent;
+    }
+    return (entity->m_layer != nullptr) && entity->m_layer->isConstruction();
 }
 
 //! whether printing is enabled or disabled for the entity's layer
-bool RS_Entity::isPrint(void) const{
+bool RS_Entity::isPrint() const {
     return nullptr == m_layer || m_layer->isPrint();
 }
 
-bool RS_Entity::trimmable() const{
-    switch(rtti()){
-    case RS2::EntityArc:
-    case RS2::EntityCircle: // fixme - check whether prepareTrim() is supported there?
-    case RS2::EntityEllipse:
-    case RS2::EntityHyperbola:
-    case RS2::EntityLine:
-    case RS2::EntityParabola:
-    case RS2::EntitySplinePoints: // fixme - check whether prepareTrim() is supported there?
-        return true;
-    default:
-        return false;
+bool RS_Entity::trimmable() const {
+    switch (rtti()) {
+        case RS2::EntityOffsetCurve:
+            // The native curve is a spline container, not a trimmable atomic entity.
+            return false;
+        case RS2::EntityArc:
+        case RS2::EntityCircle: // fixme - check whether prepareTrim() is supported there?
+        case RS2::EntityEllipse:
+        case RS2::EntityHyperbola:
+        case RS2::EntityLine:
+        case RS2::EntityParabola:
+        case RS2::EntitySplinePoints: // fixme - check whether prepareTrim() is supported there?
+            return true;
+        default:
+            return false;
     }
 }
 
-RS_VectorSolutions RS_Entity::getRefPoints() const{
-	return RS_VectorSolutions();
+RS_VectorSolutions RS_Entity::getRefPoints() const {
+    return RS_VectorSolutions();
 }
 
-RS_Vector RS_Entity::getNearestRef(const RS_Vector& coord,double* dist) const{
-	RS_VectorSolutions const&& s = getRefPoints();
-	return s.getClosest(coord, dist);
+RS_Vector RS_Entity::doGetNearestRef(const RS_Vector& coord, double* dist) const {
+    const RS_VectorSolutions&& s = getRefPoints();
+    return s.getClosest(coord, dist);
 }
 
-RS_Vector RS_Entity::getNearestSelectedRef(const RS_Vector& coord,
-										   double* dist) const{
+RS_Vector RS_Entity::doGetNearestSelectedRef(const RS_Vector& coord, double* dist) const {
     if (isSelected()) {
         return getNearestRef(coord, dist);
     }
-    else {
-        return RS_Vector(false);
-    }
+    return RS_Vector(false);
 }
 
+// fixme - sand - is it proper location of the operator? It adds references to child entities
 /**
  * Dumps the elements data to stdout.
  */
-std::ostream& operator << (std::ostream& os, RS_Entity& e) {
+std::ostream& operator <<(std::ostream& os, RS_Entity& e) {
     //os << "Warning: Virtual entity!\n";
     //return os;
 
     os << " {Entity id: " << e.m_id;
-    if (e.parent) {
-        os << " | parent id: " << e.parent->getId() << "\n";
-    } else {
+    if (e.m_parent != nullptr) {
+        os << " | parent id: " << e.m_parent->getId() << "\n";
+    }
+    else {
         os << " | no parent\n";
     }
 
     os << " flags: " << (e.getFlag(RS2::FlagVisible) ? "RS2::FlagVisible" : "");
-    os << (e.getFlag(RS2::FlagUndone) ? " RS2::FlagUndone" : "");
+    os << (e.getFlag(RS2::FlagDeleted) ? " RS2::FlagUndone" : "");
     os << (e.getFlag(RS2::FlagSelected) ? " RS2::FlagSelected" : "");
     os << "\n";
 
-    if (!e.m_layer) {
+    if (e.m_layer == nullptr) {
         os << " layer: nullptr ";
-    } else {
+    }
+    else {
         os << " layer: " << e.m_layer->getName().toLatin1().data() << " ";
         os << " layer address: " << e.m_layer << " ";
     }
@@ -1172,48 +1285,49 @@ std::ostream& operator << (std::ostream& os, RS_Entity& e) {
     os << e.m_pImpl->pen << "\n";
 
     os << "variable list:\n";
-    for(auto const& v: e.m_pImpl->varList){
-        os << v.first.toLatin1().data()<< ": "
-           << v.second.toLatin1().data()
-           << ", ";
+    for (const auto& [fst, snd] : e.m_pImpl->varList) {
+        os << fst.toLatin1().data() << ": " << snd.toLatin1().data() << ", ";
     }
 
     // There should be a better way then this...
-    switch(e.rtti()) {
+    switch (e.rtti()) {
         case RS2::EntityPoint:
-            os << (RS_Point&)e;
+            os << static_cast<RS_Point&>(e);
             break;
 
         case RS2::EntityLine:
-            os << (RS_Line&)e;
+            os << static_cast<RS_Line&>(e);
             break;
 
         case RS2::EntityPolyline:
-            os << (RS_Polyline&)e;
+            os << static_cast<RS_Polyline&>(e);
             break;
 
         case RS2::EntityArc:
-            os << (RS_Arc&)e;
+            os << static_cast<RS_Arc&>(e);
             break;
 
         case RS2::EntityCircle:
-            os << (RS_Circle&)e;
+            os << static_cast<RS_Circle&>(e);
             break;
 
         case RS2::EntityEllipse:
-            os << (RS_Ellipse&)e;
+            os << static_cast<RS_Ellipse&>(e);
+            break;
+        case RS2::EntityHyperbola:
+            os << static_cast<LC_Hyperbola&>(e);
             break;
 
         case RS2::EntityInsert:
-            os << (RS_Insert&)e;
+            os << static_cast<RS_Insert&>(e);
             break;
 
         case RS2::EntityMText:
-            os << (RS_MText&)e;
+            os << static_cast<RS_MText&>(e);
             break;
 
         case RS2::EntityText:
-            os << (RS_Text&)e;
+            os << static_cast<RS_Text&>(e);
             break;
 
         default:
@@ -1226,11 +1340,9 @@ std::ostream& operator << (std::ostream& os, RS_Entity& e) {
 }
 
 bool RS_Entity::isParentIgnoredOnModifications() const {
-     return parent != nullptr && parent->ignoredOnModification();
+    return m_parent != nullptr && (m_parent->rtti() == RS2::EntityOffsetCurve || m_parent->ignoredOnModification());
 }
 
-
-unsigned long long RS_Entity::getId() const
-{
+unsigned long long RS_Entity::getId() const {
     return m_pImpl != nullptr ? m_id : 0ULL;
 }

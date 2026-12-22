@@ -38,18 +38,18 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QDebug>
+#include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
+#include <QPushButton>
 #include <QSettings>
 #include <QSplashScreen>
-
-#include <QDir>
-#include <QPushButton>
 #include <QTimer>
 #include <QToolBar>
+#include <clocale>
 
 #include "console_command_utils.h"
 #include "console_dxf2dwg.h"
@@ -62,20 +62,34 @@
 #include "lc_application.h"
 #include "lc_crash_handler.h"
 #include "main.h"
+#include "rs_debug.h"
 
+#if !defined(BUILD_TESTS) && !defined(LC_OFFSET_GEOMETRY_WORKER)
 #include "lc_iconcolorsoptions.h"
+#include "lc_releasechecker.h"
 #include "qc_applicationwindow.h"
 #include "qg_dlginitial.h"
-#include "rs_debug.h"
 #include "rs_fontlist.h"
 #include "rs_patternlist.h"
 #include "rs_settings.h"
 #include "rs_system.h"
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <io.h>
+#include <windows.h>
+#endif
+
 // default version: if not supplied by during building
 #ifndef LC_VERSION
 #define LC_VERSION "2.2.2-alpha"
 #endif
+
+// The application directory name is stringified, so a quoted value (#3003)
+// would put the quotes into every resource path.
+static_assert(XSTR(QC_APPDIR)[0] != '"', "define QC_APPDIR without quotes");
 
 // fixme - sand - files - complete refactoring
 namespace
@@ -85,24 +99,69 @@ const std::string g_lcVersion{"LC_VISION=" XSTR(LC_VERSION)};
 
 // update splash for alpha/beta names)
     void updateSplash(const std::unique_ptr<QSplashScreen>& splash);
-}
 
-void showFirstLoadSetupDialog(bool first_load) {
-    LC_GROUP_GUARD("Defaults");
-    {
-        QString unit = LC_GET_STR("Unit", "Invalid");
-        // show initial config dialog:
-        if (first_load){
-            RS_DEBUG->print("main: show initial config dialog..");
-            QG_DlgInitial di(nullptr);
-            QPixmap pxm(":/images/intro_librecad.png");
-            di.setPixmap(pxm);
-            if (di.exec()) {
-                unit = LC_GET_STR("Unit", "None");
-            }
-            RS_DEBUG->print("main: show initial config dialog: OK");
+#ifdef Q_OS_WIN
+/**
+ * On Windows LibreCAD is a GUI program with no console of its own. A converter
+ * (librecad dxf2pdf ...) or --help started from a terminal writes its messages
+ * to that terminal; output redirected to a file or a pipe stays where it was
+ * sent. Call it before the first Qt message.
+ */
+void attachToParentConsole() {
+    // Without a console window Qt logs to OutputDebugString, even when stderr
+    // is a file or a pipe, unless told otherwise before its first message.
+    const HANDLE errorHandle = GetStdHandle(STD_ERROR_HANDLE);
+    if (errorHandle != nullptr && errorHandle != INVALID_HANDLE_VALUE) {
+        const DWORD errorType = GetFileType(errorHandle);
+        if (errorType == FILE_TYPE_DISK || errorType == FILE_TYPE_PIPE) {
+            qputenv("QT_FORCE_STDERR_LOGGING", "1");
         }
     }
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
+        return; // started from Explorer, or a console build that has its own
+    }
+    FILE* reopened = nullptr;
+    if (_fileno(stdout) < 0) {
+        freopen_s(&reopened, "CONOUT$", "w", stdout);
+    }
+    if (_fileno(stderr) < 0) {
+        freopen_s(&reopened, "CONOUT$", "w", stderr);
+    }
+}
+
+/**
+ * Whether main() will print --help or the list of debug levels (--debug?)
+ * and exit. It reads the arguments exactly as main() does, which only parses
+ * them after the application, and its first messages, exist.
+ */
+bool printsHelpText(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        QString argument = QString::fromLocal8Bit(argv[i]);
+        if (argument.compare("-h", Qt::CaseInsensitive) == 0
+            || argument.compare("--help", Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+        if (argument.startsWith("-d", Qt::CaseInsensitive) || argument.startsWith("--debug", Qt::CaseInsensitive)) {
+            argument.remove(QRegularExpression("^-d"));
+            argument.remove(QRegularExpression("^--debug"));
+            if (argument.isEmpty() && i + 1 < argc) {
+                argument = QString::fromLocal8Bit(argv[++i]); // the level as its own argument
+            }
+            if (argument.startsWith('?')) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+#endif
+}
+
+bool showFirstLoadSetupDialog() {
+    RS_DEBUG->print("main: show initial config dialog..");
+    QG_DlgInitial di(nullptr);
+    di.setPixmap(QPixmap(":/images/intro_librecad.png"));
+    return di.exec() == QDialog::Accepted;
 }
 
 int showHelpMessage() {
@@ -127,6 +186,7 @@ int showHelpMessage() {
     qDebug()<<"";
     qDebug()<<"  -h, --help\tdisplay this message";
     qDebug()<<"  -d, --debug <level>";
+    qDebug()<<"  --\t\ttreat all following arguments as drawing names";
     qDebug()<<"";
     RS_DEBUG->print( RS_Debug::D_NOTHING, "possible debug levels:");
     RS_DEBUG->print( RS_Debug::D_NOTHING, "    %d Nothing", RS_Debug::D_NOTHING);
@@ -166,8 +226,8 @@ void loadTranslations() {
     RS_DEBUG->print("main: loading translation..");
 
     LC_GROUP("Appearance");
-    QString lang = LC_GET_STR("Language", "en");
-    QString langCmd = LC_GET_STR("LanguageCmd", "en");
+    const QString lang = LC_GET_STR("Language", "en");
+    const QString langCmd = LC_GET_STR("LanguageCmd", "en");
     LC_GROUP_END();
 
     RS_SYSTEM->loadTranslation(lang, langCmd);
@@ -177,13 +237,13 @@ void loadTranslations() {
 void initSystem(char** argv, LC_Application& app) {
     RS_DEBUG->print("param 0: %s", argv[0]);
 
-    QFileInfo prgInfo( QFile::decodeName(argv[0]) );
-    QString prgDir(prgInfo.absolutePath());
+    const QFileInfo prgInfo( QFile::decodeName(argv[0]) );
+    const QString prgDir(prgInfo.absolutePath());
 
     RS_SYSTEM->init(app.applicationName(), app.applicationVersion(), XSTR(QC_APPDIR), prgDir);
 }
 
-void loadFilesOnStartup(QSplashScreen *splash, QC_ApplicationWindow& appWin, [[maybe_unused]]LC_Application& app, QStringList fileList) {
+void loadFilesOnStartup(QSplashScreen *splash, const QC_ApplicationWindow& appWin, [[maybe_unused]]LC_Application& app, QStringList fileList) {
     RS_DEBUG->print("main: loading files..");
 #ifdef __APPLE__
     // get the file list from LC_Application
@@ -207,7 +267,7 @@ int execApplication(LC_Application& app) {
     RS_DEBUG->print("main: entering Qt event loop");
     QCoreApplication::processEvents();
 
-    int return_code = app.exec();
+    const int return_code = app.exec();
 
     RS_DEBUG->print("main: exited Qt event loop");
 
@@ -217,7 +277,7 @@ int execApplication(LC_Application& app) {
 }
 
 //
-bool setupDebugLevel(char level) {
+bool setupDebugLevel(const char level) {
     switch(level){
         case '?' : {
             showDebugSetupHelpMessage();
@@ -266,8 +326,6 @@ bool setupDebugLevel(char level) {
  * Main. Creates Application window.
  */
  // fixme - sand - refactor and split to several specialized functions
-#ifndef BUILD_TESTS
-
 int main(int argc, char** argv) {
 
 #ifdef QUICK_TEST
@@ -294,9 +352,14 @@ int main(int argc, char** argv) {
     //
     //     dxf2pdf [options] ...
     //
+    QStringList consoleCommands = LC_Console::converterCommandNames();
+    consoleCommands.append(QStringLiteral("dwg-admission-report"));
     const LC_Console::CommandContext consoleCommand =
-        LC_Console::detectCommand(argc, argv, LC_Console::converterCommandNames());
+        LC_Console::detectCommand(argc, argv, consoleCommands);
     if (!consoleCommand.commandName.isEmpty()) {
+#ifdef Q_OS_WIN
+        attachToParentConsole();
+#endif
         const QString& command = consoleCommand.commandName;
         if (command == "dxf2pdf")
             return console_dxf2pdf(argc, argv);
@@ -320,7 +383,18 @@ int main(int argc, char** argv) {
         if (command == "slidelib")
             return console_slidelib(argc, argv);
 #endif
+        if (command == "dwg-admission-report")
+            return consoleDwgAdmissionReport(argc, argv);
     }
+
+    // QApplication consumes options such as -style=... even after --.
+    const QStringList literalFiles = takeLiteralFileArguments(argc, argv);
+
+#ifdef Q_OS_WIN
+    if (printsHelpText(argc, argv)) {
+        attachToParentConsole();
+    }
+#endif
 
     RS_DEBUG->setLevel(RS_Debug::D_WARNING);
 
@@ -331,9 +405,19 @@ int main(int argc, char** argv) {
     // larger than the screen edge would otherwise allow. RoundPreferFloor
     // gives stable integer scales and is the conventional Qt6 hardening.
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
-        Qt::HighDpiScaleFactorRoundingPolicy::RoundPreferFloor);
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::RoundPreferFloor);
 #endif
+
+#ifdef Q_OS_LINUX
+    const QByteArray xcursorPathEnv = qgetenv("XCURSOR_PATH");
+    if (xcursorPathEnv.isEmpty()) {
+        const QByteArray defaultPaths = "/usr/share/icons:/usr/local/share/icons:/usr/share/pixmaps";
+        qputenv("XCURSOR_PATH", defaultPaths);
+    }
+#endif
+
+
+    const auto versionStr = XSTR(LC_VERSION);
 
     LC_Application app(argc, argv);
     QCoreApplication::setOrganizationName("LibreCAD");
@@ -342,39 +426,49 @@ int main(int argc, char** argv) {
     // up the prior-major store on first launch and copies it in.
     QCoreApplication::setApplicationName(
         QStringLiteral("LibreCAD-%1").arg(RS_Settings::LC_SETTINGS_SCHEMA_MAJOR));
-    QCoreApplication::setApplicationVersion(XSTR(LC_VERSION));
+    QCoreApplication::setApplicationVersion(versionStr);
+
+
+
+    // fixme - sand - or just altenative simpler scheme mya be used...
+    /*
+
+    QCoreApplication::setApplicationVersion(versionStr);
+    QString version(versionStr);
+    if (version.contains("alpha") || version.contains("beta")) {
+         QCoreApplication::setApplicationName("LibreCAD_DEV");
+    }
+    else {
+      QCoreApplication::setApplicationName("LibreCAD");
+    }*/
 
     // fixme - sand - NEED TO CHECK WHERE lc_svgicons.so is located under linux and mac!!! That's tested for Windows
-    auto appDir = app.applicationDirPath();
-    auto inconEnginesDir = appDir + "/iconengines";
+    const auto appDir = app.applicationDirPath();
+    const auto inconEnginesDir = appDir + "/iconengines";
     app.addLibraryPath(inconEnginesDir);
 
-    RS_Settings::init(app.organizationName(), app.applicationName());
+    auto applicationName = app.applicationName();
+    RS_Settings::init(app.organizationName(), applicationName);
 
     QGuiApplication::setDesktopFileName("librecad");
 
     loadIconsStylingOptions();
 
-    bool first_load = LC_GET_ONE_BOOL("Startup", "FirstLoad", true);
+    const bool first_load = LC_GET_ONE_BOOL("Startup", "FirstLoad", true);
 
-    bool allowOptions=true;
     QList<int> argClean;
 
-    for (int i=0; i<argc; i++)   {
+    for (int i = 1; i < argc; ++i) {
         QString argstr(argv[i]);
-        if(allowOptions&&QString::compare("--", argstr)==0){
-            allowOptions=false;
-            continue;
-        }
         const QString help0("-h"), help1("--help");
-        if (allowOptions && (help0.compare(argstr, Qt::CaseInsensitive)==0 ||
-                             help1.compare(argstr, Qt::CaseInsensitive)==0 )) {
+        if (help0.compare(argstr, Qt::CaseInsensitive) == 0 ||
+            help1.compare(argstr, Qt::CaseInsensitive) == 0) {
             return showHelpMessage();
         }
         const QString lpDebugSwitch0("-d"),lpDebugSwitch1("--debug") ;
 
-        if (allowOptions&& (argstr.startsWith(lpDebugSwitch0, Qt::CaseInsensitive) ||
-                             argstr.startsWith(lpDebugSwitch1, Qt::CaseInsensitive) )){
+        if (argstr.startsWith(lpDebugSwitch0, Qt::CaseInsensitive) ||
+            argstr.startsWith(lpDebugSwitch1, Qt::CaseInsensitive)) {
             argClean<<i;
 
             // to control the level of debugging output use --debug with level 0-6, e.g. --debug3
@@ -409,10 +503,10 @@ int main(int argc, char** argv) {
         }
     }
     initSystem(argv, app);
-    showFirstLoadSetupDialog(first_load);
+    const bool setupAccepted = !first_load || showFirstLoadSetupDialog();
 
     std::unique_ptr<QSplashScreen> splash;
-    bool show_splash = LC_GET_ONE_BOOL("Startup","ShowSplash", true);
+    const bool show_splash = LC_GET_ONE_BOOL("Startup","ShowSplash", true);
 
     if (show_splash){
         splash = std::make_unique<QSplashScreen>();
@@ -427,7 +521,7 @@ int main(int argc, char** argv) {
 
     RS_DEBUG->print("main: creating main window..");
     QC_ApplicationWindow& appWin = *QC_ApplicationWindow::getAppWindow();
-    auto& appWindow = QC_ApplicationWindow::getAppWindow();
+    const auto& appWindow = QC_ApplicationWindow::getAppWindow();
     if (appWindow != nullptr) {
         appWindow->fireIconsRefresh();
     }
@@ -435,31 +529,23 @@ int main(int argc, char** argv) {
     app.installEventFilter(&appWin);
 #endif
     RS_DEBUG->print("main: setting caption");
-    appWin.setWindowTitle(app.applicationName());
+    QString mainWinTitle = applicationName;
+
+    const bool showVersionInTitle = LC_GET_ONE_BOOL("Startup","ShowVersionInTitle", true);
+    if (showVersionInTitle) {
+        mainWinTitle = applicationName + " [" + versionStr + "]";
+    }
+
+    appWin.setWindowTitle(mainWinTitle);
 
     RS_DEBUG->print("main: show main window");
 
     QSettings settings; // fixme - direct invocation of settings
     settings.beginGroup("Defaults");
-#ifdef __APPLE__
-    // One-time migration: older builds auto-wrote UseQtFileOpenDialog=0 on macOS
-    // at first launch, pinning existing users to the native (Cocoa) panel, which
-    // can fail to open on unsigned / locally-built bundles (silently aborting
-    // Open/Save/Export). Reset that stale default to the reliable Qt dialog once;
-    // afterwards the user's own choice (Options > General) is preserved.
-    if (!settings.value("UseQtFileOpenDialogMacMigrated", false).toBool()) {
-        settings.setValue("UseQtFileOpenDialog", 1);
-        settings.setValue("UseQtFileOpenDialogMacMigrated", true);
-    }
-#endif
     if( !settings.contains("UseQtFileOpenDialog")) {
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__)
         // Default to the Qt-drawn file dialog rather than the native one:
-        // on Linux the native dialog has case-insensitive-filter issues (#791);
-        // on macOS the native (Cocoa) panel can fail to open on unsigned /
-        // locally-built bundles -- it returns immediately with no panel shown,
-        // silently aborting Open/Save/Export. Users can opt back into the native
-        // dialog via Options > General (takes effect on restart).
+        // on Linux the native dialog has case-insensitive-filter issues (#791).
         settings.setValue("UseQtFileOpenDialog", QVariant(1));
 #else
         settings.setValue("UseQtFileOpenDialog", QVariant(0));
@@ -473,8 +559,9 @@ int main(int argc, char** argv) {
     // cannot take a per-dialog option. Affects dialogs created after this point.
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, useQtFileDialog);
 
-    bool maximize = LC_GET_ONE_BOOL("Startup","Maximize", false);
+    const bool maximize = LC_GET_ONE_BOOL("Startup","Maximize", false);
 
+    appWin.prepareWindowForShow();
     if (maximize || first_load) {
         appWin.showMaximized();
     }
@@ -501,6 +588,7 @@ int main(int argc, char** argv) {
     // parse command line arguments that might not need a launched program:
     // fixme - sand - add support of skipping of loading via cmdline flag
     QStringList fileList = handleArgs(argc, argv, argClean);
+    fileList.append(literalFiles);
     loadFilesOnStartup(splash.get(), appWin, app, fileList);
 
     appWin.initCompleted();
@@ -510,48 +598,58 @@ int main(int argc, char** argv) {
         splash.release();
     }
 
-    LC_GROUP("Startup");
-    {
-        // fixme - sand - files - add support of command line flag to suppress version check (may be useful for automation)!
-        bool checkForNewVersion = LC_GET_BOOL("CheckForNewVersions", true);
-        if (checkForNewVersion) {
-            appWin.checkForNewVersion();
-        }
-
-        if (first_load){
-            LC_SET("FirstLoad", false);
-        }
+    if (LC_ReleaseChecker::shouldCheckOnStartup(setupAccepted)) {
+        appWin.checkForNewVersion();
     }
-    LC_GROUP_END();
+    if (first_load) {
+        LC_SET_ONE("Startup", "FirstLoad", false);
+    }
 
     return execApplication(app);
 #    endif
 }
 #endif // BUILD_TESTS
 
+namespace {
+QString startupFilePath(const char* name) {
+    return QDir::toNativeSeparators(QFileInfo(QFile::decodeName(name)).absoluteFilePath());
+}
+}
+
+QStringList takeLiteralFileArguments(int& argc, char** argv) {
+    QStringList files;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--") != 0) {
+            continue;
+        }
+        for (int j = i + 1; j < argc; ++j) {
+            files.append(startupFilePath(argv[j]));
+        }
+        argc = i;
+        argv[argc] = nullptr;
+        break;
+    }
+    return files;
+}
+
 /**
  * Handles command line arguments that might not require a GUI.
  *
  * @return list of files to load on startup.
  */
-QStringList handleArgs(int argc, char** argv, const QList<int>& argClean){
+QStringList handleArgs(const int argc, char** argv, const QList<int>& argClean){
     RS_DEBUG->print("main: handling args..");
     QStringList ret;
 
     bool doexit = false;
     for (int i = 1; i < argc; i++) {
-        if (argClean.indexOf(i) >= 0) {
+        if (argClean.contains(i)) {
             continue;
         }
-        auto localFileName = argv[i];
-        if (!QString(localFileName).startsWith("-")) {
-            auto decodedName = QFile::decodeName(localFileName);
-            QFileInfo fileInfo(decodedName);
-            auto absolutePath = fileInfo.absoluteFilePath();
-            QString fname = QDir::toNativeSeparators(absolutePath);
-            ret.append(fname);
+        if (argv[i][0] != '-') {
+            ret.append(startupFilePath(argv[i]));
         }
-        else if (QString(localFileName) == "--exit") {
+        else if (std::strcmp(argv[i], "--exit") == 0) {
             doexit = true;
         }
     }
@@ -562,38 +660,23 @@ QStringList handleArgs(int argc, char** argv, const QList<int>& argClean){
     return ret;
 }
 
-QString LCReleaseLabel(){
-    QString version{XSTR(LC_VERSION)};
-    const std::map<QString, QString> labelMap = {
-        {"rc", QObject::tr("Release Candidate")},
-        {"beta", QObject::tr("BETA")},
-        {"alpha", QObject::tr("ALPHA")}
-    };
-    for (const auto& [key, value]: labelMap) {
-        if (version.contains(key, Qt::CaseInsensitive)) {
-            return value;
-        }
-    }
-
-    // Issue #2371: default version to alpha
-    return QObject::tr("ALPHA");
-}
-
+#if !defined(BUILD_TESTS) && !defined(LC_OFFSET_GEOMETRY_WORKER)
 namespace {
 
 // Update Splash image to show "ALPHA", "BETA", and "Release Candidate"
 QPixmap getSplashImage(const std::unique_ptr<QSplashScreen>& splash, const QString& label);
 // Update Splash Screen
-    void updateSplash(const std::unique_ptr<QSplashScreen>& splash)
-    {
-        if (splash == nullptr)
+    void updateSplash(const std::unique_ptr<QSplashScreen>& splash) {
+        if (splash == nullptr) {
             return;
+        }
 
-    QString label = LCReleaseLabel();
-        if (label.isEmpty())
+    const QString label = LCReleaseLabel();
+        if (label.isEmpty()) {
             return;
+        }
 
-        QPixmap splashImage = getSplashImage(splash, label);
+        const QPixmap splashImage = getSplashImage(splash, label);
         splash->setPixmap(splashImage);
         splash->setAttribute(Qt::WA_DeleteOnClose);
         splash->show();
@@ -602,21 +685,26 @@ QPixmap getSplashImage(const std::unique_ptr<QSplashScreen>& splash, const QStri
     }
 
 // Update Splash image to show "ALPHA", "BETA", and "Release Candidate"
-    QPixmap getSplashImage(const std::unique_ptr<QSplashScreen>& splash, const QString& label)
-    {
-        if (splash == nullptr)
+    QPixmap getSplashImage(const std::unique_ptr<QSplashScreen>& splash, const QString& label)    {
+        if (splash == nullptr) {
             return {};
+        }
 
-        QPixmap pixmapSplash(":/images/splash_librecad.png");
+        auto splashFileName = ":/images/splash_librecad.png";
+        if (LC_IconColorsOptions::isDarkColorScheme()) {
+            splashFileName = ":/images/splash_librecad_dark.svg";
+        }
+        QPixmap pixmapSplash(splashFileName);
         QPainter painter(&pixmapSplash);
         const double factorX = pixmapSplash.width()/542.;
         const double factorY = pixmapSplash.height()/337.;
         painter.setPen(QColor(255, 0, 0, 128));
-        QRectF labelRect{QPointF{280.*factorX, 130.*factorY}, QPointF{480.*factorX, 170.*factorY}};
+        const QRectF labelRect{QPointF{280.*factorX, 130.*factorY}, QPointF{480.*factorX, 170.*factorY}};
         QFont font;
-        font.setPixelSize(int(labelRect.height()) - 2);
+        font.setPixelSize(static_cast<int>(labelRect.height()) - 2);
         painter.setFont(font);
         painter.drawText(labelRect,Qt::AlignRight, label);
         return pixmapSplash;
     }
 }
+#endif

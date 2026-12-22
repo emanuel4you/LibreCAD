@@ -29,6 +29,22 @@
 #include "document_interface.h"
 #include "picfile.h"
 
+namespace {
+void formatError(QWidget* parent, const QString& line)
+{
+    QMessageBox::critical(parent, picPunto::tr("Error"), picPunto::tr("format error in %1").arg(line));
+}
+
+bool readCoordinates(const QString& value, QString& x, QString& y)
+{
+    const QStringList xy = value.split(',');
+    if (xy.size() < 2) return false;
+    x = xy.at(0);
+    y = xy.at(1);
+    return true;
+}
+}
+
 PluginCapabilities PicFile::getCapabilities() const
 {
     PluginCapabilities pluginCapabilities;
@@ -98,7 +114,7 @@ void picPunto::checkAccept()
 
     errmsg.clear();
     if (failGUI(&errmsg)) {
-        QMessageBox::critical ( this, "Pic file read plugin", errmsg );
+        QMessageBox::critical ( this, tr("Error"), errmsg );
         errmsg.clear();
         return;
     }
@@ -112,8 +128,7 @@ void picPunto::dptFile()
     fileedit->setText(fileName);
 }
 
-bool picPunto::failGUI(QString *msg)
-{
+bool picPunto::failGUI(QString *msg) const {
     double val = scaleedit->text().toDouble();
     if ( val == 0 ) {
         msg->insert(0, tr("Scale Factor is empty or invalid"));
@@ -129,24 +144,23 @@ void picPunto::processFile(Document_Interface *doc)
     scale = (scaleedit->text()).toDouble();
 
     if (!QFile::exists(fileedit->text()) ) {
-        QMessageBox::critical ( this, "picPunto", QString(tr("The file %1 not exist")).arg(fileedit->text()) );
+        QMessageBox::critical ( this, tr("Error"), QString(tr("The file %1 not exist")).arg(fileedit->text()) );
         return;
     }
     QFile infile(fileedit->text());
     if (!infile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QMessageBox::critical ( this, "picPunto", QString(tr("Can't open the file %1")).arg(fileedit->text()) );
+        QMessageBox::critical ( this, tr("Error"), QString(tr("Can't open the file %1")).arg(fileedit->text()) );
          return;
     }
-    QString currlay = currDoc->getCurrentLayer();
+    // QString currlay = currDoc->getCurrentLayer();
     processFilePic(&infile);
     infile.close ();
 
-    QMessageBox::information(this, "Info", QString(tr("%1 objects imported")).arg(cnt) );
+    QMessageBox::information(this, tr("Information"), QString(tr("%1 objects imported")).arg(cnt) );
     currDoc = NULL;
 }
 
-double picPunto::getPValue(QString p)
-{
+double picPunto::getPValue(QString p) const {
     return (p.toDouble() * scale);
 }
 
@@ -163,7 +177,7 @@ void picPunto::drawLine()
             i++;
             break;
         } else {
-            QMessageBox::information(this, "Info", QString(tr("picPunto drawLine: first point is empty %1")).arg(i));
+            QMessageBox::information(this, tr("Information"), QString(tr("picPunto drawLine: first point is empty %1")).arg(i));
         }
     }
     for (; i < dataList.size(); ++i) {
@@ -176,7 +190,7 @@ void picPunto::drawLine()
             prevP = nextP;
             cnt++;
         } else {
-            QMessageBox::information(this, "Info", QString(tr("picPunto drawLine: next point is empty %1")).arg(i));
+            QMessageBox::information(this, tr("Information"), QString(tr("picPunto drawLine: next point is empty %1")).arg(i));
         }
     }
     while (!dataList.isEmpty())
@@ -254,12 +268,17 @@ void picPunto::processFilePic(QFile* file)
                     i++; // dashed line
                 }
                 for (;i <  data.size(); i += 2) {
+                    QString x, y;
+                    if (!readCoordinates(data.at(i), x, y)) {
+                        formatError(this, line);
+                        return;
+                    }
                     pd = new pointData;
-                    pd->x = data.at(i).split(',').at(0);
-                    pd->y = data.at(i).split(',').at(1);
+                    pd->x = x;
+                    pd->y = y;
                     dataList.append(pd);
                     if ( i < data.size()-1 && data.at(i+1) != "to") {
-                        QMessageBox::critical ( this, "picPunto", QString(tr("format error in %1")).arg(line) );
+                        formatError(this, line);
                         return;
                     }
                 }
@@ -268,27 +287,46 @@ void picPunto::processFilePic(QFile* file)
         } else {
             if (cmd == "circle") { // circle at 7.935,3.643 rad 0.035
                 if ( data.size() != 5 ) {
-                    QMessageBox::critical ( this, "picPunto", QString(tr("format error in %1")).arg(line) );
+                    formatError(this, line);
                     return;
                 }
-                drawCircle(data.at(2).split(',').at(0), data.at(2).split(',').at(1), data.at(4));
+                QString x, y;
+                if (!readCoordinates(data.at(2), x, y)) {
+                    formatError(this, line);
+                    return;
+                }
+                drawCircle(x, y, data.at(4));
             } else {
                 if (cmd == "box") { // box invis fill 0.000 with .sw at (7.480,6.917) width 0.079 height 0.157
-                    if ( data.size() < 11 ) {
+                    if ( data.size() < 12 ) {
                         // QMessageBox::critical ( this, "picPunto", QString(tr("format error in %1")).arg(line) );
                         continue;
                     }
-                    QString posx = data.at(7).split(',').at(0);
-                    QString posy = data.at(7).split(',').at(1);
+                    QString posx, posy;
+                    if (!readCoordinates(data.at(7), posx, posy)) continue;
                     drawBox(posx.remove(0,1), posy.remove(posy.size()-1,1), data.at(9), data.at(11));
                 } else {
                     if ( cmd.startsWith("\"\\s") && data.size() > 3 ) { // "\s5\fRAbstell fl?che\fP" at 8.132,7.456 ljust
-                        QString txt = line.split("\"", skip).at(1);
-                        QStringList rline = line.split("\"", skip).at(2).split(" ",skip);
+                        const QStringList quoted = line.split("\"", skip);
+                        if (quoted.size() < 3) {
+                            formatError(this, line);
+                            return;
+                        }
+                        QString txt = quoted.at(1);
+                        QStringList rline = quoted.at(2).split(" ",skip);
+                        if (rline.size() < 4) {
+                            formatError(this, line);
+                            return;
+                        }
+                        QString x, y;
+                        if (!readCoordinates(rline.at(2), x, y)) {
+                            formatError(this, line);
+                            return;
+                        }
                         txt.remove ( txt.size()-3, 3);
                         txt.remove (QRegularExpression("^.*fR"));
                         // printf("process line: %s: %s\n",rline.at(2).toStdString().c_str(),txt.toStdString().c_str() );
-                        drawText(rline.at(2).split(',').at(0), rline.at(2).split(',').at(1), txt, rline.at(3));
+                        drawText(x, y, txt, rline.at(3));
                     }
                 }
             }
@@ -317,8 +355,7 @@ void picPunto::readSettings()
     move(pos);
  }
 
-void picPunto::writeSettings()
- {
+void picPunto::writeSettings() const {
     QSettings settings(QSettings::IniFormat, QSettings::UserScope, "LibreCAD", "picfile");
     settings.setValue("pos", pos());
     settings.setValue("size", size());

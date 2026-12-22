@@ -25,6 +25,11 @@
 **********************************************************************/
 #include "qg_dlginitial.h"
 
+#include <QLayout>
+#include <QLocale>
+#include <QSettings>
+
+#include "lc_releasechecker.h"
 #include "rs_settings.h"
 #include "rs_system.h"
 #include "rs_units.h"
@@ -36,7 +41,7 @@
  *  The dialog will by default be modeless, unless you set 'modal' to
  *  true to construct a modal dialog.
  */
-QG_DlgInitial::QG_DlgInitial(QWidget* parent, bool modal, Qt::WindowFlags fl)
+QG_DlgInitial::QG_DlgInitial(QWidget* parent, const bool modal, const Qt::WindowFlags fl)
     : QDialog(parent, fl) {
     setModal(modal);
     setupUi(this);
@@ -47,6 +52,12 @@ QG_DlgInitial::QG_DlgInitial(QWidget* parent, bool modal, Qt::WindowFlags fl)
 QG_DlgInitial::~QG_DlgInitial() {
 }
 
+void QG_DlgInitial::showEvent(QShowEvent* event) {
+    // Measure the wrapped instructions after the font, logo and visible rows are set.
+    setMinimumHeight(qMax(minimumHeight(), layout()->totalHeightForWidth(width())));
+    QDialog::showEvent(event);
+}
+
 /*
  *  Sets the strings of the subwidgets using the current
  *  language.
@@ -55,44 +66,73 @@ void QG_DlgInitial::languageChange(){
     retranslateUi(this);
 }
 
-void QG_DlgInitial::init() {
+void QG_DlgInitial::init() const {
+    const bool fromStore = LC_ReleaseChecker::runsFromStorePackage();
+    cbCheckNewVersion->setVisible(!fromStore);
+    if (!fromStore) {
+        // FirstLoad is cleared even if Welcome is dismissed. Persist the opt-out
+        // before reading the setting, since RS_Settings also caches read defaults.
+        if (!RS_SETTINGS->getSettings()->contains("Startup/CheckForNewVersions")) {
+            LC_SET_ONE("Startup", "CheckForNewVersions", false);
+        }
+        cbCheckNewVersion->setChecked(LC_GET_ONE_BOOL("Startup", "CheckForNewVersions", false));
+    }
+
     // Fill combobox with languages:
     QStringList languageList = RS_SYSTEM->getLanguageList();
-    QString defaultLanguage=RS_SYSTEM->symbolToLanguage(QString("en"));
-    for (QString language: languageList) {
+    QStringList listed;
+    for (const QString &language: std::as_const(languageList)) {
         QString l = RS_SYSTEM->symbolToLanguage(language);
         if (!l.isEmpty() && cbLanguage->findData(language) == -1) {
             cbLanguage->addItem(l, language);
             cbLanguageCmd->addItem(l, language);
+            listed << language;
         }
     }
 
 
     // units:
     for (int i=RS2::None; i<RS2::LastUnit; i++) {
-        cbUnit->addItem(RS_Units::unitToString((RS2::Unit)i));
+        cbUnit->addItem(RS_Units::unitToString(static_cast<RS2::Unit>(i)));
     }
 
     cbUnit->setCurrentIndex( cbUnit->findText("Millimeter") );
-    cbLanguage->setCurrentIndex( cbLanguage->findText(defaultLanguage) );
-    cbLanguageCmd->setCurrentIndex( cbLanguageCmd->findText(defaultLanguage) );
+
+    // The list holds canonical codes ("en_US" for librecad_en.qm), so select by
+    // code: the GUI follows the user's preferred languages, commands stay English.
+    const QString english = RS_System::matchLanguage(listed, "en");
+    QString guiLanguage;
+    for (const QString& uiLanguage : QLocale().uiLanguages()) {
+        guiLanguage = RS_System::matchLanguage(listed, uiLanguage);
+        if (!guiLanguage.isEmpty()) {
+            break;
+        }
+    }
+    if (guiLanguage.isEmpty()) {
+        guiLanguage = english;
+    }
+    cbLanguage->setCurrentIndex( cbLanguage->findData(guiLanguage) );
+    cbLanguageCmd->setCurrentIndex( cbLanguageCmd->findData(english) );
 }
 
-void QG_DlgInitial::setText(const QString& t) {
+void QG_DlgInitial::setText(const QString& t) const {
     lWelcome->setText(t);
 }
 
-void QG_DlgInitial::setPixmap(const QPixmap& p) {
+void QG_DlgInitial::setPixmap(const QPixmap& p) const {
     lImage->setPixmap(p);
 }
 
 void QG_DlgInitial::ok() {
     LC_GROUP_GUARD("Appearance"); {
         LC_SET("Language",cbLanguage->itemData(cbLanguage->currentIndex()).toString());
-        LC_SET("LanguageCmd",cbLanguage->itemData(cbLanguage->currentIndex()).toString());
+        LC_SET("LanguageCmd",cbLanguageCmd->itemData(cbLanguageCmd->currentIndex()).toString());
     }
 
     LC_SET_ONE("Defaults", "Unit", cbUnit->currentText());
 
+    if (!cbCheckNewVersion->isHidden()) {
+        LC_SET_ONE("Startup", "CheckForNewVersions", cbCheckNewVersion->isChecked());
+    }
     accept();
 }
