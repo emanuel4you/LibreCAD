@@ -2505,7 +2505,6 @@ if(DEVELOPER)
     add_compile_definitions(DEVELOPER)
     find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
     find_package(SWIG REQUIRED)
-    include(UseSWIG)
 
     set(DEV_SOURCES
         libraries/libslide/src/slide.cpp
@@ -2602,8 +2601,6 @@ if(DEVELOPER)
         librecad/src/ui/dialogs/color/qg_colordlg.h
         librecad/src/ui/dialogs/color/qg_colorwell.cpp
         librecad/src/ui/dialogs/color/qg_colorwell.h
-        librecad/src/ui/dock_widgets/lsp_command_line/qg_commandhistory.cpp
-        librecad/src/ui/dock_widgets/lsp_command_line/qg_commandhistory.h
         librecad/src/ui/dock_widgets/lsp_command_line/qg_lsp_commandedit.cpp
         librecad/src/ui/dock_widgets/lsp_command_line/qg_lsp_commandedit.h
         librecad/src/ui/dock_widgets/lsp_command_line/qg_lsp_commandwidget.cpp
@@ -2656,30 +2653,31 @@ if(DEVELOPER)
         ${CMAKE_CURRENT_SOURCE_DIR}/librecad/src/ui/editor
     )
 
-    target_sources(librecad_lib PRIVATE ${DEV_SOURCES})
-    target_include_directories(librecad_lib PUBLIC ${DEV_INCLUDE_DIRS})
-    target_link_libraries(librecad_lib PUBLIC Python3::Python)
+    set(SWIG_WRAP_CXX "${CMAKE_BINARY_DIR}/python_wrap.cxx")
+    set(SWIG_OUT_PY "${CMAKE_BINARY_DIR}/librecad.py")
 
-    set_source_files_properties(librecad/src/python.i PROPERTIES
-        CPLUSPLUS ON
-        SWIG_FLAGS "-DDEVELOPER;-w302,314,325,503,520,350,351,383,389,394,395,401,402,404,412,476,509,512,504"
+    set(SWIG_QT_INCLUDES "")
+    foreach(inc IN LISTS Qt6Core_INCLUDE_DIRS)
+        list(APPEND SWIG_QT_INCLUDES "-I${inc}")
+    endforeach()
+
+    add_custom_command(
+        OUTPUT "${SWIG_WRAP_CXX}" "${SWIG_OUT_PY}"
+        COMMAND "${SWIG_EXECUTABLE}"
+            -v -c++ -python -DDEVELOPER
+            -w302,314,325,503,520,350,351,383,389,394,395,401,402,404,412,476,509,512,504
+            ${SWIG_QT_INCLUDES}
+            -outdir "${CMAKE_BINARY_DIR}"
+            -o "${SWIG_WRAP_CXX}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/librecad/src/python.i"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/librecad/src/python.i"
+        COMMAND_EXPAND_LISTS
+        COMMENT "Generating SWIG Python wrapper python_wrap.cxx"
     )
-    swig_add_library(librecad_swig
-        TYPE STATIC
-        LANGUAGE python
-        OUTPUT_DIR "${CMAKE_BINARY_DIR}"
-        OUTFILE_DIR "${CMAKE_BINARY_DIR}"
-        SOURCES librecad/src/python.i
-    )
-    target_include_directories(librecad_swig PRIVATE
-        ${SHARED_INCLUDES}
-        ${DEV_INCLUDE_DIRS}
-        ${Python3_INCLUDE_DIRS}
-        ${Qt6Core_INCLUDE_DIRS}
-        ${Qt6Widgets_INCLUDE_DIRS}
-        ${Qt6Gui_INCLUDE_DIRS}
-    )
-    target_link_libraries(librecad_lib PRIVATE librecad_swig)
+
+    target_sources(librecad_lib PRIVATE ${DEV_SOURCES} "${SWIG_WRAP_CXX}")
+    target_include_directories(librecad_lib PUBLIC ${DEV_INCLUDE_DIRS} ${Python3_INCLUDE_DIRS})
+    target_link_libraries(librecad_lib PUBLIC Python3::Python)
 endif()
 
 set (MAIN_SOURCES
@@ -2706,6 +2704,9 @@ qt_add_executable (librecad
 )
 if(DEVELOPER)
     target_sources(librecad PRIVATE librecad/src/main/console_dxf2sld.cpp)
+    if(TARGET librecad_offset_worker)
+        target_link_libraries(librecad_offset_worker PRIVATE librecad_swig Python3::Python)
+    endif()
 endif()
 
 # On macOS, produce a proper bundle: the capitalized name (LibreCAD.app with
@@ -5239,6 +5240,7 @@ target_link_libraries(libdxfrw_json_dump PRIVATE
     Qt6::PrintSupport
     Qt6::Svg
     Qt6::Widgets
+    Python3::Python
 )
 
 target_compile_features(libdxfrw_json_dump PRIVATE cxx_std_17)
