@@ -88,12 +88,8 @@ jobs:
           if grep -q bookworm /etc/os-release; then sudo apt-get -qq install -y libqt6svg6-dev g++ make file ca-certificates wget git; else sudo apt-get -qq install qt6-svg-dev libqt6svgwidgets6; fi; sudo apt-get -qq install -y qt6-l10n-tools qtchooser qt6-wayland qt6-wayland-dev qt6-tools-dev
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
-          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
-            sudo apt-get -qq install -y swig libpython3-all-dev curl
-            curl -fsSL https://github.com | sudo tar -xz -C /usr/local --strip-components=1
-          else
-            sudo apt-get -qq install cmake
-          fi
+          sudo apt-get -qq install cmake
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then sudo apt-get -qq install swig libpython3-all-dev; fi
 
       - name: Set Dark splash
         # Test setting dark splash screen for `2.2.2_alpha`,
@@ -162,8 +158,12 @@ jobs:
           sudo apt-get -qq install qt6-svg-dev libqt6svgwidgets6 qt6-l10n-tools qtchooser qt6-wayland qt6-wayland-dev qt6-tools-dev
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
-          sudo apt-get -qq install cmake
-          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then sudo apt-get -qq install swig libpython3-all-dev; fi
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
+            sudo apt-get -qq install -y swig libpython3-all-dev curl
+            curl -fsSL "https://github.com" | sudo tar -xz -C /usr/local --strip-components=1
+          else
+            sudo apt-get -qq install cmake
+          fi
 
       - name: Install Clang
         if: github.ref != 'refs/heads/developer'
