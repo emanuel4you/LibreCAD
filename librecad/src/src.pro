@@ -2807,3 +2807,9 @@ contains(DEFINES, DEVELOPER) {
         ui/editor/searchbarincremental.ui \
         ui/editor/searchbarpower.ui
 }
+
+contains(DEFINES, DEVELOPER) {
+    dev_examples.path = $${INSTALLDIR}/resources/examples/developer
+    dev_examples.files = $$PWD/../support/examples/developer/*
+    INSTALLS += dev_examples
+}

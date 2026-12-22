@@ -1,3 +1,6 @@
 [submodule "externals/Catch2"]
 	path = externals/Catch2
 	url = https://github.com/catchorg/Catch2.git
+[submodule "librecad/support/examples/developer"]
+	path = librecad/support/examples/developer
+	url = https://github.com/emanuel4you/LibreCAD-Developer-Examples.git

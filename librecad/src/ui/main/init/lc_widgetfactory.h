@@ -61,7 +61,7 @@ private:
     QDockWidget* createPropertySheetWidget();
     QDockWidget *createBlockListWidget(const QG_ActionHandler* actionHandler);
     QDockWidget* createLibraryWidget(const QG_ActionHandler* actionHandler);
-    QDockWidget *createCmdWidget(const QG_ActionHandler *actionHandler);
+    QDockWidget *createCmdWidget(QG_ActionHandler *actionHandler);
 #ifdef DEVELOPER
     QDockWidget *createLspCmdWidget(QG_ActionHandler *action_handler);
     QDockWidget *createPyCmdWidget(QG_ActionHandler *action_handler);

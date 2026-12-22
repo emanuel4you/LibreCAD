@@ -32,6 +32,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Detect MSIX inputs
         id: msix-changes
@@ -80,6 +81,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Install dependencies
         run: |
@@ -143,6 +145,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Install Qt and dependencies
         run: |
@@ -210,6 +213,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Install Qt6
         uses: jurplel/install-qt-action@v4.5.0
@@ -249,6 +253,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: uninstall p7zip
         run: |
@@ -349,6 +354,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Install Qt6
         uses: jurplel/install-qt-action@v4.5.0
@@ -545,6 +551,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Install Qt6
         uses: jurplel/install-qt-action@v4.5.0
@@ -735,6 +742,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: Download x64 package
         uses: actions/download-artifact@v8.0.2

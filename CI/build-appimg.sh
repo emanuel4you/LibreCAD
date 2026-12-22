@@ -130,6 +130,10 @@ fi
 if [ -d librecad/support/patterns ]; then
     cp -r librecad/support/patterns appdir/usr/share/librecad/
 fi
+if [ -d librecad/support/examples/developer ] && { [ "${DEVELOPER:-}" = "1" ] || [ "${DEVELOPER:-}" = "ON" ] || strings unix/librecad | grep -q "Lisp Command Line"; }; then
+    mkdir -p appdir/usr/share/librecad/examples
+    cp -r librecad/support/examples/developer appdir/usr/share/librecad/examples/
+fi
 
 cp CI/librecad.svg appdir/usr/share/icons/hicolor/scalable/apps/
 convert -resize 256x256 CI/librecad.svg appdir/usr/share/icons/hicolor/256x256/apps/librecad.png
