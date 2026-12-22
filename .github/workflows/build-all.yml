@@ -140,6 +140,9 @@ jobs:
     outputs:
       output1: ${{ steps.artifact-upload-step.outputs.artifact-id }}
     steps:
+      - name: Install git in Debian container
+        if: github.ref == 'refs/heads/developer'
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
