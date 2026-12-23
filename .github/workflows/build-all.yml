@@ -159,12 +159,9 @@ jobs:
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
-            echo "deb http://deb.debian.org/debian bookworm-backports main" | sudo tee /etc/apt/sources.list.d/backports.list
-            sudo apt-get -y update
-            sudo apt-get -qq install -y -t bookworm-backports cmake
-            sudo apt-get -qq install -y g++ make file wget patchelf desktop-file-utils squashfs-tools libglib2.0-bin libqt6pdf6 swig libpython3-all-dev && git config --global --add safe.directory "${{ github.workspace }}"
-          else
-            sudo apt-get -qq install cmake
+            python3 -m pip install --user swig
+            export PATH="$(python3 -m site --user-base)/bin:$PATH"
+            export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"
           fi
 
       - name: Install Clang
