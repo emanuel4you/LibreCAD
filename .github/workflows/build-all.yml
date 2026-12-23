@@ -262,8 +262,6 @@ jobs:
     # Use the explicit runner label already used by the Pixi matrix. The
     # macos-14 alias currently resolves to an unsupported arm64 pool here.
     runs-on: macos-15-intel
-    timeout-minutes: 150
-    continue-on-error: ${{ github.ref == 'refs/heads/developer' }}
     outputs:
       output1: ${{ steps.artifact-upload-step.outputs.artifact-id }}
     steps:
@@ -319,7 +317,7 @@ jobs:
           QMAKE_OPTS: QMAKE_APPLE_DEVICE_ARCHS=arm64 QMAKE_APPLE_DEVICE_ARCHS+=x86_64
         run: |
           DMG_NAME="LibreCAD-$(git describe --always)-universal.dmg"
-          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install pcre2 swig --ignore-dependencies; export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"; fi
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then brew install swig; export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"; fi
           export QMAKE_OPTS="$QMAKE_OPTS BOOST_DIR=$RUNNER_TEMP/boost"
           scripts/build-osx.sh \
             --deployment-target="$MACOSX_DEPLOYMENT_TARGET" \
