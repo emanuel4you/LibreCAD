@@ -261,7 +261,7 @@ jobs:
     if: github.event_name == 'push' || needs.DetectMsixChanges.outputs.macos_changed == 'true'
     # Use the explicit runner label already used by the Pixi matrix. The
     # macos-14 alias currently resolves to an unsupported arm64 pool here.
-    runs-on: macos-15-intel
+    runs-on: ${{ github.ref == 'refs/heads/developer' && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 90
     continue-on-error: ${{ github.ref == 'refs/heads/developer' }}
     outputs:
