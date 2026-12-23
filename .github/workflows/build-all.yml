@@ -159,9 +159,12 @@ jobs:
           sudo apt-get -qq install libgl-dev libxcb-cursor0 libmuparser-dev libboost-dev libssl-dev libssl3
           sudo apt-get -qq install imagemagick librsvg2-bin libfreetype6-dev libicu-dev pkg-config libfuse2 rsync
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
-            python3 -m pip install --user swig
-            export PATH="$(python3 -m site --user-base)/bin:$PATH"
-            export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"
+            echo "deb http://deb.debian.org/debian bookworm-backports main" | sudo tee /etc/apt/sources.list.d/backports.list
+            sudo apt-get -y update
+            sudo apt-get -qq install -y -t bookworm-backports cmake
+            sudo apt-get -qq install -y g++ make file wget patchelf desktop-file-utils squashfs-tools libglib2.0-bin libqt6pdf6 swig libpython3-all-dev
+          else
+            sudo apt-get -qq install cmake
           fi
 
       - name: Install Clang
@@ -315,10 +318,8 @@ jobs:
         run: |
           DMG_NAME="LibreCAD-$(git describe --always)-universal.dmg"
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
-            curl -fsSL "https://downloads.sourceforge.net/project/swig/swig/swig-4.3.0/swig-4.3.0.tar.gz" -o "$RUNNER_TEMP/swig.tar.gz"
-            tar -xzf "$RUNNER_TEMP/swig.tar.gz" -C "$RUNNER_TEMP"
-            (cd "$RUNNER_TEMP/swig-4.3.0" && ./configure --prefix="$RUNNER_TEMP/swig-inst" --without-pcre && make -j$(sysctl -n hw.ncpu) && make install)
-            export PATH="$RUNNER_TEMP/swig-inst/bin:$PATH"
+            python3 -m pip install --user swig
+            export PATH="$(python3 -m site --user-base)/bin:$PATH"
             export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"
           fi
           export QMAKE_OPTS="$QMAKE_OPTS BOOST_DIR=$RUNNER_TEMP/boost"
