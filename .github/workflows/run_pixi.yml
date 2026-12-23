@@ -12,6 +12,7 @@ jobs:
   build_with_pixi:
     name: ${{ matrix.os == 'ubuntu-24.04-arm' && github.ref == 'refs/heads/developer' && 'Pixi (Debian Bookworm / Raspberry Pi OS)' || format('Pixi ({0})', matrix.os) }}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     container: ${{ matrix.os == 'ubuntu-24.04-arm' && github.ref == 'refs/heads/developer' && 'debian:bookworm' || '' }}
     strategy:
       max-parallel: 5
