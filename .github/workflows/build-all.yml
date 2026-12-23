@@ -319,7 +319,7 @@ jobs:
           QMAKE_OPTS: QMAKE_APPLE_DEVICE_ARCHS=arm64 QMAKE_APPLE_DEVICE_ARCHS+=x86_64
         run: |
           DMG_NAME="LibreCAD-$(git describe --always)-universal.dmg"
-          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then brew install swig || brew link --overwrite python@3.15 python3; export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"; fi
+          if [ "${{ github.ref }}" = "refs/heads/developer" ]; then brew install swig --ignore-dependencies python3; export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"; fi
           export QMAKE_OPTS="$QMAKE_OPTS BOOST_DIR=$RUNNER_TEMP/boost"
           scripts/build-osx.sh \
             --deployment-target="$MACOSX_DEPLOYMENT_TARGET" \
