@@ -201,6 +201,8 @@ jobs:
 
       - name: Create AppImage
         run: |
+          git config --global --add safe.directory '*'
+          export APPIMAGE_EXTRACT_AND_RUN=1
           find unix/
           ./CI/build-appimg-aarch64.sh
           #mv LibreCAD*.AppImage LibreCAD-`git describe --always`-aarch64.AppImage
