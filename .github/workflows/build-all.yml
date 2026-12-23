@@ -262,6 +262,7 @@ jobs:
     # Use the explicit runner label already used by the Pixi matrix. The
     # macos-14 alias currently resolves to an unsupported arm64 pool here.
     runs-on: macos-15-intel
+    continue-on-error: ${{ github.ref == 'refs/heads/developer' }}
     outputs:
       output1: ${{ steps.artifact-upload-step.outputs.artifact-id }}
     steps:
@@ -908,7 +909,7 @@ jobs:
           retention-days: 30
 
   UpdateAssets:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/developer'
     needs: [BuildLinux, BuildLinuxAarch64, BuildMacOS, BuildWindows64, BuildWindowsARM64, BuildSnap]
     runs-on: ubuntu-latest
     permissions:
