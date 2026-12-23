@@ -119,7 +119,7 @@ jobs:
           # with whatever name the AppImage actually ships under.
       - name: List files
         run: |
-          echo ${{ github.workspace }} && ls ${{ github.workspace }}
+          echo "$GITHUB_WORKSPACE" && ls -la "$GITHUB_WORKSPACE"
         shell: bash
 
       - name: Upload artifact
