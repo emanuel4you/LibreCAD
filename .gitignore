@@ -125,3 +125,6 @@ core.*
 .pixi
 *.egg-info
 node_modules
+
+*.kate-swp
+librecad/src/python_wrap.cxx
