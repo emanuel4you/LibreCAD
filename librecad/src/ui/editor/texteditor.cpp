@@ -42,10 +42,8 @@ TextEditor::TextEditor(QWidget *parent, const QString& fileName)
     , m_fileName(fileName)
     , m_firstSave(false)
 {
-    //setStyleSheet("QPlainTextEdit { border: 0.1ex solid #7cfc00; }");
     setStyleSheet("QPlainTextEdit { border: 0.1ex solid green; border-radius: 0.1em; }");
     setViewportMargins(36, 0, 0, 0);
-    initHighlighter();
     highlightCurrentLine();
 
     connect(this, &QPlainTextEdit::updateRequest, this, &TextEditor::updateLineNumber);
@@ -59,88 +57,56 @@ void TextEditor::keyPressEvent(QKeyEvent *event)
 {
     switch (event->key()) {
     case Qt::Key_Return:
+    case Qt::Key_Enter:
     {
-        QString text = document()->toPlainText();
+        QTextCursor cursor = textCursor();
+        QString currentLine = cursor.block().text();
+        int posInBlock = cursor.positionInBlock();
+        QString textBeforeCursor = currentLine.left(posInBlock);
 
-        if(text.length())
-        {
-            int pos = textCursor().position();
+        QPlainTextEdit::keyPressEvent(event);
 
-            QString currentLine = text.mid(text.lastIndexOf("\n", pos)+1, text.indexOf("\n", pos));
-
-            QPlainTextEdit::keyPressEvent(event);
-
-            if (currentLine.isEmpty())
-            {
-                return;
-            }
-
-            if(m_fileName.endsWith(".py") && pos && text.at(pos-1) == ':')
-            {
-                insertPlainText("    ");
-            }
-
-            if(m_fileName.endsWith(".lsp") ||
-                m_fileName.endsWith(".lisp") ||
-                m_fileName.endsWith(".mal"))
-            {
-                int itto = 0;
-                int ittc = 0;
-                for (auto& c : currentLine)
-                {
-                    if (c == '(')
-                    {
-                        itto++;
-                    }
-                    if (c == ')')
-                    {
-                        ittc++;
-                    }
-                }
-                itto -= ittc;
-                if (itto > 0)
-                {
-                    for (int i = 0; i < itto; i++)
-                    {
-                        insertPlainText("    ");
-                    }
-                }
-            }
-
-            if(m_fileName.endsWith(".py") ||
-                m_fileName.endsWith(".lsp") ||
-                m_fileName.endsWith(".lisp") ||
-                m_fileName.endsWith(".mal") ||
-                m_fileName.endsWith(".dcl"))
-            {
-                for (auto& c : currentLine)
-                {
-                    qDebug() << "[TextEditor::keyPressEvent] char:" << c;
-                    if (c == ' ')
-                    {
-                        insertPlainText(" ");
-                    }
-                    else if (c == '\t')
-                    {
-                        insertPlainText("    ");
-                    }
-                    else
-                    {
-                        break;
-                    }
-                }
-            }
+        if (currentLine.isEmpty()) {
             return;
         }
-        QPlainTextEdit::keyPressEvent(event);
+
+        // Bestehende Einrückung der aktuellen Zeile übernehmen
+        for (QChar c : currentLine) {
+            if (c == ' ') {
+                insertPlainText(" ");
+            } else if (c == '\t') {
+                insertPlainText("    ");
+            } else {
+                break;
+            }
+        }
+
+        // Zusätzliche Einrückung für Python nach ":"
+        if (m_fileName.endsWith(".py") && textBeforeCursor.trimmed().endsWith(':')) {
+            insertPlainText("    ");
+        }
+
+        // Zusätzliche Einrückung für Lisp nach offenen Klammern "("
+        if (m_fileName.endsWith(".lsp") ||
+            m_fileName.endsWith(".lisp") ||
+            m_fileName.endsWith(".mal"))
+        {
+            int openParens = 0;
+            for (QChar c : textBeforeCursor) {
+                if (c == '(') openParens++;
+                else if (c == ')') openParens--;
+            }
+            for (int i = 0; i < openParens; ++i) {
+                insertPlainText("    ");
+            }
+        }
+        return;
     }
-        break;
     case Qt::Key_Tab:
     {
         insertPlainText("    ");
         return;
     }
-        break;
     default:
         QPlainTextEdit::keyPressEvent(event);
     }
@@ -164,15 +130,14 @@ void TextEditor::lineNumberPaintEvent(QPaintEvent *e)
 
     painter.setPen(QColor(80, 80, 80));
 
-    int top    = blockBoundingGeometry(block).translated(contentOffset()).top() + 1;
-    int bottom = top + blockBoundingGeometry(block).height();
+    int top    = static_cast<int>(blockBoundingGeometry(block).translated(contentOffset()).top()) + 1;
+    int bottom = top + static_cast<int>(blockBoundingGeometry(block).height());
 
     while (block.isValid() && top <= e->rect().bottom())
     {
         int lineNumber = block.blockNumber();
-        int lineHeight = blockBoundingGeometry(block).height();
-        if (!block.next().isValid())
-        {
+        int lineHeight = static_cast<int>(blockBoundingGeometry(block).height());
+        if (!block.next().isValid()) {
             lineHeight -= 4;
         }
         QRect rect(-4, top, getLineNumberWidth(), lineHeight);
@@ -183,7 +148,7 @@ void TextEditor::lineNumberPaintEvent(QPaintEvent *e)
 
         block  = block.next();
         top    = bottom;
-        bottom = top + blockBoundingGeometry(block).height();
+        bottom = top + static_cast<int>(blockBoundingGeometry(block).height());
     }
 
     QPen pen;
@@ -192,14 +157,16 @@ void TextEditor::lineNumberPaintEvent(QPaintEvent *e)
 
     painter.setPen(pen);
     painter.drawLine(e->rect().width() - 1,
-                    e->rect().y() + 1,
-                    e->rect().width() - 1,
-                    contentsRect().height() - 1);
+                     e->rect().y() + 1,
+                     e->rect().width() - 1,
+                     contentsRect().height() - 1);
 }
 
 void TextEditor::load(QString fileName)
 {
-    if(fileName == "*librepad") {
+    removeHighlighter();
+
+    if (fileName == "*librepad") {
         m_fileName = tr("unnamed.txt");
         setFont(QFont("Monospace", 10));
         setPlainText("");
@@ -208,7 +175,7 @@ void TextEditor::load(QString fileName)
         return;
     }
 
-    if(fileName == "*librelisp") {
+    if (fileName == "*librelisp") {
         m_fileName = tr("unnamed.lsp");
         setFont(QFont("Monospace", 10));
         setPlainText("");
@@ -218,7 +185,7 @@ void TextEditor::load(QString fileName)
         return;
     }
 
-    if(fileName == "*librepython") {
+    if (fileName == "*librepython") {
         m_fileName = tr("unnamed.py");
         setFont(QFont("Monospace", 10));
         setPlainText("");
@@ -229,9 +196,8 @@ void TextEditor::load(QString fileName)
     }
 
     QFile file(fileName);
-    if (!file.exists())
-    {
-        QMessageBox::warning(this, tr("Warning"), tr("file not found: ") + file.errorString());
+    if (!file.exists()) {
+        QMessageBox::warning(this, tr("Warning"), tr("File not found: ") + fileName);
         return;
     }
 
@@ -240,9 +206,10 @@ void TextEditor::load(QString fileName)
         return;
     }
 
-    QString text = file.readAll();
+    QString text = QString::fromUtf8(file.readAll());
     file.close();
     setPlainText(text);
+    initHighlighter();
     setFirstSave(true);
     document()->setModified(false);
     emit documentChanged();
@@ -260,65 +227,62 @@ void TextEditor::save()
         QMessageBox::critical(this, tr("Critical"), tr("Cannot write file: ") + file.errorString());
         return;
     }
-    else {
-        if (!toPlainText().endsWith("\n")) {
-            appendPlainText("\n");
-        }
-        file.write(toPlainText().toUtf8());
-        file.close();
-        document()->setModified(false);
-        emit documentChanged();
+
+    QString content = toPlainText();
+    if (!content.endsWith('\n')) {
+        content += '\n';
     }
+    file.write(content.toUtf8());
+    file.close();
+    document()->setModified(false);
+    emit documentChanged();
 }
 
 void TextEditor::saveAs()
 {
-    if (!toPlainText().endsWith("\n")) {
-        appendPlainText("\n");
+    QString content = toPlainText();
+    if (!content.endsWith('\n')) {
+        content += '\n';
     }
-    saveFileContent(toPlainText().toUtf8(), fileName());
+    saveFileContent(content.toUtf8(), fileName());
 }
 
 void TextEditor::saveFileContent(const QByteArray &fileContent, const QString &fileNameHint)
 {
-    QFileDialog *dialog = new QFileDialog();
-    dialog->setAcceptMode(QFileDialog::AcceptSave);
-    dialog->setFileMode(QFileDialog::AnyFile);
-    dialog->selectFile(fileNameHint);
-    auto fileSelected = [=](const QString &fileName) {
-        if (!fileName.isNull()) {
-            QFile selectedFile(fileName);
-            if (selectedFile.open(QIODevice::WriteOnly)) {
-                selectedFile.write(fileContent);
-                selectedFile.close();
-                setFirstSave(true);
-                m_fileName = fileName;
-                document()->setModified(false);
-                emit documentChanged();
-                reload();
-            }
-            else {
-                QMessageBox::critical(this, tr("Critical"), tr("Cannot write file: ") + selectedFile.errorString());
-            }
+    QFileDialog dialog(this);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.selectFile(fileNameHint);
+
+    if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()) {
+        const QString selectedPath = dialog.selectedFiles().first();
+        QFile selectedFile(selectedPath);
+        if (selectedFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            selectedFile.write(fileContent);
+            selectedFile.close();
+            setFirstSave(true);
+            m_fileName = selectedPath;
+            removeHighlighter();
+            initHighlighter();
+            document()->setModified(false);
+            emit documentChanged();
+        } else {
+            QMessageBox::critical(this, tr("Critical"), tr("Cannot write file: ") + selectedFile.errorString());
         }
-    };
-    auto dialogClosed = [=](int code) {
-        Q_UNUSED(code);
-        delete dialog;
-    };
-    connect(dialog, &QFileDialog::fileSelected, fileSelected);
-    connect(dialog, &QFileDialog::finished, dialogClosed);
-    dialog->show();
+    }
 }
 
 void TextEditor::reload()
 {
     if (!firstSave()) {
         saveAs();
+        return;
     }
     QFile file(m_fileName);
-    file.open(QIODevice::ReadOnly | QFile::Text);
-    QString text = file.readAll();
+    if (!file.open(QIODevice::ReadOnly | QFile::Text)) {
+        return;
+    }
+    QString text = QString::fromUtf8(file.readAll());
     file.close();
     removeHighlighter();
     initHighlighter();
@@ -329,8 +293,7 @@ void TextEditor::reload()
 
 void TextEditor::printer()
 {
-    if (m_fileName.isEmpty())
-    {
+    if (m_fileName.isEmpty()) {
         return;
     }
     QPrinter printer;
@@ -343,11 +306,11 @@ void TextEditor::printer()
 
 void TextEditor::updateLineNumber(const QRect &rect, int dy)
 {
-    if (dy > 0)
-    {
+    if (dy != 0) {
         m_lineNumberWidget->scroll(0, dy);
+    } else {
+        m_lineNumberWidget->update(0, rect.y(), getLineNumberWidth(), rect.height());
     }
-    m_lineNumberWidget->update(0, rect.y(), getLineNumberWidth(), rect.height());
 }
 
 void TextEditor::resizeEvent(QResizeEvent *e)
@@ -376,34 +339,31 @@ void TextEditor::updateLineNumberMargin()
 
 int TextEditor::getLineNumberWidth()
 {
-    int width = 36;
-    width     = 4 + QString::number(blockCount()).length() * fontMetrics().horizontalAdvance('0');
-    width     = qMax(36, width);
-    return width;
+    int width = 4 + QString::number(blockCount()).length() * fontMetrics().horizontalAdvance('0');
+    return qMax(36, width);
 }
 
 LineNumberWidget::LineNumberWidget(TextEditor *editor)
     : QWidget(editor)
+    , m_editor(editor)
 {
-    m_editor = editor;
 }
 
 void TextEditor::initHighlighter()
 {
-    if(m_fileName.endsWith(".lsp") ||
+    if (m_fileName.endsWith(".lsp") ||
+        m_fileName.endsWith(".lisp") ||
         m_fileName.endsWith(".mal"))
     {
         m_lispHighlighter = new LispHighlighter(document());
         m_lispHighlighter->rehighlight();
     }
-
-    if(m_fileName.endsWith(".dcl"))
+    else if (m_fileName.endsWith(".dcl"))
     {
         m_dclHighlighter = new DclHighlighter(document());
         m_dclHighlighter->rehighlight();
     }
-
-    if(m_fileName.endsWith(".py"))
+    else if (m_fileName.endsWith(".py"))
     {
         m_pythonHighlighter = new PythonHighlighter(document());
         m_pythonHighlighter->rehighlight();
@@ -412,28 +372,21 @@ void TextEditor::initHighlighter()
 
 void TextEditor::removeHighlighter()
 {
-    if(m_lispHighlighter != nullptr)
-    {
-        delete m_lispHighlighter;
-        m_lispHighlighter = nullptr;
-    }
+    delete m_lispHighlighter;
+    m_lispHighlighter = nullptr;
 
-    if(m_dclHighlighter != nullptr)
-    {
-        delete m_dclHighlighter;
-        m_dclHighlighter = nullptr;
-    }
+    delete m_dclHighlighter;
+    m_dclHighlighter = nullptr;
 
-    if(m_pythonHighlighter != nullptr)
-    {
-        delete m_pythonHighlighter;
-        m_pythonHighlighter = nullptr;
-    }
+    delete m_pythonHighlighter;
+    m_pythonHighlighter = nullptr;
 }
 
 void LineNumberWidget::paintEvent(QPaintEvent *event)
 {
-    m_editor->lineNumberPaintEvent(event);
+    if (m_editor) {
+        m_editor->lineNumberPaintEvent(event);
+    }
 }
 
 #endif // DEVELOPER

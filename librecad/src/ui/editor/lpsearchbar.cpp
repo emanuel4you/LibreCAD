@@ -172,11 +172,9 @@ LpSearchBar::LpSearchBar(QWidget *parent, Librepad *lpad)
 
 LpSearchBar::~LpSearchBar()
 {
-    m_widget->deleteLater();
-    delete m_layout;
-    delete m_closeButton;
-    delete m_centralWidget;
-
+    if (m_widget) {
+        m_widget->deleteLater();
+    }
     delete m_incUi;
     delete m_powerUi;
 }
@@ -335,10 +333,17 @@ void LpSearchBar::replaceAll()
     cur.movePosition(QTextCursor::Start);
     m_librePad->editor()->setTextCursor(cur);
 
-    while(find(true, false))
+    while (find(true, false))
     {
-        m_librePad->editor()->textCursor().insertText(replacement);
+        QTextCursor tc = m_librePad->editor()->textCursor();
+        int startPos = tc.selectionStart();
+        tc.insertText(replacement);
+        tc.setPosition(startPos + replacement.length());
+        m_librePad->editor()->setTextCursor(tc);
         ++m_matchCounter;
+        if (searchPattern().isEmpty()) {
+            break;
+        }
     }
 
     showResultMessage();
@@ -580,7 +585,7 @@ void LpSearchBar::showExtendedContextMenu(bool forPattern, const QPoint &pos)
                     const QString number = QString::number(i);
                     /* FIXME */
                     const QString &captureDetails =
-                        (i <= captureCount) ? QLatin1String(" = (") + QStringView(capturePatterns[i - 1]).left(30).toLatin1() + QLatin1Char(')') : QString();
+                        (i <= captureCount) ? QLatin1String(" = (") + capturePatterns[i - 1].left(30) + QLatin1Char(')') : QString();
 
                     addMenuManager.addEntry(QLatin1String("\\") + number, QString(), QObject::tr("Reference") + QLatin1Char(' ') + number + captureDetails);
                 }

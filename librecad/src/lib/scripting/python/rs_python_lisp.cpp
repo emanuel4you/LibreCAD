@@ -38,13 +38,15 @@ int RS_PythonLisp::RunSimpleFile(const char *filename)
 
 const char *RS_PythonLisp::EvalSimpleString(const char *cmd)
 {
-    static std::string result = Lisp_EvalString(cmd);
+    static thread_local std::string result;
+    result = Lisp_EvalString(cmd);
     return result.c_str();
 }
 
 const char *RS_PythonLisp::EvalSimpleFile(const char *filename)
 {
-    static std::string result = Lisp_EvalFile(filename);
+    static thread_local std::string result;
+    result = Lisp_EvalFile(filename);
     return result.c_str();
 }
 

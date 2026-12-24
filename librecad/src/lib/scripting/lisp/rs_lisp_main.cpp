@@ -24,29 +24,27 @@
 
 #include "rs_lisp_main.h"
 #include "rs_lisp_lcl.h"
-
 #include "rs_lisp_env.h"
-//#include "ReadLine.h"
 #include "rs_lisp_types.h"
 
 #include <iostream>
 #include <filesystem>
 #include <algorithm>
+#include <cctype>
+
 #include <QDebug>
 #include <QWidget>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
 #include <QListWidgetItem>
 #include <QKeySequence>
 #include <QShortcut>
 
-#include <regex>
-
-#define MAX_FUNC 22
+static constexpr int MAX_FUNC = 22;
 
 static const char* lclEvalFunctionTable[MAX_FUNC] = {
-//    "bla",
     "and",
     "def!",
     "defun",
@@ -72,25 +70,37 @@ static const char* lclEvalFunctionTable[MAX_FUNC] = {
 };
 
 bool traceDebug = false;
+static bool debugEvalEnabled = false;
 
 int lisp_error = 0;
 QG_Lsp_CommandEdit *Lisp_CommandEdit = nullptr;
 
-std::vector<const lclGui*> dclTiles(0);
+std::vector<const lclGui*> dclTiles;
 
 lclValuePtr READ(const String& input);
 String PRINT(lclValuePtr ast);
 String strToUpper(String s);
 
 static void installFunctions(lclEnvPtr env);
-//  Installs functions, macros and constants implemented in LCL.
 static void installEvalCore(lclEnvPtr env);
-//  Installs functions from EVAL, implemented in LCL.
 static void checkForAlias(const String& com);
-
 static void makeArgv(lclEnvPtr env, int argc, char* argv[]);
 static String safeRep(const String& input, lclEnvPtr env);
 static lclValuePtr quasiquote(lclValuePtr obj);
+
+// Prüft auf c[ad]+r (z.B. cadr, caddr) ohne Regex-Overhead
+static bool isCadrAccessor(const String& sym)
+{
+    if (sym.size() < 4 || sym.front() != 'c' || sym.back() != 'r') {
+        return false;
+    }
+    for (size_t i = 1; i < sym.size() - 1; ++i) {
+        if (sym[i] != 'a' && sym[i] != 'd') {
+            return false;
+        }
+    }
+    return true;
+}
 
 const char *Lisp_GetVersion()
 {
@@ -100,7 +110,7 @@ const char *Lisp_GetVersion()
 int LispRun_SimpleString(const char *command)
 {
     String out = safeRep(command, replEnv);
-    if (out.length() > 0 && !lisp_error) {
+    if (!out.empty() && !lisp_error) {
         std::cout << out << std::endl;
         fflush(stdout);
         return EXIT_SUCCESS;
@@ -111,8 +121,9 @@ int LispRun_SimpleString(const char *command)
 
 int LispRun_SimpleFile(const char *filename)
 {
-    const String out = safeRep(STRF("(load-file \"%s\")", filename), replEnv);
-    if (out.length() > 0 && !lisp_error) {
+    String escapedFile = escape(filename);
+    const String out = safeRep(STRF("(load-file %s)", escapedFile.c_str()), replEnv);
+    if (!out.empty() && !lisp_error) {
         std::cout << out << std::endl;
         fflush(stdout);
         return EXIT_SUCCESS;
@@ -123,7 +134,8 @@ int LispRun_SimpleFile(const char *filename)
 
 const std::string Lisp_EvalFile(const char *filename)
 {
-    return safeRep(STRF("(load-file \"%s\")", filename), replEnv);
+    String escapedFile = escape(filename);
+    return safeRep(STRF("(load-file %s)", escapedFile.c_str()), replEnv);
 }
 
 const std::string Lisp_EvalString(const String& input)
@@ -152,7 +164,6 @@ int Lisp_Initialize(int argc, char* argv[])
         safeRep(STRF("(load-file %s)", filename.c_str()), replEnv);
         return 0;
     }
-    //rep("(println (str \"LibreLisp [\" *host-language* \"]\"))", replEnv);
     return 0;
 }
 
@@ -169,12 +180,13 @@ static String safeRep(const String& input, lclEnvPtr env)
     }
     catch (String& s) {
         return "Error: " + s;
-    };
+    }
 }
 
 static void makeArgv(lclEnvPtr env, int argc, char* argv[])
 {
     lclValueVec* args = new lclValueVec();
+    args->reserve(argc);
     for (int i = 0; i < argc; i++) {
         args->push_back(lcl::string(argv[i]));
     }
@@ -198,10 +210,9 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
     }
 
     try {
-        while (1)
+        while (true)
         {
-            const lclEnvPtr dbgenv = env->find("DEBUG-EVAL");
-            if (dbgenv && dbgenv->get("DEBUG-EVAL")->isTrue()) {
+            if (debugEvalEnabled) {
                 std::cout << "EVAL: " << PRINT(ast) << "\n";
             }
 
@@ -214,10 +225,9 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
                 return ast->eval(env);
             }
 
-            // From here on down we are evaluating a non-empty list.
-            // First handle the special forms.
+            // Nicht-leere Liste auswerten: Zuerst Special Forms prüfen
             if (const lclSymbol* symbol = DYNAMIC_CAST(lclSymbol, list->item(0))) {
-                String special = symbol->value();
+                const String& special = symbol->value();
 
                 const lclEnvPtr traceEnv = shadowEnv->find(strToUpper(special));
                 if (traceEnv && traceEnv->get(strToUpper(special))->print(true) != "nil") {
@@ -228,76 +238,41 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "and") {
                     checkArgsAtLeast("and", 2, argCount);
-                    int value = 0;
-                    for (int i = 1; i < argCount+1; i++) {
-                        if (EVAL(list->item(i), env)->isTrue()) {
-                            value |= 1;
-                        }
-                        else {
-                            value |= 2;
+                    for (int i = 1; i <= argCount; i++) {
+                        if (!EVAL(list->item(i), env)->isTrue()) {
+                            return lcl::falseValue(); // Short-Circuit
                         }
                     }
-                    return value == 3 ? lcl::falseValue() : lcl::trueValue();
+                    return lcl::trueValue();
                 }
 
-                static const std::regex cadrRegex("^c(a[ad]{1,}|d[ad]{1,})r$");
-                if(std::regex_match(special.c_str(), cadrRegex))
-                {
-                    checkArgsAtLeast(special.c_str(), 1, argCount);
-                    QString fooName = "[";
-                    fooName += special.c_str();
-                    fooName +=  "] eval:";
+                if (isCadrAccessor(special)) {
+                    checkArgsIs(special.c_str(), 1, argCount);
+                    lclValuePtr current = EVAL(list->item(1), env);
 
-                    std::string newList;
-
-                    special.erase(0, 1);
-                    special.pop_back();
-
-                    if(special.at(special.size() - 1) == 'a')
-                    {
-                        newList = "(car ";
-                    }
-                    else
-                    {
-                        newList = "(cdr ";
-                    }
-                    newList += list->item(1).ptr()->print(true);
-                    newList += ")";
-                    special.pop_back();
-
-                    std::string::reverse_iterator itr = special.rbegin();
-
-                    while (itr != special.rend())
-                    {
-                        if (*itr++ == 'a')
-                        {
-                            newList = "(car" + newList + ")";
+                    // Von rechts nach links (innen nach außen) traversieren
+                    for (size_t i = special.size() - 2; i >= 1; --i) {
+                        if (current == lcl::nilValue()) {
+                            return lcl::nilValue();
                         }
-                        else
-                        {
-                            newList = "(cdr" + newList + ")";
+                        const lclList* currList = VALUE_CAST(lclList, current);
+                        if (currList->isEmpty()) {
+                            return lcl::nilValue();
+                        }
+                        if (special[i] == 'a') {
+                            current = currList->item(0); // car
+                        } else {
+                            current = currList->rest();    // cdr
                         }
                     }
-                    qDebug() << fooName << newList.c_str();
-                    return EVAL(readStr(newList), NULL);
+                    return current;
                 }
-#if 0
-                if (special == "bla" && ) {
 
-                    checkArgsAtLeast("bla", 1, argCount);
-                    return lcl::nilValue();
-                }
-#endif
                 if (special == "debug-eval") {
                     checkArgsIs("debug-eval", 1, argCount);
-                    if (list->item(1) == lcl::trueValue()) {
-                        env->set("DEBUG-EVAL", lcl::trueValue());
-                        return lcl::trueValue();
-                    }
-                    else {
-                        env->set("DEBUG-EVAL", lcl::falseValue());
-                        return lcl::falseValue();
-                    }
+                    debugEvalEnabled = EVAL(list->item(1), env)->isTrue();
+                    env->set("DEBUG-EVAL", debugEvalEnabled ? lcl::trueValue() : lcl::falseValue());
+                    return debugEvalEnabled ? lcl::trueValue() : lcl::falseValue();
                 }
 
                 if (special == "def!") {
@@ -308,7 +283,6 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "defmacro!") {
                     checkArgsIs("defmacro!", 2, argCount);
-
                     const lclSymbol* id = VALUE_CAST(lclSymbol, list->item(1));
                     lclValuePtr body = EVAL(list->item(2), env);
                     const lclLambda* lambda = VALUE_CAST(lclLambda, body);
@@ -318,33 +292,26 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
                 if (special == "defun") {
                     checkArgsAtLeast("defun", 3, argCount);
 
-                    String macro = "(do";
                     const lclSymbol* id = VALUE_CAST(lclSymbol, list->item(1));
-                    const lclSequence* bindings =
-                        VALUE_CAST(lclSequence, list->item(2));
+                    const lclSequence* bindings = VALUE_CAST(lclSequence, list->item(2));
                     StringVec params;
+                    params.reserve(bindings->count());
                     for (int i = 0; i < bindings->count(); i++) {
-                        const lclSymbol* sym =
-                                VALUE_CAST(lclSymbol, bindings->item(i));
+                        const lclSymbol* sym = VALUE_CAST(lclSymbol, bindings->item(i));
                         params.push_back(sym->value());
                     }
 
+                    // AST direkt ohne String-Re-Parsing bauen
+                    lclValueVec* bodyVec = new lclValueVec();
+                    bodyVec->reserve(argCount - 1);
+                    bodyVec->push_back(lcl::symbol("do"));
                     for (int i = 3; i <= argCount; i++) {
-                        macro += " ";
-                        macro += list->item(i)->print(true);
-#if 0
-                        for (auto it = params.begin(); it != params.end(); it++) {
-                            if (list->item(i)->print(true).find(*it) != std::string::npos) {
-                                std::cout << "parameter '" << *it << "' in: " << list->item(i)->print(true) << std::endl;
-                            }
-                        }
-#endif
+                        bodyVec->push_back(list->item(i));
                     }
-                    macro += ")";
-                    lclValuePtr body = READ(macro);
-                    const lclLambda* lambda = new lclLambda(params, body, env);
+                    lclValuePtr body = lcl::list(bodyVec);
+
                     checkForAlias(id->value());
-                    return env->set(id->value(), new lclLambda(*lambda, true));
+                    return env->set(id->value(), lcl::lambda(params, body, env));
                 }
 
                 if (special == "do" || special == "progn") {
@@ -360,12 +327,11 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
                 if (special == "fn*" || special == "lambda") {
                     checkArgsIs(special.c_str(), 2, argCount);
 
-                    const lclSequence* bindings =
-                        VALUE_CAST(lclSequence, list->item(1));
+                    const lclSequence* bindings = VALUE_CAST(lclSequence, list->item(1));
                     StringVec params;
+                    params.reserve(bindings->count());
                     for (int i = 0; i < bindings->count(); i++) {
-                        const lclSymbol* sym =
-                            VALUE_CAST(lclSymbol, bindings->item(i));
+                        const lclSymbol* sym = VALUE_CAST(lclSymbol, bindings->item(i));
                         params.push_back(sym->value());
                     }
                     return lcl::lambda(params, list->item(2), env);
@@ -373,23 +339,18 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "foreach") {
                     checkArgsIs("foreach", 3, argCount);
-                    const lclSymbol* sym =
-                            VALUE_CAST(lclSymbol, list->item(1));
-                    lclSequence* each =
-                        VALUE_CAST(lclSequence, EVAL(list->item(2), env));
+                    const lclSymbol* sym = VALUE_CAST(lclSymbol, list->item(1));
+                    lclSequence* each = VALUE_CAST(lclSequence, EVAL(list->item(2), env));
 
                     lclEnvPtr inner(new lclEnv(env));
                     inner->set(sym->value(), lcl::nilValue());
                     int count = each->count();
-                    lclValuePtr result = NULL;
-                    for (int i=0; i < count; i++) {
+                    lclValuePtr result = lcl::nilValue();
+                    for (int i = 0; i < count; i++) {
                         inner->set(sym->value(), each->item(i));
                         result = EVAL(list->item(3), inner);
                     }
-                    if (result) {
-                        return result;
-                    }
-                    return lcl::nilValue();
+                    return result;
                 }
 
                 if (special == "if") {
@@ -405,14 +366,12 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "let*") {
                     checkArgsIs("let*", 2, argCount);
-                    const lclSequence* bindings =
-                        VALUE_CAST(lclSequence, list->item(1));
+                    const lclSequence* bindings = VALUE_CAST(lclSequence, list->item(1));
                     int count = checkArgsEven("let*", bindings->count());
                     lclEnvPtr inner(new lclEnv(env));
                     for (int i = 0; i < count; i += 2) {
-                        const lclSymbol* var =
-                            VALUE_CAST(lclSymbol, bindings->item(i));
-                        inner->set(var->value(), EVAL(bindings->item(i+1), inner));
+                        const lclSymbol* var = VALUE_CAST(lclSymbol, bindings->item(i));
+                        inner->set(var->value(), EVAL(bindings->item(i + 1), inner));
                     }
                     ast = list->item(2);
                     env = inner;
@@ -421,44 +380,17 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "not") {
                     checkArgsIs("not", 1, argCount);
-
-                    lclValuePtr cond = list->item(1);
-
-                    if(cond->print(true) == "nil" ||
-                        cond->print(true) == "false" )
-                    {
-                        return lcl::trueValue();
-                    }
-
-                    if (lcl::nilValue() == cond ||
-                        lcl::falseValue() == cond)
-                    {
-                        return lcl::trueValue();
-                    }
-
-                    cond = EVAL(cond, env);
-
-                    if (cond->print(true) == "nil" ||
-                        cond->print(true) == "false" ||
-                        !cond->isTrue())
-                    {
-                        return lcl::trueValue();
-                    }
-                    return lcl::falseValue();
+                    return EVAL(list->item(1), env)->isTrue() ? lcl::falseValue() : lcl::trueValue();
                 }
 
                 if (special == "or") {
                     checkArgsAtLeast("or", 2, argCount);
-                    int value = 0;
-                    for (int i = 1; i < argCount+1; i++) {
+                    for (int i = 1; i <= argCount; i++) {
                         if (EVAL(list->item(i), env)->isTrue()) {
-                            value |= 1;
-                        }
-                        else {
-                            value |= 2;
+                            return lcl::trueValue(); // Short-Circuit
                         }
                     }
-                    return (value & 1) ? lcl::trueValue() : lcl::falseValue();
+                    return lcl::falseValue();
                 }
 
                 if (special == "quasiquote") {
@@ -474,45 +406,47 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "repeat") {
                     checkArgsAtLeast("repeat", 2, argCount);
-                    const lclInteger* loop = VALUE_CAST(lclInteger, list->item(1));
-                    lclValuePtr loopBody;
+                    const lclInteger* loop = VALUE_CAST(lclInteger, EVAL(list->item(1), env));
+                    lclValuePtr result = lcl::nilValue();
 
                     for (int i = 0; i < loop->value(); i++) {
-                        for (int j = 1; j < argCount; j++)
-                        {
-                            loopBody = EVAL(list->item(j+1), env);
+                        for (int j = 2; j <= argCount; j++) {
+                            result = EVAL(list->item(j), env);
                         }
                     }
-                    ast = loopBody;
-                    continue; // TCO
+                    return result;
                 }
 
                 if (special == "set") {
                     checkArgsIs("set", 2, argCount);
-                    const lclSymbol* id = new lclSymbol(list->item(1)->print(true));
+                    // AutoLISP 'set' wertet das erste Argument zu einem Symbol aus
+                    lclValuePtr target = EVAL(list->item(1), env);
+                    const lclSymbol* id = VALUE_CAST(lclSymbol, target);
                     return env->set(id->value(), EVAL(list->item(2), env));
                 }
 
                 if (special == "setq") {
                     LCL_CHECK(checkArgsAtLeast(special.c_str(), 2, argCount) % 2 == 0, "setq: missing odd number");
-                    int i;
-                    for (i = 1; i < argCount - 2; i += 2) {
+                    lclValuePtr lastVal = lcl::nilValue();
+                    for (int i = 1; i <= argCount; i += 2) {
                         const lclSymbol* id = VALUE_CAST(lclSymbol, list->item(i));
-                        env->set(id->value(), EVAL(list->item(i+1), env));
+                        lastVal = env->set(id->value(), EVAL(list->item(i + 1), env));
                     }
-                    const lclSymbol* id = VALUE_CAST(lclSymbol, list->item(i));
-                    return env->set(id->value(), EVAL(list->item(i+1), env));
+                    return lastVal;
                 }
+
                 if (special == "trace") {
                     checkArgsIs("trace", 1, argCount);
-                    shadowEnv->set(strToUpper(list->item(1)->print(true)), lcl::trueValue());
+                    String symUpper = strToUpper(list->item(1)->print(true));
+                    shadowEnv->set(symUpper, lcl::trueValue());
                     return lcl::symbol(list->item(1)->print(true));
                 }
 
                 if (special == "untrace") {
                     checkArgsIs("untrace", 1, argCount);
-                    shadowEnv->set(strToUpper(list->item(1)->print(true)), lcl::nilValue());
-                    return lcl::symbol(strToUpper(list->item(1)->print(true)));
+                    String symUpper = strToUpper(list->item(1)->print(true));
+                    shadowEnv->set(symUpper, lcl::nilValue());
+                    return lcl::symbol(symUpper);
                 }
 
                 if (special == "try*") {
@@ -530,30 +464,23 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
                         catchBlock->item(0))->value() == "catch*",
                         "catch block must begin with catch*");
 
-                    // We don't need excSym at this scope, but we want to check
-                    // that the catch block is valid always, not just in case of
-                    // an exception.
-                    const lclSymbol* excSym =
-                        VALUE_CAST(lclSymbol, catchBlock->item(1));
-
+                    const lclSymbol* excSym = VALUE_CAST(lclSymbol, catchBlock->item(1));
                     lclValuePtr excVal;
 
                     try {
                         return EVAL(tryBody, env);
                     }
-                    catch(String& s) {
+                    catch (String& s) {
                         excVal = lcl::string(s);
                     }
                     catch (lclEmptyInputException&) {
-                        // Not an error, continue as if we got nil
                         ast = lcl::nilValue();
                     }
-                    catch(lclValuePtr& o) {
+                    catch (lclValuePtr& o) {
                         excVal = o;
-                    };
+                    }
 
                     if (excVal) {
-                        // we got some exception
                         env = lclEnvPtr(new lclEnv(env));
                         env->set(excSym->value(), excVal);
                         ast = catchBlock->item(2);
@@ -563,33 +490,22 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
 
                 if (special == "while") {
                     checkArgsAtLeast("while", 2, argCount);
-                    lclValuePtr loop = list->item(1);
-                    lclValuePtr loopBody;
+                    lclValuePtr result = lcl::nilValue();
 
-                    while (1) {
-                        for (int i = 1; i < argCount; i++)
-                        {
-                            loopBody = EVAL(list->item(i+1), env);
-                            loop = EVAL(list->item(1), env);
-
-                            if (!loop->isTrue()) {
-                                break;
-                            }
-                        }
-
-                        if (!loop->isTrue()) {
-                            ast = loopBody;
-                            break;
+                    while (EVAL(list->item(1), env)->isTrue()) {
+                        for (int i = 2; i <= argCount; i++) {
+                            result = EVAL(list->item(i), env);
                         }
                     }
-                    continue; // TCO
+                    return result;
                 }
             }
-            // Now we're left with the case of a regular list to be evaluated.
+
+            // Reguläre Funktions- oder Makro-Anwendung
             lclValuePtr op = EVAL(list->item(0), env);
             if (const lclLambda* lambda = DYNAMIC_CAST(lclLambda, op)) {
                 if (lambda->isMacro()) {
-                    ast = lambda->apply(list->begin()+1, list->end());
+                    ast = lambda->apply(list->begin() + 1, list->end());
                     traceDebug = false;
                     continue; // TCO
                 }
@@ -605,15 +521,12 @@ lclValuePtr EVAL(lclValuePtr ast, lclEnvPtr env)
             }
         }
     }
-    catch(int)
-    {
+    catch (int) {
         qDebug() << "[EVAL] exit by user";
         std::cerr << "[EVAL] exit by user" << std::endl;
         return lcl::nilValue();
     }
-
-    catch (const char* e)
-    {
+    catch (const char* e) {
         std::cerr << e << std::endl;
         return lcl::nilValue();
     }
@@ -627,9 +540,7 @@ String PRINT(lclValuePtr ast)
 lclValuePtr APPLY(lclValuePtr op, lclValueIter argsBegin, lclValueIter argsEnd)
 {
     const lclApplicable* handler = DYNAMIC_CAST(lclApplicable, op);
-    LCL_CHECK(handler != NULL,
-              "'%s' is not applicable", op->print(true).c_str());
-
+    LCL_CHECK(handler != NULL, "'%s' is not applicable", op->print(true).c_str());
     return handler->apply(argsBegin, argsEnd);
 }
 
@@ -639,40 +550,45 @@ static bool isSymbol(lclValuePtr obj, const String& text)
     return sym && (sym->value() == text);
 }
 
-//  Return arg when ast matches ('sym, arg), else NULL.
 static lclValuePtr starts_with(const lclValuePtr ast, const char* sym)
 {
     const lclList* list = DYNAMIC_CAST(lclList, ast);
-    if (!list || list->isEmpty() || !isSymbol(list->item(0), sym))
+    if (!list || list->isEmpty() || !isSymbol(list->item(0), sym)) {
         return NULL;
+    }
     checkArgsIs(sym, 1, list->count() - 1);
     return list->item(1);
 }
 
 static lclValuePtr quasiquote(lclValuePtr obj)
 {
-    if (DYNAMIC_CAST(lclSymbol, obj) || DYNAMIC_CAST(lclHash, obj))
+    if (DYNAMIC_CAST(lclSymbol, obj) || DYNAMIC_CAST(lclHash, obj)) {
         return lcl::list(lcl::symbol("quote"), obj);
+    }
 
     const lclSequence* seq = DYNAMIC_CAST(lclSequence, obj);
-    if (!seq)
+    if (!seq) {
         return obj;
+    }
 
     const lclValuePtr unquoted = starts_with(obj, "unquote");
-    if (unquoted)
+    if (unquoted) {
         return unquoted;
+    }
 
     lclValuePtr res = lcl::list(new lclValueVec(0));
-    for (int i=seq->count()-1; 0<=i; i--) {
-        const lclValuePtr elt     = seq->item(i);
+    for (int i = seq->count() - 1; 0 <= i; i--) {
+        const lclValuePtr elt = seq->item(i);
         const lclValuePtr spl_unq = starts_with(elt, "splice-unquote");
-        if (spl_unq)
+        if (spl_unq) {
             res = lcl::list(lcl::symbol("concat"), spl_unq, res);
-         else
+        } else {
             res = lcl::list(lcl::symbol("cons"), quasiquote(elt), res);
+        }
     }
-    if (DYNAMIC_CAST(lclVector, obj))
+    if (DYNAMIC_CAST(lclVector, obj)) {
         res = lcl::list(lcl::symbol("vec"), res);
+    }
     return res;
 }
 
@@ -692,1806 +608,512 @@ static const char* lclFunctionTable[] = {
     "(def! EOF -1)"
 };
 
-static void installFunctions(lclEnvPtr env) {
+static void installFunctions(lclEnvPtr env)
+{
     for (auto &function : lclFunctionTable) {
         rep(function, env);
     }
 }
 
-static void installEvalCore(lclEnvPtr env) {
+static void installEvalCore(lclEnvPtr env)
+{
     for (auto &function : lclEvalFunctionTable) {
         env->set(function, lcl::builtin(true, function));
+    }
+}
+
+// --- DCL GUI Helferfunktionen zur Vermeidung von Code-Duplikation ---
+
+static void registerTileKeyAndAction(const lclGui* tile)
+{
+    if (!tile->value().key.empty()) {
+        std::string envKey = std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key);
+        if (!tile->value().action.empty()) {
+            dclEnv->set(envKey, lcl::string(tile->value().action));
+        } else {
+            dclEnv->set(envKey, lcl::nilValue());
+        }
+    }
+}
+
+static void attachLayoutToParent(const lclGui* tile, QLayout* childLayout)
+{
+    int dlgId = tile->value().dialog_Id;
+    if (!tile->value().has_parent) {
+        for (auto& dlg : dclTiles) {
+            if (dlg->value().dialog_Id == dlgId) {
+                dlg->vlayout()->addLayout(childLayout);
+                break;
+            }
+        }
+    } else {
+        for (int i = static_cast<int>(dclTiles.size()) - 2; i >= 0; i--) {
+            if (LAYOUT_TILE & dclTiles[i]->value().id) {
+                if (LAYOUT_ROW & dclTiles[i]->value().id) {
+                    dclTiles[i]->hlayout()->addLayout(childLayout);
+                } else {
+                    dclTiles[i]->vlayout()->addLayout(childLayout);
+                }
+                break;
+            }
+        }
+    }
+}
+
+static void attachWidgetToParent(const lclGui* tile, QWidget* childWidget)
+{
+    int dlgId = tile->value().dialog_Id;
+    if (!tile->value().has_parent) {
+        for (auto& dlg : dclTiles) {
+            if (dlg->value().dialog_Id == dlgId) {
+                dlg->vlayout()->addWidget(childWidget);
+                break;
+            }
+        }
+    } else {
+        for (int i = static_cast<int>(dclTiles.size()) - 2; i >= 0; i--) {
+            if (LAYOUT_TILE & dclTiles[i]->value().id) {
+                if (LAYOUT_ROW & dclTiles[i]->value().id) {
+                    dclTiles[i]->hlayout()->addWidget(childWidget);
+                } else {
+                    dclTiles[i]->vlayout()->addWidget(childWidget);
+                }
+                break;
+            }
+        }
+    }
+}
+
+static void applyBoxAlignment(QLayout* hlayout, QLayout* vlayout, int alignment)
+{
+    switch (alignment) {
+        case LEFT:       hlayout->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      hlayout->setAlignment(Qt::AlignRight); break;
+        case TOP:        vlayout->setAlignment(Qt::AlignTop); break;
+        case BOTTOM:     vlayout->setAlignment(Qt::AlignBottom); break;
+        case CENTERED:   vlayout->setAlignment(Qt::AlignVCenter); hlayout->setAlignment(Qt::AlignHCenter); break;
+        case HORIZONTAL: hlayout->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   vlayout->setAlignment(Qt::AlignVCenter); break;
+        default: break;
+    }
+}
+
+static void applyFixedSize(QWidget* widget, double width, double height, double scale, int fallbackW, int fallbackH, const child_config_t& cfg)
+{
+    if (cfg.children_fixed_width) {
+        widget->setMaximumWidth(int(width) ? int(width * scale) : fallbackW);
+    }
+    if (cfg.children_fixed_height) {
+        widget->setMaximumHeight(int(height) ? int(height * scale) : fallbackH);
+    }
+}
+
+static void bindMnemonicShortcut(const lclGui* tile, QWidget* targetWidget)
+{
+    String mnemonic = noQuotes(tile->value().mnemonic);
+    if (mnemonic.empty()) {
+        return;
+    }
+    int dlgId = tile->value().dialog_Id;
+    for (auto& dlg : dclTiles) {
+        if (dlg->value().dialog_Id == dlgId) {
+            const lclDialog* d = static_cast<const lclDialog*>(dlg);
+            QShortcut* shortcut = new QShortcut(QKeySequence(mnemonic.c_str()), d->dialog());
+            QObject::connect(shortcut, &QShortcut::activated, targetWidget, [targetWidget]() {
+                targetWidget->setFocus();
+            });
+            break;
+        }
     }
 }
 
 void openTile(const lclGui* tile, const child_config_t child_cfg)
 {
     qDebug() << "[openTile] start Name: " << tile->value().name.c_str();
-    //qDebug() << "[openTile] start Id: " << (int)tile->value().id;
 
     int dlgId = tile->value().dialog_Id;
 
-    switch (tile->value().id) {
-        case DIALOG:
-        {
-            /* FIXME initial_focus */
-            //const lclDialog* dlg = static_cast<const lclDialog*>(tile);
-            qDebug() << "[openTile] DIALOG init";
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_dcl_result", lcl::integer(0));
-            dclTiles.push_back(tile);
+    if (tile->value().id == DIALOG) {
+        qDebug() << "[openTile] DIALOG init";
+        dclEnv->set(std::to_string(dlgId) + "_dcl_result", lcl::integer(0));
+        dclTiles.push_back(tile);
+    } else {
+        if (dclTiles.empty()) {
+            return;
         }
-            break;
-        case EDIT_BOX:
-        {
-            if (!dclTiles.size())
-            {
+        dclTiles.push_back(tile);
+
+        switch (tile->value().id) {
+            case EDIT_BOX: {
+                const lclEdit* edit = static_cast<const lclEdit*>(tile);
+                registerTileKeyAndAction(tile);
+                attachLayoutToParent(tile, edit->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    switch (child_cfg.children_alignment) {
+                        case LEFT:       edit->edit()->setAlignment(Qt::AlignLeft); break;
+                        case RIGHT:      edit->edit()->setAlignment(Qt::AlignRight); break;
+                        case TOP:        edit->edit()->setAlignment(Qt::AlignTop); break;
+                        case BOTTOM:     edit->edit()->setAlignment(Qt::AlignBottom); break;
+                        case CENTERED:   edit->edit()->setAlignment(Qt::AlignCenter); break;
+                        case HORIZONTAL: edit->edit()->setAlignment(Qt::AlignHCenter); break;
+                        case VERTICAL:   edit->edit()->setAlignment(Qt::AlignVCenter); break;
+                        default: break;
+                    }
+                }
+                applyFixedSize(edit->edit(), edit->value().width, edit->value().height, 1.0,
+                               edit->edit()->width(), edit->edit()->height(), child_cfg);
+                bindMnemonicShortcut(tile, edit->edit());
                 break;
             }
-            const lclEdit* edit = static_cast<const lclEdit*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-            if (tile->value().action != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::string(tile->value().action));
-            }
-            if (!edit->value().has_parent)
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(edit->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size()-1; i >= 0 ; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(edit->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(edit->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
+            case LIST_BOX: {
+                const lclListBox* list = static_cast<const lclListBox*>(tile);
+                registerTileKeyAndAction(tile);
+                attachLayoutToParent(tile, list->hlayout());
 
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    edit->edit()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    edit->edit()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    edit->edit()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    edit->edit()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    edit->edit()->setAlignment(Qt::AlignCenter);
-                    break;
-                case HORIZONTAL:
-                    edit->edit()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    edit->edit()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default:
-                    break;
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(list->hlayout(), list->vlayout(), child_cfg.children_alignment);
                 }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(edit->value().width)) {
-                    edit->edit()->setMaximumWidth(int(edit->value().width));
-                }
-                else
-                {
-                    edit->edit()->setMaximumWidth(edit->edit()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(edit->value().height))
-                {
-                    edit->edit()->setMaximumHeight(int(edit->value().height));
-                }
-                else
-                {
-                    edit->edit()->setMaximumHeight(edit->edit()->height());
-                }
-            }
-
-            if(noQuotes(edit->value().mnemonic).size())
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        qDebug() << "[openTile] (mnemonic) edit:" << noQuotes(edit->value().key).c_str();
-
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(QKeySequence(noQuotes(edit->value().mnemonic).c_str()), d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, edit->edit(), [=]() { edit->edit()->setFocus(); });
-                        break;
-                    }
-                }
-            }
-
-            if(edit->value().allow_accept)
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-#if 0
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(Qt::Key_Return|Qt::Key_Enter, d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, edit->value(), [&] { edit->value()->clicked(false); });
-#endif
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case LIST_BOX:
-        {
-            if (!dclTiles.size())
-            {
+                applyFixedSize(list->list(), list->value().width, list->value().height, 10.0,
+                               list->list()->width(), list->list()->height(), child_cfg);
+                bindMnemonicShortcut(tile, list->list());
                 break;
             }
-            const lclListBox* list = static_cast<const lclListBox*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-            if (tile->value().action != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::string(tile->value().action));
-            }
-            if (!list->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(list->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(list->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(list->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    list->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    list->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    list->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    list->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    list->vlayout()->setAlignment(Qt::AlignVCenter);
-                    list->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    list->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    list->vlayout()->setAlignment(Qt::AlignVCenter);
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(list->value().width)) {
-                    list->list()->setMaximumWidth(int(list->value().width * 10));
-                }
-                else
-                {
-                    list->list()->setMaximumWidth(list->list()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(list->value().height))
-                {
-                    list->list()->setMaximumHeight(int(list->value().height * 10));
-                }
-                else
-                {
-                    list->list()->setMaximumHeight(list->list()->height());
-                }
-            }
-
-            if(noQuotes(list->value().mnemonic).size())
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        qDebug() << "[openTile] (mnemonic) edit:" << noQuotes(list->value().key).c_str();
-
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(QKeySequence(noQuotes(list->value().mnemonic).c_str()), d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, list->list(), [=]() { list->list()->setFocus(); });
-                        break;
-                    }
-                }
-            }
-
-            if(list->value().allow_accept)
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-#if 0
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(Qt::Key_Return|Qt::Key_Enter, d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, list->value(), [&] {list->value()->clicked(false); });
-#endif
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case ROW:
-        case RADIO_ROW:
-        case CONCATENATION:
-        {
-            if (!dclTiles.size())
-            {
+            case ROW:
+            case RADIO_ROW:
+            case CONCATENATION: {
+                const lclRow* r = static_cast<const lclRow*>(tile);
+                attachWidgetToParent(tile, r->widget());
                 break;
             }
-            const lclRow* r = static_cast<const lclRow*>(tile);
-            dclTiles.push_back(tile);
-            if (!r->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
+            case BOXED_ROW:
+            case BOXED_RADIO_ROW: {
+                const lclBoxedRow* br = static_cast<const lclBoxedRow*>(tile);
+                attachWidgetToParent(tile, br->groupbox());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    switch (child_cfg.children_alignment) {
+                        case LEFT:       br->groupbox()->setAlignment(Qt::AlignLeft); break;
+                        case RIGHT:      br->groupbox()->setAlignment(Qt::AlignRight); break;
+                        case TOP:        br->groupbox()->setAlignment(Qt::AlignTop); break;
+                        case BOTTOM:     br->groupbox()->setAlignment(Qt::AlignBottom); break;
+                        case CENTERED:   br->groupbox()->setAlignment(Qt::AlignCenter); break;
+                        case HORIZONTAL: br->groupbox()->setAlignment(Qt::AlignHCenter); break;
+                        case VERTICAL:   br->groupbox()->setAlignment(Qt::AlignVCenter); break;
+                        default: break;
+                    }
+                }
+                applyFixedSize(br->groupbox(), br->value().width, br->value().height, 1.0,
+                               br->groupbox()->width(), br->groupbox()->height(), child_cfg);
+                break;
+            }
+            case COLUMN:
+            case PARAGRAPH:
+            case RADIO_COLUMN: {
+                const lclColumn* c = static_cast<const lclColumn*>(tile);
+                attachWidgetToParent(tile, c->widget());
+                break;
+            }
+            case BOXED_COLUMN:
+            case BOXED_RADIO_COLUMN: {
+                const lclBoxedColumn* bc = static_cast<const lclBoxedColumn*>(tile);
+                attachWidgetToParent(tile, bc->groupbox());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    switch (child_cfg.children_alignment) {
+                        case LEFT:       bc->groupbox()->setAlignment(Qt::AlignLeft); break;
+                        case RIGHT:      bc->groupbox()->setAlignment(Qt::AlignRight); break;
+                        case TOP:        bc->groupbox()->setAlignment(Qt::AlignTop); break;
+                        case BOTTOM:     bc->groupbox()->setAlignment(Qt::AlignBottom); break;
+                        case CENTERED:   bc->groupbox()->setAlignment(Qt::AlignCenter); break;
+                        case HORIZONTAL: bc->groupbox()->setAlignment(Qt::AlignHCenter); break;
+                        case VERTICAL:   bc->groupbox()->setAlignment(Qt::AlignVCenter); break;
+                        default: break;
+                    }
+                }
+                applyFixedSize(bc->groupbox(), bc->value().width, bc->value().height, 1.0,
+                               bc->groupbox()->width(), bc->groupbox()->height(), child_cfg);
+                break;
+            }
+            case TEXT:
+            case TEXT_PART:
+            case ERRTILE: {
+                const lclLabel* l = static_cast<const lclLabel*>(tile);
+                attachWidgetToParent(tile, l->label());
+
+                if (tile->value().id == ERRTILE) {
+                    dclEnv->set(std::to_string(dlgId) + "_error", lcl::nilValue());
+                }
+                if (child_cfg.children_alignment != NOPOS) {
+                    switch (child_cfg.children_alignment) {
+                        case LEFT:       l->label()->setAlignment(Qt::AlignLeft); break;
+                        case RIGHT:      l->label()->setAlignment(Qt::AlignRight); break;
+                        case TOP:
+                            l->label()->setMinimumHeight(int(l->value().height * 1.5));
+                            l->label()->setAlignment(Qt::AlignTop);
+                            break;
+                        case BOTTOM:
+                            l->label()->setMinimumHeight(int(l->value().height * 1.5));
+                            l->label()->setAlignment(Qt::AlignBottom);
+                            break;
+                        case CENTERED:   l->label()->setAlignment(Qt::AlignCenter); break;
+                        case HORIZONTAL: l->label()->setAlignment(Qt::AlignHCenter); break;
+                        case VERTICAL:   l->label()->setAlignment(Qt::AlignVCenter); break;
+                        default: break;
+                    }
+                }
+                applyFixedSize(l->label(), l->value().width, l->value().height, 1.0,
+                               l->label()->width(), l->label()->height(), child_cfg);
+                break;
+            }
+            case BUTTON: {
+                const lclButton* b = static_cast<const lclButton*>(tile);
+                registerTileKeyAndAction(tile);
+                attachLayoutToParent(tile, b->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(b->hlayout(), b->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(b->button(), b->value().width, b->value().height, 10.0, 80, 32, child_cfg);
+                break;
+            }
+            case OK_ONLY: {
+                const lclButton* b = static_cast<const lclButton*>(tile);
+                dclEnv->set(std::to_string(dlgId) + "_" + noQuotes(tile->value().key), lcl::nilValue());
+                attachWidgetToParent(tile, b->button());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(b->hlayout(), b->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(b->button(), b->value().width, b->value().height, 10.0, 80, 32, child_cfg);
+                break;
+            }
+            case POPUP_LIST: {
+                const lclPopupList* lp = static_cast<const lclPopupList*>(tile);
+                dclEnv->set(std::to_string(dlgId) + "_" + noQuotes(tile->value().key), lcl::nilValue());
+                attachLayoutToParent(tile, lp->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(lp->hlayout(), lp->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(lp->list(), lp->value().width, lp->value().height, 10.0,
+                               lp->list()->width(), lp->list()->height(), child_cfg);
+                bindMnemonicShortcut(tile, lp->list());
+                break;
+            }
+            case RADIO_BUTTON: {
+                const lclRadioButton* rb = static_cast<const lclRadioButton*>(tile);
+                if (!tile->value().key.empty()) {
+                    dclEnv->set(std::to_string(dlgId) + "_" + noQuotes(tile->value().key), lcl::nilValue());
+                }
+                attachLayoutToParent(tile, rb->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(rb->hlayout(), rb->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(rb->button(), rb->value().width, rb->value().height, 10.0, 80, 32, child_cfg);
+                break;
+            }
+            case IMAGE: {
+                const lclImage* img = static_cast<const lclImage*>(tile);
+                attachWidgetToParent(tile, img->image());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    switch (child_cfg.children_alignment) {
+                        case LEFT:   img->image()->setAlignment(Qt::AlignLeft); break;
+                        case RIGHT:  img->image()->setAlignment(Qt::AlignRight); break;
+                        case TOP:
+                            img->image()->setMinimumHeight(int(img->value().height * 1.5));
+                            img->image()->setAlignment(Qt::AlignTop);
+                            break;
+                        case BOTTOM:
+                            img->image()->setMinimumHeight(int(img->value().height * 1.5));
+                            img->image()->setAlignment(Qt::AlignBottom);
+                            break;
+                        case CENTERED: img->image()->setAlignment(Qt::AlignCenter); break;
+                        default: break;
+                    }
+                }
+                applyFixedSize(img->image(), img->value().width, img->value().height, 1.0,
+                               img->image()->width(), img->image()->height(), child_cfg);
+                break;
+            }
+            case IMAGE_BUTTON: {
+                const lclImageButton* b = static_cast<const lclImageButton*>(tile);
+                registerTileKeyAndAction(tile);
+                attachLayoutToParent(tile, b->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(b->hlayout(), b->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(b->button(), b->value().width, b->value().height, 10.0, 80, 32, child_cfg);
+
+                if (b->value().allow_accept && !b->value().is_default) {
+                    for (auto& dlg : dclTiles) {
+                        if (dlg->value().dialog_Id == dlgId) {
+                            const lclDialog* d = static_cast<const lclDialog*>(dlg);
+                            QShortcut* shortcut = new QShortcut(Qt::Key_Return | Qt::Key_Enter, d->dialog());
+                            QObject::connect(shortcut, &QShortcut::activated, b->button(), [b]() {
+                                b->button()->clicked(false);
+                            });
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+            case REGISTER: {
+                const lclTabWidget* r = static_cast<const lclTabWidget*>(tile);
+                if (tile->value().tiles) {
+                    for (const auto& item : *tile->value().tiles) {
+                        const lclGui* child = DYNAMIC_CAST(lclGui, item);
+                        if (child && child->value().id == TAB) {
+                            const lclWidget* tab = static_cast<const lclWidget*>(child);
+                            dclTiles.push_back(child);
+                            r->widget()->addTab(tab->widget(), noQuotes(child->value().label).c_str());
+                            if (noQuotes(child->value().value) == "1") {
+                                r->widget()->setCurrentWidget(tab->widget());
+                            }
+                            openTile(child);
+                        }
+                    }
+                }
+                for (auto& dlg : dclTiles) {
+                    if (dlg->value().dialog_Id == dlgId) {
                         dlg->vlayout()->addWidget(r->widget());
                         break;
                     }
                 }
+                return;
             }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(r->widget());
+            case TAB:
+                break;
+            case SLIDER:
+            case SCROLL:
+            case DIAL: {
+                const lclSlider* sl = static_cast<const lclSlider*>(tile);
+                registerTileKeyAndAction(tile);
+                attachLayoutToParent(tile, sl->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(sl->hlayout(), sl->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(sl->slider(), sl->value().width, sl->value().height, 10.0,
+                               sl->slider()->width(), sl->slider()->height(), child_cfg);
+                bindMnemonicShortcut(tile, sl->slider());
+                break;
+            }
+            case SPACER:
+            case SPACER_0:
+            case SPACER_1: {
+                const lclSpacer* s = static_cast<const lclSpacer*>(tile);
+                if (!s->value().has_parent) {
+                    for (auto& dlg : dclTiles) {
+                        if (dlg->value().dialog_Id == dlgId) {
+                            dlg->vlayout()->addSpacerItem(s->spacer());
+                            break;
                         }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(r->widget());
+                    }
+                } else {
+                    for (int i = static_cast<int>(dclTiles.size()) - 2; i >= 0; i--) {
+                        if (LAYOUT_TILE & dclTiles[i]->value().id) {
+                            if (LAYOUT_ROW & dclTiles[i]->value().id) {
+                                dclTiles[i]->hlayout()->addSpacerItem(s->spacer());
+                            } else {
+                                dclTiles[i]->vlayout()->addSpacerItem(s->spacer());
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
+                if (child_cfg.children_alignment != NOPOS) {
+                    switch (child_cfg.children_alignment) {
+                        case LEFT:       s->spacer()->setAlignment(Qt::AlignLeft); break;
+                        case RIGHT:      s->spacer()->setAlignment(Qt::AlignRight); break;
+                        case TOP:        s->spacer()->setAlignment(Qt::AlignTop); break;
+                        case BOTTOM:     s->spacer()->setAlignment(Qt::AlignBottom); break;
+                        case CENTERED:   s->spacer()->setAlignment(Qt::AlignCenter); break;
+                        case HORIZONTAL: s->spacer()->setAlignment(Qt::AlignHCenter); break;
+                        case VERTICAL:   s->spacer()->setAlignment(Qt::AlignVCenter); break;
+                        default: break;
+                    }
+                }
+                if (s->spacer()->widget()) {
+                    applyFixedSize(s->spacer()->widget(), s->value().width, s->value().height, 10.0, 80, 32, child_cfg);
+                }
+                break;
             }
+            case TOGGLE: {
+                const lclToggle* tb = static_cast<const lclToggle*>(tile);
+                registerTileKeyAndAction(tile);
+                attachLayoutToParent(tile, tb->hlayout());
+
+                if (child_cfg.children_alignment != NOPOS) {
+                    applyBoxAlignment(tb->hlayout(), tb->vlayout(), child_cfg.children_alignment);
+                }
+                applyFixedSize(tb->toggle(), tb->value().width, tb->value().height, 10.0, 80, 32, child_cfg);
+                break;
+            }
+            case OK_CANCEL: {
+                const lclOkCancel* okc = static_cast<const lclOkCancel*>(tile);
+                dclEnv->set(std::to_string(dlgId) + "_accept", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_cancel", lcl::nilValue());
+                attachLayoutToParent(tile, okc->hlayout());
+                break;
+            }
+            case OK_CANCEL_HELP: {
+                const lclOkCancelHelp* okch = static_cast<const lclOkCancelHelp*>(tile);
+                dclEnv->set(std::to_string(dlgId) + "_accept", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_cancel", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_help", lcl::nilValue());
+                attachLayoutToParent(tile, okch->hlayout());
+                break;
+            }
+            case OK_CANCEL_HELP_INFO: {
+                const lclOkCancelHelpInfo* okchi = static_cast<const lclOkCancelHelpInfo*>(tile);
+                dclEnv->set(std::to_string(dlgId) + "_accept", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_cancel", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_help", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_info", lcl::nilValue());
+                attachLayoutToParent(tile, okchi->hlayout());
+                break;
+            }
+            case OK_CANCEL_HELP_ERRTILE: {
+                const lclOkCancelHelpErrtile* okche = static_cast<const lclOkCancelHelpErrtile*>(tile);
+                dclEnv->set(std::to_string(dlgId) + "_accept", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_cancel", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_help", lcl::nilValue());
+                dclEnv->set(std::to_string(dlgId) + "_error", lcl::nilValue());
+                attachLayoutToParent(tile, okche->vlayout());
+                break;
+            }
+            default:
+                break;
         }
-            break;
-        case BOXED_ROW:
-        case BOXED_RADIO_ROW:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclBoxedRow* br = static_cast<const lclBoxedRow*>(tile);
-            dclTiles.push_back(tile);
-            if (!br->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addWidget(br->groupbox());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(br->groupbox());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(br->groupbox());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch(child_cfg.children_alignment)
-                {
-                case LEFT:
-                    br->groupbox()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    br->groupbox()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    br->groupbox()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    br->groupbox()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    br->groupbox()->setAlignment(Qt::AlignCenter);
-                    break;
-                case HORIZONTAL:
-                    br->groupbox()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    br->groupbox()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(br->value().width)) {
-                    br->groupbox()->setMaximumWidth(int(br->value().width));
-                }
-                else
-                {
-                    br->groupbox()->setMaximumWidth(br->groupbox()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(br->value().height))
-                {
-                    br->groupbox()->setMaximumHeight(int(br->value().height));
-                }
-                else
-                {
-                    br->groupbox()->setMaximumHeight(br->groupbox()->height());
-                }
-            }
-        }
-            break;
-        case COLUMN:
-        case PARAGRAPH:
-        case RADIO_COLUMN:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclColumn* c = static_cast<const lclColumn*>(tile);
-            dclTiles.push_back(tile);
-            if (!c->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addWidget(c->widget());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(c->widget());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(c->widget());
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case BOXED_COLUMN:
-        case BOXED_RADIO_COLUMN:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclBoxedColumn* bc = static_cast<const lclBoxedColumn*>(tile);
-            dclTiles.push_back(tile);
-            if (!bc->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addWidget(bc->groupbox());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(bc->groupbox());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(bc->groupbox());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch(child_cfg.children_alignment)
-                {
-                case LEFT:
-                    bc->groupbox()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    bc->groupbox()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    bc->groupbox()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    bc->groupbox()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    bc->groupbox()->setAlignment(Qt::AlignCenter);
-                    break;
-                case HORIZONTAL:
-                    bc->groupbox()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    bc->groupbox()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(bc->value().width)) {
-                    bc->groupbox()->setMaximumWidth(int(bc->value().width));
-                }
-                else
-                {
-                    bc->groupbox()->setMaximumWidth(bc->groupbox()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(bc->value().height))
-                {
-                    bc->groupbox()->setMaximumHeight(int(bc->value().height));
-                }
-                else
-                {
-                    bc->groupbox()->setMaximumHeight(bc->groupbox()->height());
-                }
-            }
-        }
-            break;
-        case TEXT:
-        case TEXT_PART:
-        case ERRTILE:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclLabel* l = static_cast<const lclLabel*>(tile);
-            dclTiles.push_back(tile);
-            if (!l->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addWidget(l->label());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(l->label());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(l->label());
-                        }
-                        break;
-                    }
-                }
-            }
-            if(tile->value().id == ERRTILE)
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_error", lcl::nilValue());
-            }
-
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch(child_cfg.children_alignment)
-                {
-                case LEFT:
-                    l->label()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    l->label()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    l->label()->setMinimumHeight(int(l->value().height * 1.5));
-                    l->label()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    l->label()->setMinimumHeight(int(l->value().height * 1.5));
-                    l->label()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    l->label()->setAlignment(Qt::AlignCenter);
-                    break;
-                case HORIZONTAL:
-                    l->label()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    l->label()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(l->value().width)) {
-                    l->label()->setMaximumWidth(int(l->value().width));
-                }
-                else
-                {
-                    l->label()->setMaximumWidth(l->label()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(l->value().height))
-                {
-                    l->label()->setMaximumHeight(int(l->value().height));
-                }
-                else
-                {
-                    l->label()->setMaximumHeight(l->label()->height());
-                }
-            }
-        }
-            break;
-        case BUTTON:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclButton* b = static_cast<const lclButton*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-            if (tile->value().action != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::string(tile->value().action));
-            }
-
-            if (!b->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(b->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(b->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(b->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    b->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    b->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    b->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    b->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    b->vlayout()->setAlignment(Qt::AlignVCenter);
-                    b->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    b->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    b->vlayout()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(b->value().width)) {
-                    b->button()->setMaximumWidth(int(b->value().width * 10));
-                }
-                else
-                {
-                    b->button()->setMaximumWidth(80);
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(b->value().height))
-                {
-                    b->button()->setMaximumHeight(int(b->value().height * 10));
-                }
-                else
-                {
-                    b->button()->setMaximumHeight(32);
-                }
-            }
-        }
-            break;
-        case OK_ONLY:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclButton* b = static_cast<const lclButton*>(tile);
-            dclTiles.push_back(tile);
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-
-            if (!b->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addWidget(b->button());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(b->button());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(b->button());
-                        }
-                        break;
-                    }
-                }
-            }
-
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    b->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    b->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    b->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    b->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    b->vlayout()->setAlignment(Qt::AlignVCenter);
-                    b->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    b->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    b->vlayout()->setAlignment(Qt::AlignVCenter);
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(b->value().width)) {
-                    b->button()->setMaximumWidth(int(b->value().width * 10));
-                }
-                else
-                {
-                    b->button()->setMaximumWidth(80);
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(b->value().height))
-                {
-                    b->button()->setMaximumHeight(int(b->value().height * 10));
-                }
-                else
-                {
-                    b->button()->setMaximumHeight(32);
-                }
-            }
-        }
-            break;
-        case POPUP_LIST:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclPopupList* lp = static_cast<const lclPopupList*>(tile);
-            dclTiles.push_back(tile);
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-
-            if (!lp->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(lp->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(lp->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(lp->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    lp->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    lp->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    lp->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    lp->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    lp->vlayout()->setAlignment(Qt::AlignVCenter);
-                    lp->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    lp->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    lp->vlayout()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(lp->value().width)) {
-                    lp->list()->setMaximumWidth(int(lp->value().width * 10));
-                }
-                else
-                {
-                    lp->list()->setMaximumWidth(lp->list()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(lp->value().height))
-                {
-                    lp->list()->setMaximumHeight(int(lp->value().height * 10));
-                }
-                else
-                {
-                    lp->list()->setMaximumHeight(lp->list()->height());
-                }
-            }
-
-            if(noQuotes(lp->value().mnemonic).size())
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        qDebug() << "[openTile] (mnemonic) edit:" << noQuotes(lp->value().key).c_str();
-
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(QKeySequence(noQuotes(lp->value().mnemonic).c_str()), d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, lp->list(), [=]() { lp->list()->setFocus(); });
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case RADIO_BUTTON:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclRadioButton* rb = static_cast<const lclRadioButton*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-
-            if (!rb->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(rb->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(rb->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(rb->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    rb->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    rb->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    rb->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    rb->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    rb->vlayout()->setAlignment(Qt::AlignVCenter);
-                    rb->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    rb->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    rb->vlayout()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(rb->value().width)) {
-                    rb->button()->setMaximumWidth(int(rb->value().width * 10));
-                }
-                else
-                {
-                    rb->button()->setMaximumWidth(80);
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(rb->value().height))
-                {
-                    rb->button()->setMaximumHeight(int(rb->value().height * 10));
-                }
-                else
-                {
-                    rb->button()->setMaximumHeight(32);
-                }
-            }
-        }
-            break;
-        case IMAGE:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclImage* img = static_cast<const lclImage*>(tile);
-            dclTiles.push_back(tile);
-            if (!img->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addWidget(img->image());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addWidget(img->image());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addWidget(img->image());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch(child_cfg.children_alignment)
-                {
-                case LEFT:
-                    img->image()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    img->image()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    img->image()->setMinimumHeight(int(img->value().height * 1.5));
-                    img->image()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    img->image()->setMinimumHeight(int(img->value().height * 1.5));
-                    img->image()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    img->image()->setAlignment(Qt::AlignCenter);
-                    break;
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(img->value().width)) {
-                    img->image()->setMaximumWidth(int(img->value().width));
-                }
-                else
-                {
-                    img->image()->setMaximumWidth(img->image()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(img->value().height))
-                {
-                    img->image()->setMaximumHeight(int(img->value().height));
-                }
-                else
-                {
-                    img->image()->setMaximumHeight(img->image()->height());
-                }
-            }
-        }
-            break;
-        case IMAGE_BUTTON:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclImageButton* b = static_cast<const lclImageButton*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-            if (tile->value().action != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::string(tile->value().action));
-            }
-
-            if (!b->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(b->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(b->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(b->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    b->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    b->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    b->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    b->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    b->vlayout()->setAlignment(Qt::AlignVCenter);
-                    b->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    b->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    b->vlayout()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(b->value().width)) {
-                    b->button()->setMaximumWidth(int(b->value().width * 10));
-                }
-                else
-                {
-                    b->button()->setMaximumWidth(80);
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(b->value().height))
-                {
-                    b->button()->setMaximumHeight(int(b->value().height * 10));
-                }
-                else
-                {
-                    b->button()->setMaximumHeight(32);
-                }
-            }
-
-            if(b->value().allow_accept && !b->value().is_default)
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(Qt::Key_Return|Qt::Key_Enter, d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, b->button(), [&] { b->button()->clicked(false); });
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case REGISTER:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclTabWidget* r = static_cast<const lclTabWidget*>(tile);
-            dclTiles.push_back(tile);
-
-            lclValueVec* tiles = new lclValueVec(tile->value().tiles->size());
-            std::copy(tile->value().tiles->begin(), tile->value().tiles->end(), tiles->begin());
-
-            for (auto it = tiles->begin(), end = tiles->end(); it != end; it++) {
-                const lclGui* child = DYNAMIC_CAST(lclGui, *it);
-                if (child->value().id == TAB)
-                {
-                    const lclWidget* tab = static_cast<const lclWidget*>(child);
-                    dclTiles.push_back(child);
-                    r->widget()->addTab(tab->widget(), noQuotes(child->value().label).c_str());
-                    if (noQuotes(child->value().value) == "1")
-                    {
-                        r->widget()->setCurrentWidget(tab->widget());
-                    }
-                    openTile(child);
-                }
-            }
-
-            //dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-
-            for (auto & dlg : dclTiles)
-            {
-                if (dlg->value().dialog_Id == dlgId)
-                {
-                    dlg->vlayout()->addWidget(r->widget());
-                    break;
-                }
-            }
-            return;
-        }
-            break;
-        case TAB:
-        {
-        }
-            break;
-        case SLIDER:
-        case SCROLL:
-        case DIAL:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclSlider* sl = static_cast<const lclSlider*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-            if (tile->value().action != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::string(tile->value().action));
-            }
-            if (!sl->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(sl->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(sl->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(sl->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    sl->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    sl->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    sl->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    sl->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    sl->vlayout()->setAlignment(Qt::AlignVCenter);
-                    sl->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    sl->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    sl->vlayout()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(sl->value().width)) {
-                    sl->slider()->setMaximumWidth(int(sl->value().width * 10));
-                }
-                else
-                {
-                    sl->slider()->setMaximumWidth(sl->slider()->width());
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(sl->value().height))
-                {
-                    sl->slider()->setMaximumHeight(int(sl->value().height * 10));
-                }
-                else
-                {
-                    sl->slider()->setMaximumHeight(sl->slider()->height());
-                }
-            }
-
-            if(noQuotes(sl->value().mnemonic).size())
-            {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        qDebug() << "[openTile] (mnemonic) edit:" << noQuotes(sl->value().key).c_str();
-
-                        const lclDialog* d = static_cast<const lclDialog*>(dlg);
-                        QShortcut *shortcut = new QShortcut(QKeySequence(noQuotes(sl->value().mnemonic).c_str()), d->dialog());
-                        QObject::connect(shortcut, &QShortcut::activated, sl->slider(), [=]() { sl->slider()->setFocus(); });
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case SPACER:
-        case SPACER_0:
-        case SPACER_1:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclSpacer* s = static_cast<const lclSpacer*>(tile);
-            dclTiles.push_back(tile);
-            if (!s->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addSpacerItem(s->spacer());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addSpacerItem(s->spacer());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addSpacerItem(s->spacer());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    s->spacer()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    s->spacer()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    s->spacer()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    s->spacer()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    s->spacer()->setAlignment(Qt::AlignCenter);
-                    break;
-                case HORIZONTAL:
-                    s->spacer()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    s->spacer()->setAlignment(Qt::AlignVCenter);
-                    break;
-                default:
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(s->value().width)) {
-                    s->spacer()->widget()->setMaximumWidth(int(s->value().width * 10));
-                }
-                else
-                {
-                    s->spacer()->widget()->setMaximumWidth(80);
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(s->value().height))
-                {
-                    s->spacer()->widget()->setMaximumHeight(int(s->value().height * 10));
-                }
-                else
-                {
-                    s->spacer()->widget()->setMaximumHeight(32);
-                }
-            }
-        }
-            break;
-        case TOGGLE:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclToggle* tb = static_cast<const lclToggle*>(tile);
-            dclTiles.push_back(tile);
-            if (tile->value().key != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::nilValue());
-            }
-            if (tile->value().action != "")
-            {
-                dclEnv->set(std::to_string(tile->value().dialog_Id) + "_" + noQuotes(tile->value().key).c_str(), lcl::string(tile->value().action));
-            }
-
-            if (!tb->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(tb->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(tb->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(tb->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-            if (child_cfg.children_alignment != NOPOS)
-            {
-                switch (child_cfg.children_alignment)
-                {
-                case LEFT:
-                    tb->hlayout()->setAlignment(Qt::AlignLeft);
-                    break;
-                case RIGHT:
-                    tb->hlayout()->setAlignment(Qt::AlignRight);
-                    break;
-                case TOP:
-                    tb->vlayout()->setAlignment(Qt::AlignTop);
-                    break;
-                case BOTTOM:
-                    tb->vlayout()->setAlignment(Qt::AlignBottom);
-                    break;
-                case CENTERED:
-                    tb->vlayout()->setAlignment(Qt::AlignVCenter);
-                    tb->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case HORIZONTAL:
-                    tb->hlayout()->setAlignment(Qt::AlignHCenter);
-                    break;
-                case VERTICAL:
-                    tb->vlayout()->setAlignment(Qt::AlignVCenter);
-                default: {}
-                    break;
-                }
-            }
-
-            if (child_cfg.children_fixed_width)
-            {
-                if(int(tb->value().width)) {
-                    tb->toggle()->setMaximumWidth(int(tb->value().width * 10));
-                }
-                else
-                {
-                    tb->toggle()->setMaximumWidth(80);
-                }
-            }
-
-            if (child_cfg.children_fixed_height)
-            {
-                if(int(tb->value().height))
-                {
-                    tb->toggle()->setMaximumHeight(int(tb->value().height * 10));
-                }
-                else
-                {
-                    tb->toggle()->setMaximumHeight(32);
-                }
-            }
-        }
-            break;
-        case OK_CANCEL:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclOkCancel* okc = static_cast<const lclOkCancel*>(tile);
-            dclTiles.push_back(tile);
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_accept", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_cancel", lcl::nilValue());
-            if (!okc->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(okc->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(okc->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(okc->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case OK_CANCEL_HELP:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclOkCancelHelp* okch = static_cast<const lclOkCancelHelp*>(tile);
-            dclTiles.push_back(tile);
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_accept", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_cancel", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_help", lcl::nilValue());
-            if (!okch->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(okch->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                             dclTiles.at(i)->hlayout()->addLayout(okch->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(okch->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case OK_CANCEL_HELP_INFO:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclOkCancelHelpInfo* okchi = static_cast<const lclOkCancelHelpInfo*>(tile);
-            dclTiles.push_back(tile);
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_accept", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_cancel", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_help", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_info", lcl::nilValue());
-            if (!okchi->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(okchi->hlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(okchi->hlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(okchi->hlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        case OK_CANCEL_HELP_ERRTILE:
-        {
-            if (!dclTiles.size())
-            {
-                break;
-            }
-            const lclOkCancelHelpErrtile* okche = static_cast<const lclOkCancelHelpErrtile*>(tile);
-            dclTiles.push_back(tile);
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_accept", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_cancel", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_help", lcl::nilValue());
-            dclEnv->set(std::to_string(tile->value().dialog_Id) + "_error", lcl::nilValue());
-
-            if (!okche->value().has_parent) {
-                for (auto & dlg : dclTiles)
-                {
-                    if (dlg->value().dialog_Id == dlgId)
-                    {
-                        dlg->vlayout()->addLayout(okche->vlayout());
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (int i = dclTiles.size() - 2; i >= 0; i--)
-                {
-                    if(LAYOUT_TILE & dclTiles.at(i)->value().id)
-                    {
-                        if (LAYOUT_ROW & dclTiles.at(i)->value().id)
-                        {
-                            dclTiles.at(i)->hlayout()->addLayout(okche->vlayout());
-                        }
-                        else
-                        {
-                            dclTiles.at(i)->vlayout()->addLayout(okche->vlayout());
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-            break;
-        default:
-            break;
     }
 
     child_config_t cfg = { false, false, NOPOS };
-
-    if(tile->value().id & LAYOUT_PARENT_TILE)
-    {
+    if (tile->value().id & LAYOUT_PARENT_TILE) {
         cfg.children_fixed_height = tile->value().children_fixed_height;
         cfg.children_fixed_width = tile->value().children_fixed_width;
         cfg.children_alignment = tile->value().children_alignment;
     }
 
-    lclValueVec* tiles = new lclValueVec(tile->value().tiles->size());
-    std::copy(tile->value().tiles->begin(), tile->value().tiles->end(), tiles->begin());
-
-    for (auto it = tiles->begin(), end = tiles->end(); it != end; it++)
-    {
-        const lclGui* tile = DYNAMIC_CAST(lclGui, *it);
-        qDebug() << "[openTile] end: found: " << tile->value().name.c_str();
-        openTile(tile, cfg);
+    if (tile->value().tiles) {
+        for (const auto& item : *tile->value().tiles) {
+            const lclGui* childTile = DYNAMIC_CAST(lclGui, item);
+            if (childTile) {
+                qDebug() << "[openTile] end: found: " << childTile->value().name.c_str();
+                openTile(childTile, cfg);
+            }
+        }
     }
 }
 
 String strToUpper(String s)
 {
     std::transform(s.begin(), s.end(), s.begin(),
-                   [](unsigned char c){ return std::toupper(c); } // correct
-                  );
+                   [](unsigned char c) { return std::toupper(c); });
     return s;
 }
 
@@ -2503,7 +1125,7 @@ String noQuotes(const String& s)
 static void checkForAlias(const String& com)
 {
     if (com.size() < 3 ||
-        std::toupper(com[0]) != 'C' ||  // correct
+        std::toupper(static_cast<unsigned char>(com[0])) != 'C' ||
         com[1] != ':')
     {
         return;
@@ -2511,12 +1133,12 @@ static void checkForAlias(const String& com)
 
     String alias = com.substr(2);
 
-    for (std::vector<LclAlias_t>::iterator it = LclCom.begin(); it != LclCom.end();)
-    {
-        if (it->alias == alias)
+    for (auto it = LclCom.begin(); it != LclCom.end();) {
+        if (it->alias == alias) {
             it = LclCom.erase(it);
-        else
+        } else {
             ++it;
+        }
     }
 
     LclCom.push_back({ { alias }, { com } });
@@ -2524,13 +1146,10 @@ static void checkForAlias(const String& com)
 
 bool isAlias(const String& alias)
 {
-    for (std::vector<LclAlias_t>::iterator it = LclCom.begin(); it != LclCom.end();)
-    {
-        if (it->alias == alias)
-        {
+    for (const auto& entry : LclCom) {
+        if (entry.alias == alias) {
             return true;
         }
-        ++it;
     }
     return false;
 }

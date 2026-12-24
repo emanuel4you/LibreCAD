@@ -28,18 +28,6 @@
 #include <QRegularExpression>
 #include <QDebug>
 
-//namespace {
-// Limits for command file reading
-// limit for the number of lines read together
-//constexpr unsigned g_maxLinesToRead = 10240;
-// the maximum line length allowed
-//constexpr unsigned g_maxLineLength = 4096;
-//}
-
-/**
- * Default Constructor. You must call init manually if you choose
- * to use this constructor.
- */
 QG_Py_CommandEdit::QG_Py_CommandEdit(QWidget* parent)
     : CommandEdit(parent)
 {
@@ -59,66 +47,45 @@ void QG_Py_CommandEdit::processInput(QString input)
 {
     setCurrent();
 
-    if (!m_doProcess && !m_doProcessLc)
-    {
+    if (!m_doProcess && !m_doProcessLc) {
         m_doProcess = true;
         return;
     }
 
-    if (input.size() == 0)
-    {
+    if (input.isEmpty()) {
         it = historyList.end();
         emit message("");
         prompt();
         return;
     }
 
-    if (input == "clear" ||
-        input == QObject::tr("clear"))
-    {
+    if (input == "clear" || input == QObject::tr("clear")) {
         emit clearCommandsHistory();
         prompt();
         return;
     }
 
-    if (m_doProcessLc ||
-        input.startsWith('_'))
-    {
-        if (input.startsWith('_'))
-        {
+    if (m_doProcessLc || input.startsWith('_')) {
+        if (input.startsWith('_')) {
             input.remove(0, 1);
         }
 
-        qDebug() << "[QG_Py_CommandEdit::processInput] LibreCAD Command" << input;
-
-        // author: ravas
-
-        // convert 10..0 to @10,0
         static const QRegularExpression regex(R"~(([-\w\.\\]+)\.\.)~");
         input.replace(regex, "@\\1,");
 
-        if (isForeignCommand(input))
-        {
-            qDebug() << "[QG_Py_CommandEdit::processInput] isForeignCommand";
-            if (input.contains(";"))
-            {
-                foreach (auto str, input.split(";"))
-                {
-                    if (str.contains("\\"))
+        if (isForeignCommand(input)) {
+            if (input.contains(';')) {
+                for (const QString& str : input.split(';')) {
+                    if (str.contains('\\'))
                         processVariable(str);
                     else
                         emit command(str);
                 }
-            }
-            else
-            {
-                if (input.contains("\\"))
+            } else {
+                if (input.contains('\\'))
                     processVariable(input);
                 else
-                {
-                    qDebug() << "[QG_Py_CommandEdit::processInput] emit command";
                     emit command(input);
-                }
             }
 
             historyList.append(input);
@@ -128,10 +95,8 @@ void QG_Py_CommandEdit::processInput(QString input)
         }
     }
 
-    qDebug() << "[QG_Py_CommandEdit::processInput] python:" << input;
-
-    QString buffer_out = "";
-    QString buffer_err = "";
+    QString buffer_out;
+    QString buffer_err;
 
     RS_PYTHON->runCommand(input, buffer_out, buffer_err);
     historyList.append(input);
@@ -139,15 +104,16 @@ void QG_Py_CommandEdit::processInput(QString input)
     it = historyList.end();
     emit message(input);
     qInfo() << qUtf8Printable(input);
-    if (buffer_out.compare("") != 0) {
-        const QString out = buffer_out.remove(buffer_out.size()-1,1);
-        emit message(out);
-        qInfo() << qUtf8Printable(out);
+
+    if (!buffer_out.isEmpty()) {
+        if (buffer_out.endsWith('\n')) buffer_out.chop(1);
+        emit message(buffer_out);
+        qInfo() << qUtf8Printable(buffer_out);
     }
-    if (buffer_err.compare("") != 0) {
-        const QString err = buffer_err.remove(buffer_err.size()-1,1);
-        emit message(err);
-        qInfo() << qUtf8Printable(err);
+    if (!buffer_err.isEmpty()) {
+        if (buffer_err.endsWith('\n')) buffer_err.chop(1);
+        emit message(buffer_err);
+        qInfo() << qUtf8Printable(buffer_err);
     }
     prompt();
 }
@@ -160,20 +126,21 @@ void QG_Py_CommandEdit::setCurrent()
 void QG_Py_CommandEdit::runFile(const QString& path)
 {
     setCurrent();
-    QString buffer_out = "";
-    QString buffer_err = "";
+    QString buffer_out;
+    QString buffer_err;
 
-    if (!RS_PYTHON->runFileCmd(path, buffer_out, buffer_err))
-    {
-        const QString out = buffer_out.remove(buffer_out.size()-1,1);
-        emit message(out);
-        qInfo() << qUtf8Printable(out);
-    }
-    else
-    {
-        const QString err = buffer_err.remove(buffer_err.size()-1,1);
-        emit message(err);
-        qInfo() << qUtf8Printable(err);
+    if (!RS_PYTHON->runFileCmd(path, buffer_out, buffer_err)) {
+        if (!buffer_out.isEmpty()) {
+            if (buffer_out.endsWith('\n')) buffer_out.chop(1);
+            emit message(buffer_out);
+            qInfo() << qUtf8Printable(buffer_out);
+        }
+    } else {
+        if (!buffer_err.isEmpty()) {
+            if (buffer_err.endsWith('\n')) buffer_err.chop(1);
+            emit message(buffer_err);
+            qInfo() << qUtf8Printable(buffer_err);
+        }
     }
 }
 

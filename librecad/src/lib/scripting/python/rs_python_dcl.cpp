@@ -24,7 +24,6 @@
 #include "rs_python_dcl.h"
 #include "rs_scriptingapi.h"
 
-
 void RS_PythonDcl::endList()
 {
     RS_SCRIPTINGAPI->endList();
@@ -65,6 +64,11 @@ bool RS_PythonDcl::actionTile(const char *id, const char *action)
     return RS_SCRIPTINGAPI->actionTile(id, action);
 }
 
+bool RS_PythonDcl::clientDataTile(const char *key, const char *data)
+{
+    return RS_SCRIPTINGAPI->clientDataTile(key, data);
+}
+
 int RS_PythonDcl::startDialog()
 {
     return RS_SCRIPTINGAPI->startDialog();
@@ -73,72 +77,112 @@ int RS_PythonDcl::startDialog()
 PyObject* RS_PythonDcl::getTile(const char *key)
 {
     std::string result;
-    return RS_SCRIPTINGAPI->getTile(key, result) ? Py_BuildValue("s", result.c_str()) : Py_None;
+    if (RS_SCRIPTINGAPI->getTile(key, result)) {
+        return PyUnicode_FromString(result.c_str());
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::doneDialog(int res) const
 {
-    int x, y;
-    return RS_SCRIPTINGAPI->doneDialog(res, x, y) ? Py_BuildValue("(ii)", x, y) : Py_None;
+    int x = 0, y = 0;
+    if (RS_SCRIPTINGAPI->doneDialog(res, x, y)) {
+        return Py_BuildValue("(ii)", x, y);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::getAttr(const char *key, const char *attr) const
 {
     std::string result;
-    return RS_SCRIPTINGAPI->getAttr(key, attr, result) ? Py_BuildValue("s", result.c_str()) : Py_None;
+    if (RS_SCRIPTINGAPI->getAttr(key, attr, result)) {
+        return PyUnicode_FromString(result.c_str());
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::startList(const char *key, int operation, int index)
 {
-    return RS_SCRIPTINGAPI->startList(key, operation, index) ? Py_BuildValue("s", key) : Py_None;
+    if (RS_SCRIPTINGAPI->startList(key, operation, index)) {
+        return PyUnicode_FromString(key);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::addList(const char *val) const
 {
     std::string result;
-    return RS_SCRIPTINGAPI->addList(val, result) ? Py_BuildValue("s", result.c_str()) : Py_None;
+    if (RS_SCRIPTINGAPI->addList(val, result)) {
+        return PyUnicode_FromString(result.c_str());
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::dimxTile(const char *key) const
 {
-    int x;
-    return RS_SCRIPTINGAPI->dimxTile(key, x) ? Py_BuildValue("i", x) : Py_None;
+    int x = 0;
+    if (RS_SCRIPTINGAPI->dimxTile(key, x)) {
+        return PyLong_FromLong(x);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::dimyTile(const char *key) const
 {
-    int y;
-    return RS_SCRIPTINGAPI->dimxTile(key, y) ? Py_BuildValue("i", y) : Py_None;
+    int y = 0;
+    // Fix: dimyTile statt dimxTile aufrufen
+    if (RS_SCRIPTINGAPI->dimyTile(key, y)) {
+        return PyLong_FromLong(y);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::fillImage(int x, int y, int width, int height, int color) const
 {
-    return RS_SCRIPTINGAPI->fillImage(x, y, width, height, color) ? Py_BuildValue("i", color) : Py_None;
+    if (RS_SCRIPTINGAPI->fillImage(x, y, width, height, color)) {
+        return PyLong_FromLong(color);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::vectorImage(int x1, int y1, int x2, int y2, int color) const
 {
-    return RS_SCRIPTINGAPI->vectorImage(x1, y1, x2, y2, color) ? Py_BuildValue("i", color) : Py_None;
+    if (RS_SCRIPTINGAPI->vectorImage(x1, y1, x2, y2, color)) {
+        return PyLong_FromLong(color);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::pixImage(int x1, int y1, int x2, int y2, const char *path) const
 {
-    return RS_SCRIPTINGAPI->pixImage(x1, y1, x2, y2, path) ? Py_BuildValue("s", path) : Py_None;
+    if (RS_SCRIPTINGAPI->pixImage(x1, y1, x2, y2, path)) {
+        return PyUnicode_FromString(path);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::slideImage(int x1, int y1, int x2, int y2, const char *path) const
 {
-    return RS_SCRIPTINGAPI->slideImage(x1, y1, x2, y2, path) ? Py_BuildValue("s", path) : Py_None;
+    if (RS_SCRIPTINGAPI->slideImage(x1, y1, x2, y2, path)) {
+        return PyUnicode_FromString(path);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::textImage(int x1, int y1, int x2, int y2, const char *text, int color) const
 {
-    return RS_SCRIPTINGAPI->textImage(x1, y1, x2, y2, text, color) ? Py_BuildValue("s", text) : Py_None;
+    if (RS_SCRIPTINGAPI->textImage(x1, y1, x2, y2, text, color)) {
+        return PyUnicode_FromString(text);
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* RS_PythonDcl::startImage(const char *key) const
 {
-    return RS_SCRIPTINGAPI->startImage(key) ? Py_BuildValue("s", key) : Py_None;
+    if (RS_SCRIPTINGAPI->startImage(key)) {
+        return PyUnicode_FromString(key);
+    }
+    Py_RETURN_NONE;
 }
 
 void RS_PythonDcl::endImage()

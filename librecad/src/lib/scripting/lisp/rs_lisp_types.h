@@ -80,9 +80,7 @@ public:
     lclValue(lclValuePtr meta) : m_meta(meta) {
         TRACE_OBJECT("Creating lclValue %p\n", this);
     }
-    virtual ~lclValue() {
-        TRACE_OBJECT("Destroying lclValue %p\n", this);
-    }
+    virtual ~lclValue() = default;
 
     lclValuePtr withMeta(lclValuePtr meta) const;
     virtual lclValuePtr doWithMeta(lclValuePtr meta) const = 0;
@@ -130,11 +128,7 @@ public:
     virtual String print(bool) const override { return m_name; }
 
     virtual LCLTYPE type() const override {
-        if ((m_name.compare("false") ||
-            (m_name.compare("true")))) {
-            return LCLTYPE::BOOLEAN; }
-        else {
-            return LCLTYPE::UNDEF; }
+        return (m_name == "false" || m_name == "true") ? LCLTYPE::BOOLEAN : LCLTYPE::UNDEF;
     }
 
     virtual bool doIsEqualTo(const lclValue* rhs) const override {
@@ -1004,7 +998,7 @@ public:
     lclDialog(const lclDialog& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclDialog() { delete m_dialog; delete m_layout; }
+    virtual ~lclDialog() { delete m_dialog; }
 
     WITH_META(lclDialog)
 
@@ -1024,7 +1018,7 @@ public:
     lclTabWidget(const lclTabWidget& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclTabWidget() { delete m_widget; }
+    virtual ~lclTabWidget() = default;
 
     WITH_META(lclTabWidget)
 
@@ -1040,7 +1034,7 @@ public:
     lclWidget(const lclWidget& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclWidget() { delete m_widget; delete m_layout; }
+    virtual ~lclWidget() = default;
 
     WITH_META(lclWidget)
 
@@ -1058,7 +1052,7 @@ public:
     lclButton(const lclButton& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclButton() { delete m_button; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclButton() = default;
 
     WITH_META(lclButton)
 
@@ -1080,7 +1074,7 @@ public:
     lclRadioButton(const lclRadioButton& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclRadioButton() { delete m_button; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclRadioButton() = default;
 
     WITH_META(lclRadioButton)
 
@@ -1102,7 +1096,7 @@ public:
     lclImageButton(const lclImageButton& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclImageButton() { delete m_button; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclImageButton() = default;
 
     WITH_META(lclImageButton)
 
@@ -1124,7 +1118,7 @@ public:
     lclEdit(const lclEdit& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclEdit() { delete m_edit; delete m_label; delete m_layout; }
+    virtual ~lclEdit() = default;
 
     WITH_META(lclEdit)
 
@@ -1147,7 +1141,7 @@ public:
     lclListBox(const lclListBox& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclListBox() { delete m_list; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclListBox() = default;
 
     WITH_META(lclListBox)
 
@@ -1171,7 +1165,7 @@ public:
     lclLabel(const lclLabel& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclLabel() { delete m_label; }
+    virtual ~lclLabel() = default;
 
     WITH_META(lclLabel)
 
@@ -1187,7 +1181,7 @@ public:
     lclRow(const lclRow& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclRow() { delete m_widget; delete m_layout; }
+    virtual ~lclRow() = default;
 
     WITH_META(lclRow)
 
@@ -1205,7 +1199,7 @@ public:
     lclBoxedRow(const lclBoxedRow& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclBoxedRow() { delete m_layout; delete m_groupbox; }
+    virtual ~lclBoxedRow() = default;
 
     WITH_META(lclBoxedRow)
 
@@ -1223,7 +1217,7 @@ public:
     lclColumn(const lclColumn& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclColumn() { delete m_widget; delete m_layout; }
+    virtual ~lclColumn() = default;
 
     WITH_META(lclColumn)
 
@@ -1241,7 +1235,7 @@ public:
     lclBoxedColumn(const lclBoxedColumn& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclBoxedColumn() { delete m_layout; delete m_groupbox; }
+    virtual ~lclBoxedColumn() = default;
 
     WITH_META(lclBoxedColumn)
 
@@ -1259,7 +1253,7 @@ public:
     lclImage(const lclImage& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclImage() { delete m_image; }
+    virtual ~lclImage() = default;
 
     WITH_META(lclImage)
 
@@ -1275,7 +1269,7 @@ public:
     lclPopupList(const lclPopupList& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclPopupList() { delete m_list; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclPopupList() = default;
 
     WITH_META(lclPopupList)
 
@@ -1297,7 +1291,7 @@ public:
     lclScrollBar(const lclScrollBar& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclScrollBar() { delete m_slider; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclScrollBar() = default;
 
     WITH_META(lclScrollBar)
 
@@ -1320,7 +1314,7 @@ public:
     lclSlider(const lclSlider& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclSlider() { delete m_slider; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclSlider() = default;
 
     WITH_META(lclSlider)
 
@@ -1343,7 +1337,7 @@ public:
     lclDial(const lclDial& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclDial() { delete m_slider; delete m_vlayout; delete m_hlayout; }
+    virtual ~lclDial() = default;
 
     WITH_META(lclDial)
 
@@ -1366,7 +1360,7 @@ public:
     lclSpacer(const lclSpacer& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclSpacer() { delete m_spacer; }
+    virtual ~lclSpacer() = default;
 
     WITH_META(lclSpacer)
 
@@ -1382,11 +1376,11 @@ public:
     lclToggle(const lclToggle& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclToggle() { delete m_toggle; }
+    virtual ~lclToggle() = default;
 
     WITH_META(lclToggle)
 
-    QCheckBox* toggle() const { return m_toggle; delete m_vlayout; delete m_hlayout; }
+    QCheckBox* toggle() const { return m_toggle; }
     virtual QVBoxLayout* vlayout() const override { return m_vlayout; }
     virtual QHBoxLayout* hlayout() const override { return m_hlayout; }
 
@@ -1404,7 +1398,7 @@ public:
     lclOkCancel(const lclOkCancel& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclOkCancel() { delete m_btnCancel; delete m_btnOk; delete m_layout; }
+    virtual ~lclOkCancel() = default;
 
     WITH_META(lclOkCancel)
 
@@ -1427,7 +1421,7 @@ public:
     lclOkCancelHelp(const lclOkCancelHelp& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclOkCancelHelp() { delete m_btnCancel; delete m_btnOk; delete m_btnHelp; delete m_layout; }
+    virtual ~lclOkCancelHelp() = default;
 
     WITH_META(lclOkCancelHelp)
 
@@ -1453,7 +1447,7 @@ public:
     lclOkCancelHelpInfo(const lclOkCancelHelpInfo& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclOkCancelHelpInfo() { delete m_btnCancel; delete m_btnOk; delete m_btnHelp; delete m_btnInfo; delete m_layout; }
+    virtual ~lclOkCancelHelpInfo() = default;
 
     WITH_META(lclOkCancelHelpInfo)
 
@@ -1482,7 +1476,7 @@ public:
     lclOkCancelHelpErrtile(const lclOkCancelHelpErrtile& that, lclValuePtr meta)
         : lclGui(that, meta) { }
 
-    virtual ~lclOkCancelHelpErrtile() { delete m_btnCancel; delete m_btnOk; delete m_btnHelp; delete m_errTile; delete m_layout; delete m_hlayout;}
+    virtual ~lclOkCancelHelpErrtile() = default;
 
     WITH_META(lclOkCancelHelpErrtile)
 

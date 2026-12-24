@@ -36,8 +36,10 @@ public:
     ~RS_PythonCore() {}
 
     void command(const char *cmd);
+    bool snvalid(const char *symName, bool allowPipe = false) const;
     int sslength(const char *ss);
     double angle(PyObject *pnt1, PyObject *pnt2) const;
+    double distance(PyObject *pnt1, PyObject *pnt2) const;
 
     PyObject *assoc(int needle, PyObject *args) const;
     PyObject *grdraw(PyObject *start, PyObject *end, int color, int highlight = 0) const;
@@ -53,8 +55,13 @@ public:
     PyObject *polar(PyObject *pnt, double ang, double dist) const;
     PyObject *ssadd(const char *ename = "", const char *ss = "") const;
     PyObject *ssdel(const char *ename, const char *ss) const;
-    PyObject *ssget(PyObject *args) const;
     PyObject *ssname(const char *ss, unsigned int idx) const;
+    PyObject *ssmemb(const char *ename, const char *ss) const;
+    PyObject *sssetfirst(PyObject *grips, PyObject *pickset) const;
+    PyObject *ssget(PyObject *mode = Py_None, PyObject *filter = Py_None) const;
+    PyObject *inters(PyObject *pnt1, PyObject *pnt2, PyObject *pnt3, PyObject *pnt4, PyObject *onseg = Py_True) const;
+    PyObject *tblsearch(const char *tableName, const char *symbolName, bool setNext = false) const;
+    PyObject *tblnext(const char *tableName, bool rewind = false) const;
 
     PyObject *getvar(const char *id) const;
     PyObject *setvar(const char *id, PyObject *args) const;

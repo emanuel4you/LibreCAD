@@ -42,6 +42,7 @@ public:
     bool setTile(const char *key, const char *val);
     bool modeTile(const char *key, int mode);
     bool actionTile(const char *id, const char *action);
+    bool clientDataTile(const char *key, const char *data);
 
     int loadDialog(const char *filename);
     int startDialog();

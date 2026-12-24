@@ -20,94 +20,104 @@
  Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  ******************************************************************************/
 
-
 #ifdef DEVELOPER
 
 #include "rs_lisp_debug.h"
 #include "rs_lisp_string.h"
 
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
-// Adapted from: http://stackoverflow.com/questions/2342162
-String stringPrintf(const char* fmt, ...) {
-    int size = strlen(fmt); // make a guess
+// Adapted from: http://stackoverflow.com
+String stringPrintf(const char* fmt, ...)
+{
+    int size = std::max<int>(static_cast<int>(std::strlen(fmt)) * 2, 64);
     String str;
     va_list ap;
-    while (1) {
+
+    while (true) {
         str.resize(size);
         va_start(ap, fmt);
-        int n = vsnprintf((char *)str.data(), size, fmt, ap);
+        int n = std::vsnprintf(str.data(), size, fmt, ap);
         va_end(ap);
-        if (n > -1 && n < size) {  // Everything worked
+
+        if (n > -1 && n < size) {
             str.resize(n);
             return str;
         }
-        if (n > -1)  // Needed size returned
-            size = n + 1;   // For null char
-        else
-            size *= 2;      // Guess at a larger size (OS specific)
+        if (n > -1) {
+            size = n + 1;
+        } else {
+            size *= 2;
+        }
     }
-    return str;
 }
 
 String copyAndFree(char* mallocedString)
 {
+    if (!mallocedString) {
+        return String();
+    }
     String ret(mallocedString);
-    free(mallocedString);
+    std::free(mallocedString);
     return ret;
 }
 
 String escape(const String& in)
 {
     String out;
-    out.reserve(in.size() * 2 + 2); // each char may get escaped + two "'s
+    out.reserve(in.size() * 2 + 2);
     out += '"';
-    for (auto it = in.begin(), end = in.end(); it != end; ++it) {
-        char c = *it;
+    for (char c : in) {
         switch (c) {
             case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
+            case '\n': out += "\\n";  break;
+            case '\r': out += "\\r";  break;
+            case '\t': out += "\\t";  break;
             case '"':  out += "\\\""; break;
             default:   out += c;      break;
-        };
+        }
     }
     out += '"';
-    out.shrink_to_fit();
     return out;
 }
 
-static char unescape(char c)
+static char unescapeChar(char c)
 {
     switch (c) {
-        case '\\':  return '\\';
-        case 'n':   return '\n';
-        case '"':   return '"';
-        default:    return c;
+        case '\\': return '\\';
+        case 'n':  return '\n';
+        case 'r':  return '\r';
+        case 't':  return '\t';
+        case '"':  return '"';
+        default:   return c;
     }
 }
 
 String unescape(const String& in)
 {
-    String out;
-    out.reserve(in.size()); // unescaped string will always be shorter
+    if (in.size() < 2) {
+        return String();
+    }
 
-    // in will have double-quotes at either end, so move the iterators in
-    for (auto it = in.begin()+1, end = in.end()-1; it != end; ++it) {
+    String out;
+    out.reserve(in.size() - 2);
+
+    for (auto it = in.begin() + 1, end = in.end() - 1; it != end; ++it) {
         char c = *it;
         if (c == '\\') {
             ++it;
-            if (it != end) {
-                out += unescape(*it);
+            if (it == end) {
+                break;
             }
-        }
-        else {
+            out += unescapeChar(*it);
+        } else {
             out += c;
         }
     }
-    out.shrink_to_fit();
     return out;
 }
 

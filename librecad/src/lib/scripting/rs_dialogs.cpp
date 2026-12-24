@@ -23,25 +23,41 @@
 #ifdef DEVELOPER
 
 #include "rs_dialogs.h"
-#include <QVBoxLayout>
+
+#include <QDebug>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QVBoxLayout>
 
 RS_InputDialog::RS_InputDialog(QWidget *parent)
     : QDialog(parent)
 {
-    setWindowFlags ( Qt::FramelessWindowHint );
-    QVBoxLayout *layout = new QVBoxLayout(this);
-    QLabel *label = new QLabel(tr("Press a character key"));
+    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    setFocusPolicy(Qt::StrongFocus);
+
+    auto *layout = new QVBoxLayout(this);
+    auto *label = new QLabel(tr("Press a character key"), this);
     label->setStyleSheet("font: 18pt;");
     layout->addWidget(label);
+
+    setFocus();
 }
 
 void RS_InputDialog::keyPressEvent(QKeyEvent *event)
 {
-    if(event->text() != "") {
-        qDebug() << "RS_InputDialog::keyPressEvent pressed: (char)" << (uint_fast8_t)event->text().at(0).toLatin1();
-        m_char = (char) event->text().at(0).toLatin1();
+    if (event->key() == Qt::Key_Escape) {
+        m_char = 0;
+        reject();
+        return;
+    }
+
+    if (!event->text().isEmpty()) {
+        char ch = event->text().at(0).toLatin1();
+        qDebug() << "RS_InputDialog::keyPressEvent pressed: (char)" << static_cast<uint_fast8_t>(ch);
+        m_char = ch;
         accept();
+    } else {
+        QDialog::keyPressEvent(event);
     }
 }
 

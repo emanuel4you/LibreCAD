@@ -100,8 +100,12 @@ QG_Py_CommandWidget::QG_Py_CommandWidget(QG_ActionHandler *action_handler, QWidg
  *  Destroys the object and frees any allocated resources
  */
 QG_Py_CommandWidget::~QG_Py_CommandWidget(){
-    auto action = findChild<QAction*>("keycode_action");
-    LC_SET_ONE("Widgets", "KeycodeMode", action->isChecked());
+    if (auto action = findChild<QAction*>("keycode_action")) {
+        LC_SET_ONE("Widgets", "KeycodeMode", action->isChecked());
+    }
+    if (Py_CommandEdit == leCommand) {
+        Py_CommandEdit = nullptr;
+    }
 }
 
 /*
@@ -202,7 +206,7 @@ void QG_Py_CommandWidget::handleCommand(QString cmd)
         isAction= m_actionHandler->command(cmd);
     }
 
-    if (!isAction && !(cmd.contains(',') || cmd.at(0)=='@')) {
+    if (!isAction && !cmd.isEmpty() && !(cmd.contains(',') || cmd.at(0)=='@')) {
        appendHistory(tr("Unknown command: %1").arg(cmd));
     }
 
@@ -330,7 +334,7 @@ void QG_Py_CommandWidget::chooseCommandFile()
 
 void QG_Py_CommandWidget::handleKeycode(QString code)
 {
-    if (m_actionHandler->keycode(code))
+    if (m_actionHandler && m_actionHandler->keycode(code))
     {
         leCommand->clear();
     }
@@ -343,7 +347,13 @@ void QG_Py_CommandWidget::setKeycodeMode(bool state)
 
 void QG_Py_CommandWidget::dockingButtonTriggered(bool /*docked*/)
 {
-    auto* cmd_dockwidget = QC_ApplicationWindow::getAppWindow()->findChild<QDockWidget*>("py_command_dockwidget");
+    auto* cmd_dockwidget = qobject_cast<QDockWidget*>(parentWidget());
+    if (!cmd_dockwidget && QC_ApplicationWindow::getAppWindow()) {
+        cmd_dockwidget = QC_ApplicationWindow::getAppWindow()->findChild<QDockWidget*>("py_command_dockwidget");
+    }
+    if (!cmd_dockwidget) {
+        return;
+    }
     cmd_dockwidget->setFloating(!cmd_dockwidget->isFloating());
     m_docking->setText(cmd_dockwidget->isFloating() ? tr("Dock") : tr("Float"));
     setWindowTitle(cmd_dockwidget->isFloating() ? tr("Python Command Line") : tr("Python Cmd"));

@@ -25,6 +25,7 @@
 #include "rs_lisp.h"
 #include "librelisp.h"
 
+#include <algorithm>
 #include <QtWidgets>
 #include <QFileDialog>
 #include <QApplication>
@@ -39,19 +40,18 @@ LibreLisp::LibreLisp(QWidget *parent, const QString& fileName)
 
     m_dock = new QDockWidget(tr("LibreLisp"), this);
     m_dock->setObjectName("CmdLine" + editorName());
-    m_dock->setAllowedAreas(Qt::BottomDockWidgetArea|Qt::RightDockWidgetArea);
-    commandWidget = new QG_Lsp_CommandWidget(nullptr, this, "Lisp Ide");
+    m_dock->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::RightDockWidgetArea);
+    commandWidget = new QG_Lsp_CommandWidget(nullptr, m_dock, "Lisp Ide");
     commandWidget->setPrompt("_$ ");
     commandWidget->doProcess(true);
     m_dock->setWidget(commandWidget);
     addDockWidget(Qt::BottomDockWidgetArea, m_dock);
-    connect(m_dock, SIGNAL(visibilityChanged(bool)), this, SLOT(docVisibilityChanged(bool)));
+    connect(m_dock, &QDockWidget::visibilityChanged, this, &LibreLisp::docVisibilityChanged);
     readSettings();
 }
 
 void LibreLisp::closeEvent(QCloseEvent *event)
 {
-    Q_UNUSED(event);
     writeSettings();
     Librepad::closeEvent(event);
 }
@@ -64,18 +64,14 @@ void LibreLisp::docVisibilityChanged(bool visible)
 void LibreLisp::run()
 {
     QTemporaryFile file;
-    if (file.open())
-    {
+    if (file.open()) {
         QTextStream stream(&file);
-        if (toPlainText().endsWith("\n")) {
-            stream << toPlainText();
-            stream.flush();
+        QString code = toPlainText();
+        stream << code;
+        if (!code.endsWith('\n')) {
+            stream << '\n';
         }
-        else
-        {
-            stream << toPlainText() << "\n";
-            stream.flush();
-        }
+        stream.flush();
         file.close();
         commandWidget->runFile(file.fileName());
         file.remove();
@@ -84,51 +80,34 @@ void LibreLisp::run()
 
 void LibreLisp::debug()
 {
-
-    if (debugging())
-    {
-        qDebug() << "[LibreLisp::debug} enable";
+    if (debugging()) {
         commandWidget->processInput("(debug-eval true)");
-    }
-    else
-    {
-        qDebug() << "[LibreLisp::debug} disable";
+    } else {
         commandWidget->processInput("(debug-eval false)");
     }
 }
 
 void LibreLisp::trace()
 {
-    if(debugFunc() == "")
-    {
-        qDebug() << "[LibreLisp::trace} error! no function";
+    QString fn = debugFunc();
+    if (fn.isEmpty()) {
+        qDebug() << "[LibreLisp::trace] error! no function";
+        return;
     }
-    else
-    {
-        qDebug() << "[LibreLisp::trace} func:" << debugFunc();
-        QString com = "(trace \"";
-        com += debugFunc();
-        com += "\")";
-        commandWidget->processInput(com);
-        Librepad::trace();
-    }
+    fn.replace('\\', "\\\\").replace('"', "\\\"");
+    commandWidget->processInput("(trace \"" + fn + "\")");
+    Librepad::trace();
 }
 
 void LibreLisp::untrace()
 {
-    if(debugFunc() == "")
-    {
-        qDebug() << "[LibreLisp::trace} error! no function";
+    QString fn = debugFunc();
+    if (fn.isEmpty()) {
+        qDebug() << "[LibreLisp::untrace] error! no function";
+        return;
     }
-    else
-    {
-        qDebug() << "[LibreLisp::untrace} disable clear Edit";
-        QString com = "(untrace \"";
-        com += debugFunc();
-        com += "\")";
-        commandWidget->processInput(com);
-        //freeTrace();
-    }
+    fn.replace('\\', "\\\\").replace('"', "\\\"");
+    commandWidget->processInput("(untrace \"" + fn + "\")");
 }
 
 void LibreLisp::loadScript()
@@ -138,40 +117,38 @@ void LibreLisp::loadScript()
         this,
         tr("Run file"),
         QApplication::applicationDirPath(),
-        tr("Lisp files (*.lsp *.lisp *.mal);;AutoLisp (*.lsp);;Mal (*.mal)" ),
+        tr("Lisp files (*.lsp *.lisp *.mal);;AutoLisp (*.lsp);;Mal (*.mal)"),
         &selfilter
-        );
+    );
 
-    if (fileName.isEmpty())
-    {
-        return;
+    if (!fileName.isEmpty()) {
+        commandWidget->runFile(fileName);
     }
-
-    commandWidget->runFile(fileName);
 }
 
 void LibreLisp::cmdDock()
 {
     if (m_dock->isHidden()) {
         m_dock->show();
-    }
-    else
-    {
+    } else {
         m_dock->hide();
     }
 }
 
 void LibreLisp::setCommandWidgetHeight(int height)
 {
-    resizeDocks({ m_dock }, { height }, Qt::Vertical);
+    if (m_dock && !m_dock->isFloating()) {
+        resizeDocks({ m_dock }, { std::max(height, 80) }, Qt::Vertical);
+    }
 }
 
 void LibreLisp::writeSettings()
 {
     QSettings settings("Librepad", "Librepad");
-
     settings.beginGroup("CommandWidget");
-    settings.setValue("librelisp/cmdheight", m_dock->height());
+    if (!m_dock->isFloating() && m_dock->height() >= 80) {
+        settings.setValue("librelisp/cmdheight", m_dock->height());
+    }
     settings.setValue("librelisp/hidden", m_dock->isHidden());
     settings.endGroup();
 }
@@ -180,28 +157,14 @@ void LibreLisp::readSettings()
 {
     QSettings settings("Librepad", "Librepad");
     settings.beginGroup("CommandWidget");
-    const auto cmdheight = settings.value("librelisp/cmdheight").toInt();
-    if (settings.contains("librelisp/cmdheight")) {
-        setCommandWidgetHeight(cmdheight);
-    }
-    else {
-        setCommandWidgetHeight(150);
-    }
+    const int cmdheight = settings.value("librelisp/cmdheight", 150).toInt();
+    setCommandWidgetHeight(cmdheight);
 
     if (settings.contains("librelisp/hidden")) {
         const bool isHidden = settings.value("librelisp/hidden").toBool();
-        if (!isHidden)
-        {
-            setCmdWidgetChecked(true);
-            m_dock->show();
-        }
-        else
-        {
-            setCmdWidgetChecked(false);
-            m_dock->hide();
-        }
+        setCmdWidgetChecked(!isHidden);
+        m_dock->setVisible(!isHidden);
     }
-
     settings.endGroup();
 }
 

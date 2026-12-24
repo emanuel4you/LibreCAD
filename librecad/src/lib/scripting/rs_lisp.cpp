@@ -23,24 +23,60 @@
 #ifdef DEVELOPER
 
 #include "rs_lisp.h"
-#include <QtGlobal>
-#include <QJsonArray>
-#include <QDebug>
-#include <QByteArray>
-#include <QMessageBox>
-#include <QApplication>
-#include <cassert>
 
+#include <QApplication>
+#include <QByteArray>
+#include <QDebug>
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QtGlobal>
+
+#include <cassert>
 #include <iostream>
 #include <sstream>
+
+namespace {
+
+// RAII-Guard: Stellt std::cout und std::cerr auch bei Exceptions garantiert wieder her
+class StreamRedirectGuard {
+public:
+    explicit StreamRedirectGuard(std::ostream& target)
+        : m_oldCout(std::cout.rdbuf(target.rdbuf()))
+        , m_oldCerr(std::cerr.rdbuf(target.rdbuf()))
+    {}
+
+    ~StreamRedirectGuard()
+    {
+        std::cout.flush();
+        std::cerr.flush();
+        std::cout.rdbuf(m_oldCout);
+        std::cerr.rdbuf(m_oldCerr);
+    }
+
+    StreamRedirectGuard(const StreamRedirectGuard&) = delete;
+    StreamRedirectGuard& operator=(const StreamRedirectGuard&) = delete;
+
+private:
+    std::streambuf* m_oldCout;
+    std::streambuf* m_oldCerr;
+};
+
+template <typename EvalFunc>
+std::string evalWithCapture(EvalFunc&& fn, std::ostringstream& buffer)
+{
+    StreamRedirectGuard guard(buffer);
+    return fn();
+}
+
+} // namespace
 
 /**
  * static instance to class RS_Lisp
  */
 RS_Lisp* RS_Lisp::unique = nullptr;
 
-RS_Lisp* RS_Lisp::instance() {
-    qInfo() << "[RS_Lisp] RS_Lisp::instance requested";
+RS_Lisp* RS_Lisp::instance()
+{
     if (unique == nullptr) {
         unique = new RS_Lisp();
     }
@@ -52,11 +88,8 @@ RS_Lisp* RS_Lisp::instance() {
  */
 RS_Lisp::RS_Lisp()
 {
-    //qputenv("LISPPATH", QByteArray("."));
-
+    qInfo() << "[RS_Lisp] Initializing:" << Lisp_GetVersionString();
     Lisp_Initialize();
-
-    qInfo() << qUtf8Printable(Lisp_GetVersionString());
 }
 
 RS_Lisp::~RS_Lisp()
@@ -69,36 +102,22 @@ RS_Lisp::~RS_Lisp()
  */
 int RS_Lisp::runFile(const QString& name)
 {
-#if 0
-    //qDebug() << "[RS_Lisp::runFile]" << name;
-    return LispRun_SimpleFile(qUtf8Printable(name));
-#endif
     std::ostringstream lispErr;
-    // save pointer to old std::cout buffer
-    auto cout_buff = std::cout.rdbuf();
-    // substitute internal std::cout buffer with
-    std::cout.rdbuf(lispErr.rdbuf());
+    lispErr << "\nTraceback (most recent call last):\n "
+            << QObject::tr("File").toStdString() << ": " << name.toStdString() << "\n";
 
-    // now std::cout work with 'lispOut' buffer
-    lispErr << std::endl << "Traceback (most recent call last):" << std::endl << " " << QObject::tr("File").toStdString() << ": " << name.toStdString() << std::endl;
-    std::string lispValue = Lisp_EvalFile(qUtf8Printable(name));
+    std::string lispValue = evalWithCapture([&]() {
+        return Lisp_EvalFile(qUtf8Printable(name));
+    }, lispErr);
 
-    std::cout.flush();
-
-    // go back to old buffer
-    std::cout.rdbuf(cout_buff);
-
-    // check for errors
-    if(Lisp_GetError())
-    {
+    if (Lisp_GetError()) {
         Lisp_FreeError();
-
         lispErr << lispValue;
 
         QMessageBox msgBox;
         msgBox.setWindowTitle(QObject::tr("Lisp Error!"));
         msgBox.setText(QObject::tr("File: %1").arg(name));
-        msgBox.setDetailedText(lispErr.str().c_str());
+        msgBox.setDetailedText(QString::fromStdString(lispErr.str()));
         msgBox.setIcon(QMessageBox::Critical);
         msgBox.setStyleSheet("QTextEdit{min-height: 240px;} QLabel{min-width: 240px;}");
         msgBox.exec();
@@ -112,7 +131,6 @@ int RS_Lisp::runFile(const QString& name)
  */
 int RS_Lisp::runString(const QString& str)
 {
-    //qDebug() << "[RS_Lisp::runString]" << str;
     return LispRun_SimpleString(qUtf8Printable(str));
 }
 
@@ -121,26 +139,17 @@ int RS_Lisp::runString(const QString& str)
  */
 std::string RS_Lisp::runCommand(const QString& command)
 {
-    //qDebug() << "[RS_Lisp::runCommand]" << command;
     std::ostringstream lispOut;
-    // save pointer to old std::cout buffer
-    auto cout_buff = std::cout.rdbuf();
-    // substitute internal std::cout buffer with
-    std::cout.rdbuf(lispOut.rdbuf());
+    std::string lispValue = evalWithCapture([&]() {
+        return Lisp_EvalString(command.toStdString());
+    }, lispOut);
 
-    // now std::cout work with 'lispOut' buffer
-    std::string lispValue = Lisp_EvalString(command.toStdString());
     Lisp_FreeError();
-    std::cout.flush();
-
-    // go back to old buffer
-    std::cout.rdbuf(cout_buff);
-    // add Lisp exec value to Lisp prompt
     lispOut << lispValue;
-    // print 'lispOut' content
-    std::cout << lispOut.str() << std::endl;
 
-    return lispOut.str();
+    std::string result = lispOut.str();
+    std::cout << result << std::endl;
+    return result;
 }
 
 /**
@@ -149,33 +158,22 @@ std::string RS_Lisp::runCommand(const QString& command)
 std::string RS_Lisp::runFileCmd(const QString& name)
 {
     std::ostringstream lispOut;
-    // save pointer to old std::cout buffer
-    auto cout_buff = std::cout.rdbuf();
-    // substitute internal std::cout buffer with
-    std::cout.rdbuf(lispOut.rdbuf());
+    std::string lispValue = evalWithCapture([&]() {
+        return Lisp_EvalFile(qUtf8Printable(name));
+    }, lispOut);
 
-    // now std::cout work with 'lispOut' buffer
-    std::string lispValue = Lisp_EvalFile(qUtf8Printable(name));
-
-    std::cout.flush();
-
-    // go back to old buffer
-    std::cout.rdbuf(cout_buff);
-    // add Lisp exec value to Lisp prompt
     lispOut << lispValue;
-    // print 'lispOut' content
 
-    if(Lisp_GetError())
-    {
+    if (Lisp_GetError()) {
         Lisp_FreeError();
-
-        std::cout << QObject::tr("File").toStdString() << ": " << name.toStdString() << std::endl << lispOut.str() << std::endl;
-        return QObject::tr("File").toStdString() + ": " + name.toStdString() + "\n" + lispOut.str();
+        std::string errText = QObject::tr("File").toStdString() + ": " + name.toStdString() + "\n" + lispOut.str();
+        std::cout << errText << std::endl;
+        return errText;
     }
 
-    std::cout << lispOut.str() << std::endl;
-
-    return lispOut.str();
+    std::string result = lispOut.str();
+    std::cout << result << std::endl;
+    return result;
 }
 
 #endif // DEVELOPER

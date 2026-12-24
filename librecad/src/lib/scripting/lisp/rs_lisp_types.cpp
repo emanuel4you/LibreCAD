@@ -32,7 +32,7 @@
 
 #include "slide_draw_qpainter.h"
 
-#include <math.h>
+#include <cmath>
 #include <iostream>
 #include <algorithm>
 #include <memory>
@@ -45,8 +45,7 @@
 #include <QAccessible>
 #include <QFileInfo>
 
-typedef std::regex              Regex;
-static const Regex intRegex("^[-+]?\\d+$");
+static const std::regex intRegex("^[-+]?\\d+$");
 
 static inline void replaceValue(std::string &com, const std::string& value);
 static inline void replaceReason(std::string &com, const std::string& reason);
@@ -65,35 +64,21 @@ namespace lcl {
     }
 
     lclValuePtr type(LCLTYPE type) {
-        switch(type) {
-            case LCLTYPE::ATOM:
-                return typeAtom();
-            case LCLTYPE::BUILTIN:
-                return typeBuiltin();
-            case LCLTYPE::FILE:
-                return typeFile();
-            case LCLTYPE::INT:
-                return typeInteger();
-            case LCLTYPE::LIST:
-                return typeList();
-            case LCLTYPE::MAP:
-                return typeMap();
-            case LCLTYPE::REAL:
-                return typeReal();
-            case LCLTYPE::STR:
-                return typeString();
-            case LCLTYPE::SYM:
-                return typeSymbol();
-            case LCLTYPE::VEC:
-                return typeVector();
-            case LCLTYPE::KEYW:
-                return typeKeword();
-            case LCLTYPE::ENAME:
-                return typeEname();
-            case LCLTYPE::SELECTIONSET:
-                return typeSelectionSet();
-            default:
-                return typeUndef();
+        switch (type) {
+            case LCLTYPE::ATOM:         return typeAtom();
+            case LCLTYPE::BUILTIN:      return typeBuiltin();
+            case LCLTYPE::FILE:         return typeFile();
+            case LCLTYPE::INT:          return typeInteger();
+            case LCLTYPE::LIST:         return typeList();
+            case LCLTYPE::MAP:          return typeMap();
+            case LCLTYPE::REAL:         return typeReal();
+            case LCLTYPE::STR:          return typeString();
+            case LCLTYPE::SYM:          return typeSymbol();
+            case LCLTYPE::VEC:          return typeVector();
+            case LCLTYPE::KEYW:         return typeKeword();
+            case LCLTYPE::ENAME:        return typeEname();
+            case LCLTYPE::SELECTIONSET: return typeSelectionSet();
+            default:                    return typeUndef();
         }
     }
 
@@ -111,11 +96,10 @@ namespace lcl {
 
     lclValuePtr falseValue() {
         static lclValuePtr c(new lclConstant("false"));
-        return lclValuePtr(c);
+        return c;
     }
 
-    lclValuePtr file(const char *path, const char &mode)
-    {
+    lclValuePtr file(const char *path, const char &mode) {
         return lclValuePtr(new lclFile(path, mode));
     }
 
@@ -123,8 +107,7 @@ namespace lcl {
         return lclValuePtr(new lclHash(map));
     }
 
-    lclValuePtr hash(lclValueIter argsBegin, lclValueIter argsEnd,
-                     bool isEvaluated) {
+    lclValuePtr hash(lclValueIter argsBegin, lclValueIter argsEnd, bool isEvaluated) {
         return lclValuePtr(new lclHash(argsBegin, argsEnd, isEvaluated));
     }
 
@@ -140,8 +123,7 @@ namespace lcl {
         return lclValuePtr(new lclKeyword(token));
     }
 
-    lclValuePtr lambda(const StringVec& bindings,
-                       lclValuePtr body, lclEnvPtr env) {
+    lclValuePtr lambda(const StringVec& bindings, lclValuePtr body, lclEnvPtr env) {
         return lclValuePtr(new lclLambda(bindings, body, env));
     }
 
@@ -155,22 +137,22 @@ namespace lcl {
 
     lclValuePtr list(lclValuePtr a) {
         lclValueVec* items = new lclValueVec(1);
-        items->at(0) = a;
+        (*items)[0] = a;
         return lclValuePtr(new lclList(items));
     }
 
     lclValuePtr list(lclValuePtr a, lclValuePtr b) {
         lclValueVec* items = new lclValueVec(2);
-        items->at(0) = a;
-        items->at(1) = b;
+        (*items)[0] = a;
+        (*items)[1] = b;
         return lclValuePtr(new lclList(items));
     }
 
     lclValuePtr list(lclValuePtr a, lclValuePtr b, lclValuePtr c) {
         lclValueVec* items = new lclValueVec(3);
-        items->at(0) = a;
-        items->at(1) = b;
-        items->at(2) = c;
+        (*items)[0] = a;
+        (*items)[1] = b;
+        (*items)[2] = c;
         return lclValuePtr(new lclList(items));
     }
 
@@ -180,27 +162,25 @@ namespace lcl {
 
     lclValuePtr nilValue() {
         static lclValuePtr c(new lclConstant("nil"));
-        return lclValuePtr(c);
+        return c;
     }
 
     lclValuePtr nullValue() {
         static lclValuePtr c(new lclConstant(""));
-        return lclValuePtr(c);
+        return c;
     }
 
-    lclValuePtr ldouble(double value)
-    {
+    lclValuePtr ldouble(double value) {
         return lclValuePtr(new lclDouble(value));
     }
 
-    lclValuePtr ldouble(const String& token)
-    {
-        return ldouble(std::stof(token));
+    lclValuePtr ldouble(const String& token) {
+        return ldouble(std::stod(token));
     }
 
     lclValuePtr piValue() {
         static lclValuePtr c(new lclDouble(M_PI));
-        return lclValuePtr(c);
+        return c;
     }
 
     lclValuePtr string(const String& token) {
@@ -217,78 +197,23 @@ namespace lcl {
 
     lclValuePtr trueValue() {
         static lclValuePtr c(new lclConstant("true"));
-        return lclValuePtr(c);
+        return c;
     }
 
-    lclValuePtr typeAtom() {
-        static lclValuePtr c(new lclConstant("ATOM"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeBuiltin() {
-        static lclValuePtr c(new lclConstant("SUBR"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeFile() {
-        static lclValuePtr c(new lclConstant("FILE"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeInteger() {
-        static lclValuePtr c(new lclConstant("INT"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeList() {
-        static lclValuePtr c(new lclConstant("LIST"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeMap() {
-        static lclValuePtr c(new lclConstant("MAP"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeReal() {
-        static lclValuePtr c(new lclConstant("REAL"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeSelectionSet() {
-        static lclValuePtr c(new lclConstant("SELECTIONSET"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeString() {
-        static lclValuePtr c(new lclConstant("STR"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeSymbol() {
-        static lclValuePtr c(new lclConstant("SYM"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeUndef() {
-        static lclValuePtr c(new lclConstant("UNDEF"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeVector() {
-        static lclValuePtr c(new lclConstant("VEC"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeKeword() {
-        static lclValuePtr c(new lclConstant("KEYW"));
-        return lclValuePtr(c);
-    }
-
-    lclValuePtr typeEname() {
-        static lclValuePtr c(new lclConstant("ENAME"));
-        return lclValuePtr(c);
-    }
+    lclValuePtr typeAtom()         { static lclValuePtr c(new lclConstant("ATOM")); return c; }
+    lclValuePtr typeBuiltin()      { static lclValuePtr c(new lclConstant("SUBR")); return c; }
+    lclValuePtr typeFile()         { static lclValuePtr c(new lclConstant("FILE")); return c; }
+    lclValuePtr typeInteger()      { static lclValuePtr c(new lclConstant("INT")); return c; }
+    lclValuePtr typeList()         { static lclValuePtr c(new lclConstant("LIST")); return c; }
+    lclValuePtr typeMap()          { static lclValuePtr c(new lclConstant("MAP")); return c; }
+    lclValuePtr typeReal()         { static lclValuePtr c(new lclConstant("REAL")); return c; }
+    lclValuePtr typeSelectionSet() { static lclValuePtr c(new lclConstant("SELECTIONSET")); return c; }
+    lclValuePtr typeString()       { static lclValuePtr c(new lclConstant("STR")); return c; }
+    lclValuePtr typeSymbol()       { static lclValuePtr c(new lclConstant("SYM")); return c; }
+    lclValuePtr typeUndef()        { static lclValuePtr c(new lclConstant("UNDEF")); return c; }
+    lclValuePtr typeVector()       { static lclValuePtr c(new lclConstant("VEC")); return c; }
+    lclValuePtr typeKeword()       { static lclValuePtr c(new lclConstant("KEYW")); return c; }
+    lclValuePtr typeEname()        { static lclValuePtr c(new lclConstant("ENAME")); return c; }
 
     lclValuePtr vector(lclValueVec* items) {
         return lclValuePtr(new lclVector(items));
@@ -298,110 +223,34 @@ namespace lcl {
         return lclValuePtr(new lclVector(begin, end));
     }
 
-    lclValuePtr dclgui(const tile_t& tile) {
-        return lclValuePtr(new lclDclGui(tile));
-    }
-
-    lclValuePtr dialog(const tile_t& tile) {
-        return lclValuePtr(new lclDialog(tile));
-    }
-
-    lclValuePtr widget(const tile_t& tile) {
-        return lclValuePtr(new lclWidget(tile));
-    }
-
-    lclValuePtr tabwidget(const tile_t& tile) {
-        return lclValuePtr(new lclTabWidget(tile));
-    }
-
-    lclValuePtr boxedcolumn(const tile_t& tile) {
-        return lclValuePtr(new lclBoxedColumn(tile));
-    }
-
-    lclValuePtr boxedrow(const tile_t& tile) {
-        return lclValuePtr(new lclBoxedRow(tile));
-    }
-
-    lclValuePtr button(const tile_t& tile) {
-        return lclValuePtr(new lclButton(tile));
-    }
-
-    lclValuePtr column(const tile_t& tile) {
-        return lclValuePtr(new lclColumn(tile));
-    }
-
-    lclValuePtr image(const tile_t& tile) {
-        return lclValuePtr(new lclImage(tile));
-    }
-
-    lclValuePtr imagebutton(const tile_t& tile) {
-        return lclValuePtr(new lclImageButton(tile));
-    }
-
-    lclValuePtr label(const tile_t& tile) {
-        return lclValuePtr(new lclLabel(tile));
-    }
-
-    lclValuePtr edit(const tile_t& tile) {
-        return lclValuePtr(new lclEdit(tile));
-    }
-
-    lclValuePtr listbox(const tile_t& tile) {
-        return lclValuePtr(new lclListBox(tile));
-    }
-
-    lclValuePtr okcancel(const tile_t& tile) {
-        return lclValuePtr(new lclOkCancel(tile));
-    }
-
-    lclValuePtr okcancelhelp(const tile_t& tile) {
-        return lclValuePtr(new lclOkCancelHelp(tile));
-    }
-
-    lclValuePtr okcancelhelpinfo(const tile_t& tile) {
-        return lclValuePtr(new lclOkCancelHelpInfo(tile));
-    }
-
-    lclValuePtr okcancelhelperrtile(const tile_t& tile) {
-        return lclValuePtr(new lclOkCancelHelpErrtile(tile));
-    }
-
-    lclValuePtr popuplist(const tile_t& tile) {
-        return lclValuePtr(new lclPopupList(tile));
-    }
-
-    lclValuePtr radiobutton(const tile_t& tile) {
-        return lclValuePtr(new lclRadioButton(tile));
-    }
-
-    lclValuePtr row(const tile_t& tile) {
-        return lclValuePtr(new lclRow(tile));
-    }
-
-    lclValuePtr scroll(const tile_t& tile) {
-        return lclValuePtr(new lclScrollBar(tile));
-    }
-
-    lclValuePtr slider(const tile_t& tile) {
-        return lclValuePtr(new lclSlider(tile));
-    }
-
-    lclValuePtr dial(const tile_t& tile) {
-        return lclValuePtr(new lclDial(tile));
-    }
-
-    lclValuePtr spacer(const tile_t& tile) {
-        return lclValuePtr(new lclSpacer(tile));
-    }
-
-    lclValuePtr toggle(const tile_t& tile) {
-        return lclValuePtr(new lclToggle(tile));
-    }
-
+    lclValuePtr dclgui(const tile_t& tile)              { return lclValuePtr(new lclDclGui(tile)); }
+    lclValuePtr dialog(const tile_t& tile)              { return lclValuePtr(new lclDialog(tile)); }
+    lclValuePtr widget(const tile_t& tile)              { return lclValuePtr(new lclWidget(tile)); }
+    lclValuePtr tabwidget(const tile_t& tile)           { return lclValuePtr(new lclTabWidget(tile)); }
+    lclValuePtr boxedcolumn(const tile_t& tile)         { return lclValuePtr(new lclBoxedColumn(tile)); }
+    lclValuePtr boxedrow(const tile_t& tile)            { return lclValuePtr(new lclBoxedRow(tile)); }
+    lclValuePtr button(const tile_t& tile)              { return lclValuePtr(new lclButton(tile)); }
+    lclValuePtr column(const tile_t& tile)              { return lclValuePtr(new lclColumn(tile)); }
+    lclValuePtr image(const tile_t& tile)               { return lclValuePtr(new lclImage(tile)); }
+    lclValuePtr imagebutton(const tile_t& tile)         { return lclValuePtr(new lclImageButton(tile)); }
+    lclValuePtr label(const tile_t& tile)               { return lclValuePtr(new lclLabel(tile)); }
+    lclValuePtr edit(const tile_t& tile)                { return lclValuePtr(new lclEdit(tile)); }
+    lclValuePtr listbox(const tile_t& tile)             { return lclValuePtr(new lclListBox(tile)); }
+    lclValuePtr okcancel(const tile_t& tile)            { return lclValuePtr(new lclOkCancel(tile)); }
+    lclValuePtr okcancelhelp(const tile_t& tile)        { return lclValuePtr(new lclOkCancelHelp(tile)); }
+    lclValuePtr okcancelhelpinfo(const tile_t& tile)    { return lclValuePtr(new lclOkCancelHelpInfo(tile)); }
+    lclValuePtr okcancelhelperrtile(const tile_t& tile) { return lclValuePtr(new lclOkCancelHelpErrtile(tile)); }
+    lclValuePtr popuplist(const tile_t& tile)           { return lclValuePtr(new lclPopupList(tile)); }
+    lclValuePtr radiobutton(const tile_t& tile)         { return lclValuePtr(new lclRadioButton(tile)); }
+    lclValuePtr row(const tile_t& tile)                 { return lclValuePtr(new lclRow(tile)); }
+    lclValuePtr scroll(const tile_t& tile)              { return lclValuePtr(new lclScrollBar(tile)); }
+    lclValuePtr slider(const tile_t& tile)              { return lclValuePtr(new lclSlider(tile)); }
+    lclValuePtr dial(const tile_t& tile)                { return lclValuePtr(new lclDial(tile)); }
+    lclValuePtr spacer(const tile_t& tile)              { return lclValuePtr(new lclSpacer(tile)); }
+    lclValuePtr toggle(const tile_t& tile)              { return lclValuePtr(new lclToggle(tile)); }
 }
 
-lclValuePtr lclBuiltIn::apply(lclValueIter argsBegin,
-                              lclValueIter argsEnd) const
+lclValuePtr lclBuiltIn::apply(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
     return m_handler(m_name, argsBegin, argsEnd);
 }
@@ -418,62 +267,51 @@ static String makeHashKey(lclValuePtr key)
     return "";
 }
 
-static lclHash::Map addToMap(lclHash::Map& map,
-    lclValueIter argsBegin, lclValueIter argsEnd)
+static lclHash::Map addToMap(lclHash::Map& map, lclValueIter argsBegin, lclValueIter argsEnd)
 {
-    // This is intended to be called with pre-evaluated arguments.
     for (auto it = argsBegin; it != argsEnd; ++it) {
         String key = makeHashKey(*it++);
         map[key] = *it;
     }
-
     return map;
 }
 
 static lclHash::Map createMap(lclValueIter argsBegin, lclValueIter argsEnd)
 {
-    LCL_CHECK(std::distance(argsBegin, argsEnd) % 2 == 0,
-            "hash-map requires an even-sized list");
-
+    LCL_CHECK(std::distance(argsBegin, argsEnd) % 2 == 0, "hash-map requires an even-sized list");
     lclHash::Map map;
     return addToMap(map, argsBegin, argsEnd);
 }
 
 lclHash::lclHash(lclValueIter argsBegin, lclValueIter argsEnd, bool isEvaluated)
-: m_map(createMap(argsBegin, argsEnd))
-, m_isEvaluated(isEvaluated)
+    : m_map(createMap(argsBegin, argsEnd))
+    , m_isEvaluated(isEvaluated)
 {
-
 }
 
 lclHash::lclHash(const lclHash::Map& map)
-: m_map(map)
-, m_isEvaluated(true)
+    : m_map(map)
+    , m_isEvaluated(true)
 {
-
 }
 
 lclValuePtr lclHash::assoc(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
-    LCL_CHECK(std::distance(argsBegin, argsEnd) % 2 == 0,
-            "assoc requires an even-sized list");
-
+    LCL_CHECK(std::distance(argsBegin, argsEnd) % 2 == 0, "assoc requires an even-sized list");
     lclHash::Map map(m_map);
     return lcl::hash(addToMap(map, argsBegin, argsEnd));
 }
 
 bool lclHash::contains(lclValuePtr key) const
 {
-    auto it = m_map.find(makeHashKey(key));
-    return it != m_map.end();
+    return m_map.find(makeHashKey(key)) != m_map.end();
 }
 
 lclValuePtr lclHash::dissoc(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
     lclHash::Map map(m_map);
     for (auto it = argsBegin; it != argsEnd; ++it) {
-        String key = makeHashKey(*it);
-        map.erase(key);
+        map.erase(makeHashKey(*it));
     }
     return lcl::hash(map);
 }
@@ -483,10 +321,9 @@ lclValuePtr lclHash::eval(lclEnvPtr env)
     if (m_isEvaluated) {
         return lclValuePtr(this);
     }
-
     lclHash::Map map;
-    for (auto it = m_map.begin(), end = m_map.end(); it != end; ++it) {
-        map[it->first] = EVAL(it->second, env);
+    for (const auto& pair : m_map) {
+        map[pair.first] = EVAL(pair.second, env);
     }
     return lcl::hash(map);
 }
@@ -501,12 +338,11 @@ lclValuePtr lclHash::keys() const
 {
     lclValueVec* keys = new lclValueVec();
     keys->reserve(m_map.size());
-    for (auto it = m_map.begin(), end = m_map.end(); it != end; ++it) {
-        if (it->first[0] == '"') {
-            keys->push_back(lcl::string(unescape(it->first)));
-        }
-        else {
-            keys->push_back(lcl::keyword(it->first));
+    for (const auto& pair : m_map) {
+        if (!pair.first.empty() && pair.first[0] == '"') {
+            keys->push_back(lcl::string(unescape(pair.first)));
+        } else {
+            keys->push_back(lcl::keyword(pair.first));
         }
     }
     return lcl::list(keys);
@@ -514,27 +350,25 @@ lclValuePtr lclHash::keys() const
 
 lclValuePtr lclHash::values() const
 {
-    lclValueVec* keys = new lclValueVec();
-    keys->reserve(m_map.size());
-    for (auto it = m_map.begin(), end = m_map.end(); it != end; ++it) {
-        keys->push_back(it->second);
+    lclValueVec* vals = new lclValueVec();
+    vals->reserve(m_map.size());
+    for (const auto& pair : m_map) {
+        vals->push_back(pair.second);
     }
-    return lcl::list(keys);
+    return lcl::list(vals);
 }
 
 String lclHash::print(bool readably) const
 {
     String s = "{";
-
     auto it = m_map.begin(), end = m_map.end();
     if (it != end) {
         s += it->first + " " + it->second->print(readably);
         ++it;
     }
-    for ( ; it != end; ++it) {
+    for (; it != end; ++it) {
         s += " " + it->first + " " + it->second->print(readably);
     }
-
     return s + "}";
 }
 
@@ -544,59 +378,43 @@ bool lclHash::doIsEqualTo(const lclValue* rhs) const
     if (m_map.size() != r_map.size()) {
         return false;
     }
-
     for (auto it0 = m_map.begin(), end0 = m_map.end(), it1 = r_map.begin();
          it0 != end0; ++it0, ++it1) {
-
-        if (it0->first != it1->first) {
-            return false;
-        }
-        if (!it0->second->isEqualTo(it1->second.ptr())) {
+        if (it0->first != it1->first || !it0->second->isEqualTo(it1->second.ptr())) {
             return false;
         }
     }
     return true;
 }
 
-lclLambda::lclLambda(const StringVec& bindings,
-                     lclValuePtr body, lclEnvPtr env)
-: m_bindings(bindings)
-, m_body(body)
-, m_env(env)
-, m_isMacro(false)
+lclLambda::lclLambda(const StringVec& bindings, lclValuePtr body, lclEnvPtr env)
+    : m_bindings(bindings)
+    , m_body(body)
+    , m_env(env)
+    , m_isMacro(false)
 {
-    //for (auto &it : m_bindings) { std::cout << "[lclLambda::lclLambda] bindings: " << it << std::endl; }
 }
 
 lclLambda::lclLambda(const lclLambda& that, lclValuePtr meta)
-: lclApplicable(meta)
-, m_bindings(that.m_bindings)
-, m_body(that.m_body)
-, m_env(that.m_env)
-, m_isMacro(that.m_isMacro)
+    : lclApplicable(meta)
+    , m_bindings(that.m_bindings)
+    , m_body(that.m_body)
+    , m_env(that.m_env)
+    , m_isMacro(that.m_isMacro)
 {
-
 }
 
 lclLambda::lclLambda(const lclLambda& that, bool isMacro)
-: lclApplicable(that.m_meta)
-, m_bindings(that.m_bindings)
-, m_body(that.m_body)
-, m_env(that.m_env)
-, m_isMacro(isMacro)
+    : lclApplicable(that.m_meta)
+    , m_bindings(that.m_bindings)
+    , m_body(that.m_body)
+    , m_env(that.m_env)
+    , m_isMacro(isMacro)
 {
-    //std::cout << "[lclLambda::lclLambda] isMacro: " << (int)m_isMacro << std::endl;
-    //std::cout << "[lclLambda::lclLambda] m_body: " << m_body->print(true) << std::endl;
-    //for (auto &it : m_bindings) { std::cout << "[lclLambda::lclLambda] bindings: " << it << std::endl; }
 }
 
-lclValuePtr lclLambda::apply(lclValueIter argsBegin,
-                             lclValueIter argsEnd) const
+lclValuePtr lclLambda::apply(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
-    //std::cout << "[lclLambda::apply] args count: " << std::distance(argsBegin, argsEnd) << std::endl;
-    //std::cout << "[lclLambda::apply] EVAL body: " << m_body->print(true) << " args: ";
-    //for (auto it = argsBegin; it != argsEnd; it++) { std::cout << " " << *it; }
-    //std::cout << std::endl;
     return EVAL(m_body, makeEnv(argsBegin, argsEnd));
 }
 
@@ -607,13 +425,10 @@ lclValuePtr lclLambda::doWithMeta(lclValuePtr meta) const
 
 lclEnvPtr lclLambda::makeEnv(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
-    //std::cout << "[lclLambda::makeEnv] args count: " << std::distance(argsBegin, argsEnd) << std::endl;
-    //for (auto &it : m_bindings) { std::cout << "[lclLambda::makeEnv] bindings: " << it << std::endl; }
     return lclEnvPtr(new lclEnv(m_env, m_bindings, argsBegin, argsEnd));
 }
 
-lclValuePtr lclList::conj(lclValueIter argsBegin,
-                          lclValueIter argsEnd) const
+lclValuePtr lclList::conj(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
     int oldItemCount = std::distance(begin(), end());
     int newItemCount = std::distance(argsBegin, argsEnd);
@@ -627,13 +442,9 @@ lclValuePtr lclList::conj(lclValueIter argsBegin,
 
 lclValuePtr lclList::eval(lclEnvPtr env)
 {
-    std::cout << "[lclLambda::eval]" << std::endl;
-    // Note, this isn't actually called since the TCO updates, but
-    // is required for the earlier steps, so don't get rid of it.
     if (count() == 0) {
         return lclValuePtr(this);
     }
-
     std::unique_ptr<lclValueVec> items(evalItems(env));
     auto it = items->begin();
     lclValuePtr op = *it;
@@ -648,33 +459,27 @@ String lclList::print(bool readably) const
 lclValuePtr lclValue::eval(lclEnvPtr env)
 {
     Q_UNUSED(env)
-    // Default case of eval is just to return the object itself.
     return lclValuePtr(this);
 }
 
 bool lclValue::isEqualTo(const lclValue* rhs) const
 {
-    // Special-case. Vectors and Lists can be compared.
     bool matchingTypes = (typeid(*this) == typeid(*rhs)) ||
-        (dynamic_cast<const lclSequence*>(this) &&
-         dynamic_cast<const lclSequence*>(rhs))          ||
-        (dynamic_cast<const lclInteger*>(this) &&
-         dynamic_cast<const lclDouble*>(rhs))          ||
-        (dynamic_cast<const lclDouble*>(this) &&
-         dynamic_cast<const lclInteger*>(rhs));
+        (dynamic_cast<const lclSequence*>(this) && dynamic_cast<const lclSequence*>(rhs)) ||
+        (dynamic_cast<const lclInteger*>(this)  && dynamic_cast<const lclDouble*>(rhs))   ||
+        (dynamic_cast<const lclDouble*>(this)   && dynamic_cast<const lclInteger*>(rhs));
 
     return matchingTypes && doIsEqualTo(rhs);
 }
 
 bool lclValue::isTrue() const
 {
-    return (this != lcl::falseValue().ptr())
-        && (this != lcl::nilValue().ptr());
+    return (this != lcl::falseValue().ptr()) && (this != lcl::nilValue().ptr());
 }
 
 lclValuePtr lclValue::meta() const
 {
-    return m_meta.ptr() == NULL ? lcl::nilValue() : m_meta;
+    return m_meta.ptr() == nullptr ? lcl::nilValue() : m_meta;
 }
 
 lclValuePtr lclValue::withMeta(lclValuePtr meta) const
@@ -682,29 +487,11 @@ lclValuePtr lclValue::withMeta(lclValuePtr meta) const
     return doWithMeta(meta);
 }
 
-lclSequence::lclSequence(lclValueVec* items)
-: m_items(items)
-{
-
-}
-
-lclSequence::lclSequence(lclValueIter begin, lclValueIter end)
-: m_items(new lclValueVec(begin, end))
-{
-
-}
-
+lclSequence::lclSequence(lclValueVec* items) : m_items(items) {}
+lclSequence::lclSequence(lclValueIter begin, lclValueIter end) : m_items(new lclValueVec(begin, end)) {}
 lclSequence::lclSequence(const lclSequence& that, lclValuePtr meta)
-: lclValue(meta)
-, m_items(new lclValueVec(*(that.m_items)))
-{
-
-}
-
-lclSequence::~lclSequence()
-{
-    delete m_items;
-}
+    : lclValue(meta), m_items(new lclValueVec(*(that.m_items))) {}
+lclSequence::~lclSequence() { delete m_items; }
 
 bool lclSequence::doIsEqualTo(const lclValue* rhs) const
 {
@@ -712,12 +499,9 @@ bool lclSequence::doIsEqualTo(const lclValue* rhs) const
     if (count() != rhsSeq->count()) {
         return false;
     }
-
-    for (lclValueIter it0 = m_items->begin(),
-                      it1 = rhsSeq->begin(),
-                      end = m_items->end(); it0 != end; ++it0, ++it1) {
-
-        if (! (*it0)->isEqualTo((*it1).ptr())) {
+    for (lclValueIter it0 = m_items->begin(), it1 = rhsSeq->begin(), end = m_items->end();
+         it0 != end; ++it0, ++it1) {
+        if (!(*it0)->isEqualTo((*it1).ptr())) {
             return false;
         }
     }
@@ -726,10 +510,10 @@ bool lclSequence::doIsEqualTo(const lclValue* rhs) const
 
 lclValueVec* lclSequence::evalItems(lclEnvPtr env) const
 {
-    lclValueVec* items = new lclValueVec;;
+    lclValueVec* items = new lclValueVec;
     items->reserve(count());
-    for (auto it = m_items->begin(), end = m_items->end(); it != end; ++it) {
-        items->push_back(EVAL(*it, env));
+    for (const auto& item : *m_items) {
+        items->push_back(EVAL(item, env));
     }
     return items;
 }
@@ -748,7 +532,7 @@ String lclSequence::print(bool readably) const
         str += (*it)->print(readably);
         ++it;
     }
-    for ( ; it != end; ++it) {
+    for (; it != end; ++it) {
         str += " ";
         str += (*it)->print(readably);
     }
@@ -757,7 +541,7 @@ String lclSequence::print(bool readably) const
 
 bool lclSequence::isDotted() const
 {
-    return ((count() == 3) && (m_items->at(1)->print(true).compare(".") == 0)) ? true : false;
+    return (count() == 3) && (m_items->at(1)->print(true) == ".");
 }
 
 lclValuePtr lclSequence::rest() const
@@ -768,7 +552,7 @@ lclValuePtr lclSequence::rest() const
 
 lclValuePtr lclSequence::dotted() const
 {
-    return isDotted() == true ? item(2) : lcl::nilValue();
+    return isDotted() ? item(2) : lcl::nilValue();
 }
 
 lclValuePtr lclSequence::reverse(lclValueIter argsBegin, lclValueIter argsEnd) const
@@ -777,12 +561,8 @@ lclValuePtr lclSequence::reverse(lclValueIter argsBegin, lclValueIter argsEnd) c
     std::reverse_copy(argsBegin, argsEnd, items->begin());
     return lcl::list(items);
 }
-#if 0
-lclValuePtr lclSequence::append(lclValueIter argsBegin,
-                          lclValueIter argsEnd) const
-#endif
-lclValueVec* lclSequence::append(lclValueIter argsBegin,
-                          lclValueIter argsEnd) const
+
+lclValueVec* lclSequence::append(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
     int oldItemCount = std::distance(begin(), end());
     int newItemCount = std::distance(argsBegin, argsEnd);
@@ -790,30 +570,14 @@ lclValueVec* lclSequence::append(lclValueIter argsBegin,
     lclValueVec* items = new lclValueVec(oldItemCount + newItemCount);
     std::copy(begin(), end(), items->begin());
     std::copy(argsBegin, argsEnd, items->begin() + oldItemCount);
-
-    std::cout << "items: " << items << std::endl;
-
-    //return lcl::list(items);
     return items;
 }
 
-String lclString::escapedValue() const
-{
-    return escape(value());
-}
+String lclString::escapedValue() const { return escape(value()); }
+String lclString::print(bool readably) const { return readably ? escapedValue() : value(); }
+lclValuePtr lclSymbol::eval(lclEnvPtr env) { return env->get(value()); }
 
-String lclString::print(bool readably) const
-{
-    return readably ? escapedValue() : value();
-}
-
-lclValuePtr lclSymbol::eval(lclEnvPtr env)
-{
-    return env->get(value());
-}
-
-lclValuePtr lclVector::conj(lclValueIter argsBegin,
-                            lclValueIter argsEnd) const
+lclValuePtr lclVector::conj(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
     int oldItemCount = std::distance(begin(), end());
     int newItemCount = std::distance(argsBegin, argsEnd);
@@ -821,101 +585,154 @@ lclValuePtr lclVector::conj(lclValueIter argsBegin,
     lclValueVec* items = new lclValueVec(oldItemCount + newItemCount);
     std::copy(begin(), end(), items->begin());
     std::copy(argsBegin, argsEnd, items->begin() + oldItemCount);
-
     return lcl::vector(items);
 }
 
-lclValuePtr lclVector::eval(lclEnvPtr env)
-{
-    return lcl::vector(evalItems(env));
-}
-
-String lclVector::print(bool readably) const
-{
-    return '[' + lclSequence::print(readably) + ']';
-}
+lclValuePtr lclVector::eval(lclEnvPtr env) { return lcl::vector(evalItems(env)); }
+String lclVector::print(bool readably) const { return '[' + lclSequence::print(readably) + ']'; }
 
 bool lclInteger::doIsEqualTo(const lclValue* rhs) const
 {
-    return m_value == static_cast<const lclInteger*>(rhs)->m_value
-    || double(m_value) == static_cast<const lclDouble*>(rhs)->value();
+    if (const auto* rhsInt = dynamic_cast<const lclInteger*>(rhs)) {
+        return m_value == rhsInt->m_value;
+    }
+    if (const auto* rhsDbl = dynamic_cast<const lclDouble*>(rhs)) {
+        return double(m_value) == rhsDbl->value();
+    }
+    return false;
 }
 
 bool lclDouble::doIsEqualTo(const lclValue* rhs) const
 {
-    return m_value == static_cast<const lclDouble*>(rhs)->m_value
-    || m_value == double(static_cast<const lclInteger*>(rhs)->value());
+    if (const auto* rhsDbl = dynamic_cast<const lclDouble*>(rhs)) {
+        return m_value == rhsDbl->m_value;
+    }
+    if (const auto* rhsInt = dynamic_cast<const lclInteger*>(rhs)) {
+        return m_value == double(rhsInt->value());
+    }
+    return false;
 }
 
 lclValuePtr lclFile::open()
 {
-    switch(m_mode)
-    {
-        case 'w':
-            m_value = fopen(m_path.c_str(), "w");
-            break;
-
-        case 'r':
-            m_value = fopen(m_path.c_str(), "r");
-            break;
-
-        case 'a':
-            m_value = fopen(m_path.c_str(), "a");
-            break;
-        default:
-            return lcl::nilValue();
+    // Halte 'this' sofort in einem RefCountedPtr, damit bei Fehler kein Leak entsteht
+    lclValuePtr self(this);
+    switch (m_mode) {
+        case 'w': m_value = fopen(m_path.c_str(), "w"); break;
+        case 'r': m_value = fopen(m_path.c_str(), "r"); break;
+        case 'a': m_value = fopen(m_path.c_str(), "a"); break;
+        default:  return lcl::nilValue();
     }
-
-    if (m_value == NULL)
-    {
+    if (m_value == nullptr) {
         return lcl::nilValue();
     }
-    return this;
+    return self;
 }
 
 lclValuePtr lclFile::close()
 {
-    LCL_CHECK(fclose(m_value) == 0,
-              "i/o can not close file");
+    LCL_CHECK(m_value != nullptr && fclose(m_value) == 0, "i/o can not close file");
+    m_value = nullptr;
     return lcl::nilValue();
 }
 
-lclValuePtr lclFile::writeLine (const String &line)
+lclValuePtr lclFile::writeLine(const String &line)
 {
-    LCL_CHECK(fprintf(m_value, "%s\n", line.c_str()) > 0,
-              "i/o can not write to file");
-
+    LCL_CHECK(m_value != nullptr && fprintf(m_value, "%s\n", line.c_str()) >= 0, "i/o can not write to file");
     return lcl::string(line);
 }
 
 lclValuePtr lclFile::writeChar(const char &c)
 {
-    LCL_CHECK(fputc(c, m_value) > -1,
-              "i/o can not write to file");
+    LCL_CHECK(m_value != nullptr && fputc(c, m_value) != EOF, "i/o can not write to file");
     return lcl::integer(c);
 }
 
 lclValuePtr lclFile::readLine()
 {
+    if (!m_value) return lcl::nilValue();
     char buf[8192];
-    if (fgets(buf, sizeof(buf), m_value))
-    {
-         return lcl::string(buf);
+    if (fgets(buf, sizeof(buf), m_value)) {
+        return lcl::string(buf);
     }
     return lcl::nilValue();
 }
 
 lclValuePtr lclFile::readChar()
 {
+    if (!m_value) return lcl::integer(-1);
     return lcl::integer(fgetc(m_value));
 }
 
-lclValuePtr lclGui::conj(lclValueIter argsBegin,
-                lclValueIter argsEnd) const
+lclValuePtr lclGui::conj(lclValueIter argsBegin, lclValueIter argsEnd) const
 {
     Q_UNUSED(argsBegin)
     Q_UNUSED(argsEnd)
     return lcl::dclgui(m_value);
+}
+
+// --- Gemeinsame DCL-Action-Ausführung ---
+static inline void replaceAll(std::string& str, const std::string& from, const std::string& to);
+
+static void triggerDclAction(const tile_t& tile, const std::string& keyOverride = "",
+                             const std::string* valueStr = nullptr, const std::string* reasonStr = nullptr,
+                             int x = -1, int y = -1)
+{
+    std::string key = keyOverride.empty() ? noQuotes(tile.key) : keyOverride;
+    if (key.empty()) {
+        return;
+    }
+
+    lclValuePtr val = dclEnv->get(std::to_string(tile.dialog_Id) + "_" + key);
+    if (val->print(true) != "nil") {
+        const lclString* str = VALUE_CAST(lclString, val);
+        String action = "(do " + str->value() + ")";
+
+        if (key == "accept" || QString::fromStdString(noQuotes(tile.label)).toUpper() == "OK") {
+            dclEnv->set(std::to_string(tile.dialog_Id) + "_dcl_result", lcl::integer(1));
+        }
+
+        if (valueStr)  replaceValue(action, *valueStr);
+        if (reasonStr) replaceReason(action, *reasonStr);
+        if (x >= 0)    replaceX(action, x);
+        if (y >= 0)    replaceY(action, y);
+        replaceKey(action, key);
+
+        lclValuePtr dataVal = dclEnv->get(std::to_string(tile.dialog_Id) + "_" + key + "_data");
+        std::string dataStr = (dataVal && dataVal->print(true) != "nil") ? VALUE_CAST(lclString, dataVal)->value() : "";
+        bool isPy = (action.find("(py-") != std::string::npos);
+        replaceAll(action, "$data", isPy ? ("'" + dataStr + "'") : ("\"" + dataStr + "\""));
+
+        LispRun_SimpleString(action.c_str());
+    }
+}
+
+static void applyLayoutAlignment(QHBoxLayout* hlayout, QVBoxLayout* vlayout, pos_t alignment)
+{
+    switch (alignment) {
+        case LEFT:       hlayout->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      hlayout->setAlignment(Qt::AlignRight); break;
+        case TOP:        vlayout->setAlignment(Qt::AlignTop); break;
+        case BOTTOM:     vlayout->setAlignment(Qt::AlignBottom); break;
+        case CENTERED:   vlayout->setAlignment(Qt::AlignVCenter); hlayout->setAlignment(Qt::AlignHCenter); break;
+        case HORIZONTAL: hlayout->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   vlayout->setAlignment(Qt::AlignVCenter); break;
+        default: break;
+    }
+}
+
+static void applyMnemonicToButton(QAbstractButton* btn, const tile_t& tile)
+{
+    String mnem = noQuotes(tile.mnemonic);
+    if (mnem.size() == 1) {
+        QString label = noQuotes(tile.label).c_str();
+        QString mChar = mnem.c_str();
+        if (!label.contains("&") && label.contains(mChar, Qt::CaseInsensitive)) {
+            int idx = label.indexOf(mChar, 0, Qt::CaseInsensitive);
+            label.insert(idx, '&');
+            btn->setText(label);
+        }
+    }
 }
 
 lclDialog::lclDialog(const tile_t& tile)
@@ -923,16 +740,11 @@ lclDialog::lclDialog(const tile_t& tile)
     , m_dialog(new QDialog)
     , m_layout(new QVBoxLayout(m_dialog))
 {
-    if(noQuotes(tile.label).empty())
-    {
-        m_dialog->setWindowTitle(QObject::tr("LibreCAD [unnamed dialog]"));
-    }
-    else
-    {
-        m_dialog->setWindowTitle(noQuotes(tile.label).c_str());
-    }
+    m_dialog->setWindowTitle(noQuotes(tile.label).empty()
+        ? QObject::tr("LibreCAD [unnamed dialog]")
+        : QString::fromStdString(noQuotes(tile.label)));
 
-    m_dialog->setWindowFlags( Qt::Dialog | Qt::WindowTitleHint );
+    m_dialog->setWindowFlags(Qt::Dialog | Qt::WindowTitleHint);
     m_dialog->setLayout(m_layout);
 }
 
@@ -940,10 +752,6 @@ void lclDialog::addShortcut(const QString & key, QWidget *w)
 {
     Q_UNUSED(key)
     Q_UNUSED(w)
-#if 0
-    QShortcut *shortcut = new QShortcut(QKeySequence(key), m_dialog);
-    QObject::connect(shortcut, SIGNAL(activated()), w, SLOT(yourSlotHere()));
-#endif
 }
 
 lclWidget::lclWidget(const tile_t& tile)
@@ -970,130 +778,35 @@ lclButton::lclButton(const tile_t& tile)
     m_button->setDefault(tile.is_default);
 
     int icon = getIcon(noQuotes(tile.label).c_str());
-
-    if (icon != -1)
-    {
-        QStyle *style = m_button->style();
-        m_button->setIcon(style->standardIcon(QStyle::StandardPixmap(icon)));
+    if (icon != -1) {
+        m_button->setIcon(m_button->style()->standardIcon(QStyle::StandardPixmap(icon)));
     }
 
-    if(int(tile.width))
-    {
-        m_button->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.width))  m_button->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_button->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        m_button->setMaximumWidth(int(tile.width) ? int(tile.width * 10) : 80);
     }
-
-    if(int(tile.height))
-    {
-        m_button->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_button->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_button->setMaximumWidth(80);
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_button->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_button->setMaximumWidth(32);
-        }
+    if (tile.fixed_height) {
+        m_button->setMaximumHeight(int(tile.height) ? int(tile.height * 10) : 32);
     }
 
     m_vlayout->addWidget(m_button);
     m_hlayout->addLayout(m_vlayout);
+    applyLayoutAlignment(m_hlayout, m_vlayout, tile.alignment);
 
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
+    if (!tile.is_enabled)  m_button->setEnabled(false);
+    if (!tile.is_tab_stop) m_button->setFocusPolicy(Qt::NoFocus);
+    applyMnemonicToButton(m_button, tile);
 
-    if(!tile.is_enabled)
-    {
-        m_button->setEnabled(false);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_button->setFocusPolicy(Qt::NoFocus);
-    }
-
-    if(noQuotes(tile.mnemonic).size() == 1)
-    {
-        QString label = noQuotes(tile.label).c_str();
-
-        if(!label.contains("&") &&
-            label.contains(noQuotes(tile.mnemonic).c_str()))
-        {
-            label.replace(label.indexOf(noQuotes(tile.mnemonic).c_str()), 1, label.first(1) + "&");
-            m_button->setText(label);
-        }
-    }
-
-    QObject::connect(m_button, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { clicked(checked); });
+    QObject::connect(m_button, &QPushButton::clicked, [this](bool checked) { clicked(checked); });
 }
 
 void lclButton::clicked(bool checked)
 {
     Q_UNUSED(checked)
-    qDebug() << "lclButton::clicked key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclButton::clicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        qDebug() << "lclButton::clicked action:" << action.c_str();
-
-        if (QString::fromStdString(noQuotes(this->value().key)) == "accept" ||
-            QString::fromStdString(noQuotes(this->value().label)).toUpper() == "OK")
-        {
-            dclEnv->set(std::to_string(this->value().dialog_Id) + "_dcl_result", lcl::integer(1));
-        }
-        replaceKey(action, noQuotes(this->value().key));
-        LispRun_SimpleString(action.c_str());
-    }
+    triggerDclAction(this->value());
 }
 
 lclRadioButton::lclRadioButton(const tile_t& tile)
@@ -1102,134 +815,41 @@ lclRadioButton::lclRadioButton(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(tile.is_default)
-    {
+    if (tile.is_default) {
         m_button->setShortcut(Qt::Key_Return);
-        m_button->setShortcut(Qt::Key_Enter);
     }
-
     m_button->setText(noQuotes(tile.label).c_str());
 
-    if(int(tile.width))
-    {
-        m_button->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.width))  m_button->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_button->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        m_button->setMaximumWidth(int(tile.width) ? int(tile.width * 10) : 80);
     }
-
-    if(int(tile.height))
-    {
-        m_button->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_button->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_button->setMaximumWidth(80);
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_button->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_button->setMaximumWidth(32);
-        }
+    if (tile.fixed_height) {
+        m_button->setMaximumHeight(int(tile.height) ? int(tile.height * 10) : 32);
     }
 
     m_vlayout->addWidget(m_button);
     m_hlayout->addLayout(m_vlayout);
+    applyLayoutAlignment(m_hlayout, m_vlayout, tile.alignment);
 
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
+    if (!tile.is_enabled)  m_button->setEnabled(false);
+    if (!tile.is_tab_stop) m_button->setFocusPolicy(Qt::NoFocus);
 
-    if(!tile.is_enabled)
-    {
-        m_button->setEnabled(false);
-    }
+    String val = noQuotes(tile.value);
+    if (val == "1") m_button->setChecked(true);
+    else if (val == "0") m_button->setChecked(false);
 
-    if(noQuotes(tile.value) == "1")
-    {
-        m_button->setChecked(true);
-    }
+    applyMnemonicToButton(m_button, tile);
 
-    if(noQuotes(tile.value) == "0")
-    {
-        m_button->setChecked(false);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_button->setFocusPolicy(Qt::NoFocus);
-    }
-
-    if(noQuotes(tile.mnemonic).size() == 1)
-    {
-        QString label = noQuotes(tile.label).c_str();
-
-        if(!label.contains("&") &&
-            label.contains(noQuotes(tile.mnemonic).c_str()))
-        {
-            label.replace(label.indexOf(noQuotes(tile.mnemonic).c_str()), 1, label.first(1) + "&");
-            m_button->setText(label);
-        }
-    }
-
-    QObject::connect(m_button, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { clicked(checked); });
+    QObject::connect(m_button, &QRadioButton::clicked, [this](bool checked) { clicked(checked); });
 }
 
 void lclRadioButton::clicked(bool checked)
 {
-    qDebug() << "lclRadioButton::clicked checked:" << checked;
-    qDebug() << "lclRadioButton::clicked key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        qDebug() << "lclRadioButton::clicked action:" << action.c_str();
-        replaceKey(action, noQuotes(this->value().key));
-        LispRun_SimpleString(action.c_str());
-    }
+    Q_UNUSED(checked)
+    triggerDclAction(this->value());
 }
 
 lclRow::lclRow(const tile_t& tile)
@@ -1239,42 +859,16 @@ lclRow::lclRow(const tile_t& tile)
 {
     m_widget->setLayout(m_layout);
 
-    if(int(tile.width))
-    {
-        m_widget->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.width))  m_widget->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_widget->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        m_widget->setFixedWidth(int(tile.width) ? int(tile.width * 10) : m_widget->width());
     }
-
-    if(int(tile.height))
-    {
-        m_widget->setMinimumHeight(int(tile.height * 10));
+    if (tile.fixed_height) {
+        m_widget->setFixedHeight(int(tile.height) ? int(tile.height * 10) : m_widget->height());
     }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_widget->setFixedWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_widget->setFixedWidth(m_widget->width());
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_widget->setMinimumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_widget->setFixedWidth(m_widget->height());
-        }
-    }
-
-    if(tile.id == CONCATENATION)
-    {
+    if (tile.id == CONCATENATION) {
         m_layout->setSpacing(0);
     }
 }
@@ -1286,69 +880,28 @@ lclBoxedColumn::lclBoxedColumn(const tile_t& tile)
 {
     m_groupbox->setTitle(noQuotes(tile.label).c_str());
     m_groupbox->setStyleSheet("QGroupBox { border: 1px solid silver; border-radius: 2px; margin-top: 5px; }"
-                             " QGroupBox::title { subcontrol-origin: margin; left: 6px; padding: -8px 2px 0px 2px;}" );
-    //m_layout->addStretch(1);
+                              " QGroupBox::title { subcontrol-origin: margin; left: 6px; padding: -8px 2px 0px 2px;}");
     m_groupbox->setLayout(m_layout);
 
-    if(int(tile.width))
-    {
-        m_groupbox->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.width))  m_groupbox->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_groupbox->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        m_groupbox->setMaximumWidth(int(tile.width) ? int(tile.width * 10) : m_groupbox->width());
+    }
+    if (tile.fixed_height) {
+        m_groupbox->setMaximumHeight(int(tile.height) ? int(tile.height * 10) : m_groupbox->height());
     }
 
-    if(int(tile.height))
-    {
-        m_groupbox->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width))
-        {
-            m_groupbox->setMaximumWidth(int(tile.height * 10));
-        }
-        else
-        {
-            m_groupbox->setMaximumWidth(32);
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_groupbox->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_groupbox->setMaximumHeight(32);
-        }
-    }
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_groupbox->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_groupbox->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_groupbox->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_groupbox->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_groupbox->setAlignment(Qt::AlignCenter);
-        break;
-    case HORIZONTAL:
-        m_groupbox->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_groupbox->setAlignment(Qt::AlignVCenter);
-	break;
-    default: {}
-        break;
+    switch (tile.alignment) {
+        case LEFT:       m_groupbox->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      m_groupbox->setAlignment(Qt::AlignRight); break;
+        case TOP:        m_groupbox->setAlignment(Qt::AlignTop); break;
+        case BOTTOM:     m_groupbox->setAlignment(Qt::AlignBottom); break;
+        case CENTERED:   m_groupbox->setAlignment(Qt::AlignCenter); break;
+        case HORIZONTAL: m_groupbox->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   m_groupbox->setAlignment(Qt::AlignVCenter); break;
+        default: break;
     }
 }
 
@@ -1359,68 +912,28 @@ lclBoxedRow::lclBoxedRow(const tile_t& tile)
 {
     m_groupbox->setTitle(noQuotes(tile.label).c_str());
     m_groupbox->setStyleSheet("QGroupBox { border: 1px solid silver; border-radius: 2px; margin-top: 5px; }"
-                              " QGroupBox::title { subcontrol-origin: margin; left: 6px; padding: -8px 2px 0px 2px;}" );
-    //m_layout->addStretch(1);
+                              " QGroupBox::title { subcontrol-origin: margin; left: 6px; padding: -8px 2px 0px 2px;}");
     m_groupbox->setLayout(m_layout);
 
-    if(int(tile.width))
-    {
-        m_groupbox->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.width))  m_groupbox->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_groupbox->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        m_groupbox->setMaximumWidth(int(tile.width) ? int(tile.width * 10) : m_groupbox->width());
+    }
+    if (tile.fixed_height) {
+        m_groupbox->setMaximumHeight(int(tile.height) ? int(tile.height * 10) : m_groupbox->height());
     }
 
-    if(int(tile.height))
-    {
-        m_groupbox->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_groupbox->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_groupbox->setMaximumWidth(m_groupbox->width());
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_groupbox->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_groupbox->setMaximumHeight(m_groupbox->height());
-        }
-    }
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_groupbox->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_groupbox->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_groupbox->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_groupbox->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_groupbox->setAlignment(Qt::AlignCenter);
-        break;
-    case HORIZONTAL:
-        m_groupbox->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_groupbox->setAlignment(Qt::AlignVCenter);
-	break;
-    default: {}
-        break;
+    switch (tile.alignment) {
+        case LEFT:       m_groupbox->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      m_groupbox->setAlignment(Qt::AlignRight); break;
+        case TOP:        m_groupbox->setAlignment(Qt::AlignTop); break;
+        case BOTTOM:     m_groupbox->setAlignment(Qt::AlignBottom); break;
+        case CENTERED:   m_groupbox->setAlignment(Qt::AlignCenter); break;
+        case HORIZONTAL: m_groupbox->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   m_groupbox->setAlignment(Qt::AlignVCenter); break;
+        default: break;
     }
 }
 
@@ -1431,42 +944,16 @@ lclColumn::lclColumn(const tile_t& tile)
 {
     m_widget->setLayout(m_layout);
 
-    if(int(tile.width))
-    {
-        m_widget->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.width))  m_widget->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_widget->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        m_widget->setFixedWidth(int(tile.width) ? int(tile.width * 10) : m_widget->width());
     }
-
-    if(int(tile.height))
-    {
-        m_widget->setMinimumHeight(int(tile.height * 10));
+    if (tile.fixed_height) {
+        m_widget->setFixedHeight(int(tile.height) ? int(tile.height * 10) : m_widget->height());
     }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_widget->setFixedWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_widget->setFixedWidth(m_widget->width());
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_widget->setMinimumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_widget->setFixedWidth(m_widget->height());
-        }
-    }
-
-    if(tile.id == PARAGRAPH)
-    {
+    if (tile.id == PARAGRAPH) {
         m_layout->setSpacing(0);
     }
 }
@@ -1475,58 +962,33 @@ lclLabel::lclLabel(const tile_t& tile)
     : lclGui(tile)
     , m_label(new QLabel)
 {
-    qDebug() << "lclLabel::lclLabel" << int(tile.height);
     m_label->setText(noQuotes(tile.label).c_str());
 
-    if (tile.is_bold)
-    {
-        m_label->setStyleSheet("font-weight: bold");
+    QString style;
+    if (tile.is_bold) {
+        style += "font-weight: bold; ";
+    }
+    if (int(tile.height)) {
+        m_label->setMinimumHeight(int(tile.height));
+        style += QString("font-size: %1px;").arg(int(tile.height));
+    }
+    if (!style.isEmpty()) {
+        m_label->setStyleSheet(style);
     }
 
-    if(int(tile.width))
-    {
+    if (int(tile.width)) {
         m_label->setMinimumWidth(int(tile.width));
     }
-
-    if(int(tile.height))
-    {
-        qDebug() << "lclLabel::lclLabel" << QString("font-size: %L1px;").arg(int(tile.height));
-        m_label->setMinimumHeight(int(tile.height));
-        m_label->setStyleSheet(QString("font-size: %L1px;").arg(int(tile.height)));
+    if (tile.fixed_width) {
+        m_label->setMaximumWidth(int(tile.width) ? int(tile.width) : m_label->width());
+    }
+    if (tile.fixed_height) {
+        m_label->setMaximumHeight(int(tile.height) ? int(tile.height) : m_label->height());
     }
 
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_label->setMaximumWidth(int(tile.width));
-        }
-        else
-        {
-            m_label->setMaximumWidth(m_label->width());
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_label->setMaximumHeight(int(tile.height));
-        }
-        else
-        {
-            m_label->setMaximumHeight(m_label->height());
-        }
-    }
-
-    switch (tile.alignment)
-    {
-        case LEFT:
-            m_label->setAlignment(Qt::AlignLeft);
-            break;
-        case RIGHT:
-            m_label->setAlignment(Qt::AlignRight);
-            break;
+    switch (tile.alignment) {
+        case LEFT:       m_label->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      m_label->setAlignment(Qt::AlignRight); break;
         case TOP:
             m_label->setMinimumHeight(int(tile.height * 1.5));
             m_label->setAlignment(Qt::AlignTop);
@@ -1535,33 +997,19 @@ lclLabel::lclLabel(const tile_t& tile)
             m_label->setMinimumHeight(int(tile.height * 1.5));
             m_label->setAlignment(Qt::AlignBottom);
             break;
-        case CENTERED:
-            m_label->setAlignment(Qt::AlignCenter);
-            break;
-        case HORIZONTAL:
-            m_label->setAlignment(Qt::AlignHCenter);
-            break;
-        case VERTICAL:
-            m_label->setAlignment(Qt::AlignVCenter);
-            break;
-        default: {}
-            break;
+        case CENTERED:   m_label->setAlignment(Qt::AlignCenter); break;
+        case HORIZONTAL: m_label->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   m_label->setAlignment(Qt::AlignVCenter); break;
+        default: break;
     }
 }
 
 bool ListEvent::eventFilter(QObject *o, QEvent *e)
 {
-    if (e->type() == QEvent::MouseButtonPress) {
-        qDebug() << "QEvent::MouseButtonPress:";
-        o->dumpObjectInfo();
-    } else if (e->type() == QEvent::MouseButtonRelease) {
-        qDebug() << "QEvent::MouseButtonRelease:";
-        o->dumpObjectInfo();
-    }   if (e->type() == QEvent::KeyPress) {
-        qDebug() << "QEvent::KeyPress:";
-        o->dumpObjectInfo();
-    } else if (e->type() == QEvent::KeyRelease) {
-        qDebug() << "QEvent::KeyRelease:";
+    if (e->type() == QEvent::MouseButtonPress ||
+        e->type() == QEvent::MouseButtonRelease ||
+        e->type() == QEvent::KeyPress ||
+        e->type() == QEvent::KeyRelease) {
         o->dumpObjectInfo();
     }
     return false;
@@ -1573,147 +1021,45 @@ lclPopupList::lclPopupList(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(int(tile.edit_width))
-    {
-        QLabel label;
-        m_list->setFixedWidth(label.fontMetrics().horizontalAdvance("0")
+    if (int(tile.edit_width)) {
+        m_list->setFixedWidth(m_list->fontMetrics().horizontalAdvance("0")
             * (int(tile.edit_width) + 1)
             + m_list->contentsMargins().left()
-            + m_list->contentsMargins().right()
-            + label.margin());
-    }
-#if 0
-    if(tile.allow_accept)
-    {
-        QObject::connect(m_list, &QComboBox::doubleClicked, [&], {  }; );
-    }
-#endif
-
-#if 0
-    ListEvent *listEvent = new ListEvent();
-
-    m_list->installEventFilter(listEvent);
-    m_list->view(); // or any other dummy call to force the private container to get instantiated
-
-    foreach (QObject * cobj, m_list->children())
-    {
-        cobj->installEventFilter(listEvent);
-    }
-#endif
-    if(int(tile.width))
-    {
-        m_list->setMinimumWidth(int(tile.width));
+            + m_list->contentsMargins().right());
     }
 
-    if(int(tile.height))
-    {
-        m_list->setMinimumHeight(int(tile.height));
-    }
+    if (int(tile.width))  m_list->setMinimumWidth(int(tile.width));
+    if (int(tile.height)) m_list->setMinimumHeight(int(tile.height));
 
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_list->setMaximumWidth(int(tile.width));
-        }
-        else
-        {
-            m_list->setMaximumWidth(m_list->width());
-        }
+    if (tile.fixed_width) {
+        m_list->setMaximumWidth(int(tile.width) ? int(tile.width) : m_list->width());
     }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_list->setMaximumHeight(int(tile.height));
-        }
-        else
-        {
-            m_list->setMaximumHeight(m_list->height());
-        }
+    if (tile.fixed_height) {
+        m_list->setMaximumHeight(int(tile.height) ? int(tile.height) : m_list->height());
     }
 
     m_vlayout->addWidget(m_list);
     m_hlayout->addLayout(m_vlayout);
+    applyLayoutAlignment(m_hlayout, m_vlayout, tile.alignment);
 
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-    	break;
+    if (!tile.is_enabled)  m_list->setEnabled(false);
+    if (!tile.is_tab_stop) m_list->setFocusPolicy(Qt::NoFocus);
+
+    if (!noQuotes(tile.list).empty()) {
+        QString listStr = noQuotes(tile.list).c_str();
+        m_list->insertItems(0, listStr.split("\n"));
     }
 
-    if(!tile.is_enabled)
-    {
-        m_list->setEnabled(false);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_list->setFocusPolicy(Qt::NoFocus);
-    }
-
-    if(noQuotes(tile.list) != "")
-    {
-        QString list = noQuotes(tile.list).c_str();
-        QStringList entryList = list.split( "\n" );
-        m_list->insertItems(0, entryList);
-    }
-
-    /*
-     * FIXME
-     * allow_accept: double click/Return/Enter
-     * fixed_width_font: Specifies whether a list box or pop-up list will display text in a fixed pitch font.
-     * tab_truncate: Specifies whether the text in a list box or pop-up list is truncated if it is larger than the associated tab stop.
-     * tabs: This attribute specifies tab spacing, which is useful for creating vertical columns of text. string: a string of real numbers or integers, each separated by a space.
-    */
-
-    QObject::connect(m_list, QOverload<const QString&>::of(&QComboBox::currentTextChanged), [&](const QString& currentText) { currentTextChanged(currentText); });
+    QObject::connect(m_list, &QComboBox::currentTextChanged, [this](const QString& text) {
+        currentTextChanged(text);
+    });
 }
 
 void lclPopupList::currentTextChanged(const QString &currentText)
 {
-    qDebug() << "lclPopupList::currentTextChanged currentText:" << currentText;
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, currentText.toStdString());
-        replaceReason(action, "1");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclPopupList::currentTextChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = currentText.toStdString();
+    std::string reason = "1";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 lclEdit::lclEdit(const tile_t& tile)
@@ -1725,8 +1071,7 @@ lclEdit::lclEdit(const tile_t& tile)
     m_edit->setText(noQuotes(tile.value).c_str());
     m_edit->setMaxLength(tile.edit_limit);
 
-    if(int(tile.edit_width))
-    {
+    if (int(tile.edit_width)) {
         m_edit->setFixedWidth(m_edit->fontMetrics().horizontalAdvance("0")
             * (int(tile.edit_width) + 1)
             + m_edit->contentsMargins().left()
@@ -1735,116 +1080,54 @@ lclEdit::lclEdit(const tile_t& tile)
             + m_edit->textMargins().right());
     }
 
-    if(noQuotes(tile.password_char) != "")
-    {
+    if (!noQuotes(tile.password_char).empty()) {
         m_edit->setEchoMode(QLineEdit::Password);
-        DclEditStyle *style = new DclEditStyle(edit()->style());
+        DclEditStyle *style = new DclEditStyle(m_edit->style());
         style->setPasswordCharacter(noQuotes(tile.password_char).at(0));
-        edit()->setStyle(style);
+        m_edit->setStyle(style);
     }
 
-    if(int(tile.width))
-    {
-        m_edit->setMinimumWidth(int(tile.width));
+    if (int(tile.width))  m_edit->setMinimumWidth(int(tile.width));
+    if (int(tile.height)) m_edit->setMinimumHeight(int(tile.height));
+
+    if (tile.fixed_width) {
+        m_edit->setMaximumWidth(int(tile.width) ? int(tile.width) : m_edit->width());
+    }
+    if (tile.fixed_height) {
+        m_edit->setMaximumHeight(int(tile.height) ? int(tile.height) : m_edit->height());
     }
 
-    if(int(tile.height))
-    {
-        m_edit->setMinimumHeight(int(tile.height));
+    switch (tile.alignment) {
+        case LEFT:       m_edit->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      m_edit->setAlignment(Qt::AlignRight); break;
+        case TOP:        m_edit->setAlignment(Qt::AlignTop); break;
+        case BOTTOM:     m_edit->setAlignment(Qt::AlignBottom); break;
+        case CENTERED:   m_edit->setAlignment(Qt::AlignCenter); break;
+        case HORIZONTAL: m_edit->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   m_edit->setAlignment(Qt::AlignVCenter); break;
+        default: break;
     }
 
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_edit->setMaximumWidth(int(tile.width));
-        }
-        else
-        {
-            m_edit->setMaximumWidth(m_edit->width());
-        }
-    }
+    if (!tile.is_tab_stop) m_edit->setFocusPolicy(Qt::NoFocus);
 
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_edit->setMaximumHeight(int(tile.height));
-        }
-        else
-        {
-            m_edit->setMaximumHeight(m_edit->height());
-        }
-    }
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_edit->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_edit->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_edit->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_edit->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_edit->setAlignment(Qt::AlignCenter);
-        break;
-    case HORIZONTAL:
-        m_edit->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_edit->setAlignment(Qt::AlignVCenter);
-        break;
-    default:
-        break;
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_edit->setFocusPolicy(Qt::NoFocus);
-    }
-
-    if(noQuotes(tile.label) != "")
-    {
+    if (!noQuotes(tile.label).empty()) {
         m_label->setText(noQuotes(tile.label).c_str());
         m_layout->addWidget(m_label);
     }
     m_layout->addWidget(m_edit);
 
-    if(!tile.is_enabled)
-    {
-        m_edit->setEnabled(false);
-    }
+    if (!tile.is_enabled) m_edit->setEnabled(false);
 
-    QObject::connect(m_edit, QOverload<const QString&>::of(&QLineEdit::textEdited), [&](const QString& text) { textEdited(text); });
+    QObject::connect(m_edit, &QLineEdit::textEdited, [this](const QString& text) {
+        textEdited(text);
+    });
 }
 
 void lclEdit::textEdited(const QString &text)
 {
-    qDebug() << "lclEdit::textEdited text:" << text;
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclEdit::textEdited val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, text.toStdString());
-        replaceReason(action, "1");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclEdit::textEdited action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = text.toStdString();
+    std::string reason = "1";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 lclListBox::lclListBox(const tile_t& tile)
@@ -1854,8 +1137,7 @@ lclListBox::lclListBox(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(int(tile.edit_width))
-    {
+    if (int(tile.edit_width)) {
         m_list->setFixedWidth(m_label->fontMetrics().horizontalAdvance("0")
             * (int(tile.edit_width) + 1)
             + m_list->contentsMargins().left()
@@ -1863,130 +1145,75 @@ lclListBox::lclListBox(const tile_t& tile)
             + m_label->margin());
     }
 
-    if(int(tile.width))
-    {
-        m_list->setMinimumWidth(int(tile.width));
+    if (int(tile.width))  m_list->setMinimumWidth(int(tile.width));
+    if (int(tile.height)) m_list->setMinimumHeight(int(tile.height));
+
+    if (tile.fixed_width) {
+        m_list->setMaximumWidth(int(tile.width) ? int(tile.width) : m_list->width());
+    }
+    if (tile.fixed_height) {
+        m_list->setMaximumHeight(int(tile.height) ? int(tile.height) : m_list->height());
     }
 
-    if(int(tile.height))
-    {
-        m_list->setMinimumHeight(int(tile.height));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_list->setMaximumWidth(int(tile.width));
-        }
-        else
-        {
-            m_list->setMaximumWidth(m_list->width());
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_list->setMaximumHeight(int(tile.height));
-        }
-        else
-        {
-            m_list->setMaximumHeight(m_list->height());
-        }
-    }
-
-    if(noQuotes(tile.label) != "")
-    {
+    if (!noQuotes(tile.label).empty()) {
         m_label->setText(noQuotes(tile.label).c_str());
         m_vlayout->addWidget(m_label);
     }
 
     m_vlayout->addWidget(m_list);
     m_hlayout->addLayout(m_vlayout);
+    applyLayoutAlignment(m_hlayout, m_vlayout, tile.alignment);
 
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_list->setFocusPolicy(Qt::NoFocus);
-    }
-
-    /*
-     * FIXME
-     * allow_accept: double click/Return/Enter
-     * fixed_width_font: Specifies whether a list box or pop-up list will display text in a fixed pitch font.
-     * tab_truncate: Specifies whether the text in a list box or pop-up list is truncated if it is larger than the associated tab stop.
-     * tabs: This attribute specifies tab spacing, which is useful for creating vertical columns of text. string: a string of real numbers or integers, each separated by a space.
-    */
-
-    if(!tile.is_enabled)
-    {
-        m_list->setEnabled(false);
-    }
-
-    if(tile.multiple_select)
-    {
+    if (!tile.is_tab_stop) m_list->setFocusPolicy(Qt::NoFocus);
+    if (!tile.is_enabled)  m_list->setEnabled(false);
+    if (tile.multiple_select) {
         m_list->setSelectionMode(QAbstractItemView::MultiSelection);
     }
 
-    if(noQuotes(tile.list) != "")
-    {
-        QString list = noQuotes(tile.list).c_str();
-        QStringList entryList = list.split( "\n" );
-        m_list->insertItems(0, entryList);
+    if (!noQuotes(tile.list).empty()) {
+        QString listStr = noQuotes(tile.list).c_str();
+        m_list->insertItems(0, listStr.split("\n"));
     }
 
-    QObject::connect(m_list, QOverload<const QString&>::of(&QListWidget::currentTextChanged), [&](const QString& currentText) { currentTextChanged(currentText); });
+    QObject::connect(m_list, &QListWidget::currentTextChanged, [this](const QString& text) {
+        currentTextChanged(text);
+    });
 }
 
 void lclListBox::currentTextChanged(const QString &currentText)
 {
-    qDebug() << "lclListBox::currentTextChanged currentText:" << currentText;
+    std::string val = currentText.toStdString();
+    std::string reason = "1";
+    triggerDclAction(this->value(), "", &val, &reason);
+}
 
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
+template <typename SliderWidget>
+static void initRangeWidget(SliderWidget* slider, QVBoxLayout* vlayout, QHBoxLayout* hlayout, const tile_t& tile)
+{
+    slider->setMinimum(int(tile.min_value));
+    slider->setMaximum(int(tile.max_value));
+    slider->setOrientation(tile.layout == VERTICAL ? Qt::Vertical : Qt::Horizontal);
+
+    if (int(tile.width))  slider->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) slider->setMinimumHeight(int(tile.height * 10));
+
+    if (tile.fixed_width) {
+        slider->setMaximumWidth(int(tile.width) ? int(tile.width * 10) : slider->width());
+    }
+    if (tile.fixed_height) {
+        slider->setMaximumHeight(int(tile.height) ? int(tile.height * 10) : slider->height());
     }
 
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, currentText.toStdString());
-        replaceReason(action, "1");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclListBox::currentTextChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
+    vlayout->addWidget(slider);
+    hlayout->addLayout(vlayout);
+    applyLayoutAlignment(hlayout, vlayout, tile.alignment);
+
+    if (!tile.is_enabled)  slider->setEnabled(false);
+    if (!tile.is_tab_stop) slider->setFocusPolicy(Qt::NoFocus);
+
+    String valStr = noQuotes(tile.value);
+    if (std::regex_match(valStr.c_str(), intRegex)) {
+        slider->setValue(std::stoi(valStr));
     }
 }
 
@@ -1996,198 +1223,27 @@ lclSlider::lclSlider(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(int(tile.min_value))
-    {
-        m_slider->setMinimum(int(tile.min_value));
-    }
-    else
-    {
-        m_slider->setMinimum(0);
-    }
-    if(int(tile.max_value))
-    {
-        m_slider->setMaximum(int(tile.max_value));
-    }
-    else
-    {
-        m_slider->setMaximum(0);
-    }
+    if (int(tile.small_increment)) m_slider->setSingleStep(int(tile.small_increment));
+    if (int(tile.big_increment))   m_slider->setPageStep(int(tile.big_increment));
 
-    /* FIXME
-     * This attribute specifies how much a slider increments when the user clicks the end arrows of the slider.
-     */
+    initRangeWidget(m_slider, m_vlayout, m_hlayout, tile);
 
-    if(int(tile.small_increment))
-    {
-        m_slider->setTickInterval(int(tile.small_increment));
-    }
-
-    /* FIXME
-     * This attribute specifies how much a slider increments when the user clicks the central portion of the slider.
-     * The default amount is 1/10 of the total range between the minimum value (specified by the min_value attribute)
-     *  and the maximum value, specified by the max_value attribute.
-     */
-
-    if(int(tile.big_increment))
-    {
-        m_slider->setTickInterval(int(tile.big_increment));
-    }
-
-    if (tile.layout == VERTICAL)
-    {
-        m_slider->setOrientation(Qt::Vertical);
-    }
-    else
-    {
-        m_slider->setOrientation(Qt::Horizontal);
-    }
-
-    if(int(tile.width))
-    {
-        m_slider->setMinimumWidth(int(tile.width * 10));
-    }
-
-    if(int(tile.height))
-    {
-        m_slider->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_slider->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_slider->setMaximumWidth(m_slider->width());
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_slider->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_slider->setMaximumHeight(m_slider->height());
-        }
-    }
-
-    m_vlayout->addWidget(m_slider);
-    m_hlayout->addLayout(m_vlayout);
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
-
-    if(!tile.is_enabled)
-    {
-        m_slider->setEnabled(false);
-    }
-
-    if (std::regex_match(noQuotes(tile.value).c_str(), intRegex))
-    {
-        int value = atoi(noQuotes(tile.value).c_str());
-        m_slider->setValue(value);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_slider->setFocusPolicy(Qt::NoFocus);
-    }
-
-    /*
-     * FIXME
-     * big_increment
-     * label
-     * small_increment
-     *
-    */
-
-    QObject::connect(m_slider, &QSlider::valueChanged, [&] (int value) { valueChanged(value); });
-    QObject::connect(m_slider, &QSlider::sliderReleased, [&] { sliderReleased(); });
+    QObject::connect(m_slider, &QSlider::valueChanged, [this](int value) { valueChanged(value); });
+    QObject::connect(m_slider, &QSlider::sliderReleased, [this]() { sliderReleased(); });
 }
 
 void lclSlider::valueChanged(int value)
 {
-    qDebug() << "lclSlider::valueChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclSlider::valueChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, std::to_string(value).c_str());
-
-        if(m_slider->tickInterval())
-        {
-            replaceReason(action, "1");
-        }
-        else
-        {
-            replaceReason(action, "3");
-        }
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclSlider::valueChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = std::to_string(value);
+    std::string reason = m_slider->tickInterval() ? "1" : "3";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 void lclSlider::sliderReleased()
 {
-    qDebug() << "lclSlider::valueChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclSlider::valueChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, std::to_string(m_slider->value()).c_str());
-        replaceReason(action, "2");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclSlider::valueChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = std::to_string(m_slider->value());
+    std::string reason = "2";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 lclScrollBar::lclScrollBar(const tile_t& tile)
@@ -2196,180 +1252,27 @@ lclScrollBar::lclScrollBar(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(int(tile.min_value))
-    {
-        m_slider->setMinimum(int(tile.min_value));
-    }
-    else
-    {
-        m_slider->setMinimum(0);
-    }
-    if(int(tile.max_value))
-    {
-        m_slider->setMaximum(int(tile.max_value));
-    }
-    else
-    {
-        m_slider->setMaximum(0);
-    }
+    if (int(tile.small_increment)) m_slider->setSingleStep(int(tile.small_increment));
+    if (int(tile.big_increment))   m_slider->setPageStep(int(tile.big_increment));
 
-    if (tile.layout == VERTICAL)
-    {
-        m_slider->setOrientation(Qt::Vertical);
-    }
-    else
-    {
-        m_slider->setOrientation(Qt::Horizontal);
-    }
+    initRangeWidget(m_slider, m_vlayout, m_hlayout, tile);
 
-    if(int(tile.width))
-    {
-        m_slider->setMinimumWidth(int(tile.width * 10));
-    }
-
-    if(int(tile.height))
-    {
-        m_slider->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_slider->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_slider->setMaximumWidth(m_slider->width());
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_slider->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_slider->setMaximumHeight(m_slider->height());
-        }
-    }
-
-    m_vlayout->addWidget(m_slider);
-    m_hlayout->addLayout(m_vlayout);
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
-
-    if(!tile.is_enabled)
-    {
-        m_slider->setEnabled(false);
-    }
-
-    if (std::regex_match(noQuotes(tile.value).c_str(), intRegex))
-    {
-        int value = atoi(noQuotes(tile.value).c_str());
-        m_slider->setValue(value);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_slider->setFocusPolicy(Qt::NoFocus);
-    }
-
-    /*
-     * FIXME
-     * big_increment
-     * label
-     * small_increment
-     *
-    */
-
-    QObject::connect(m_slider, &QScrollBar::valueChanged, [&] (int value) { valueChanged(value); });
-    QObject::connect(m_slider, &QScrollBar::sliderReleased, [&] { sliderReleased(); });
+    QObject::connect(m_slider, &QScrollBar::valueChanged, [this](int value) { valueChanged(value); });
+    QObject::connect(m_slider, &QScrollBar::sliderReleased, [this]() { sliderReleased(); });
 }
 
 void lclScrollBar::valueChanged(int value)
 {
-    qDebug() << "lclScrollBar::valueChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclScrollBar::valueChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, std::to_string(value).c_str());
-#if 0
-        if(m_slider->tickInterval())
-        {
-            replaceReason(action, "1");
-        }
-        else
-        {
-            replaceReason(action, "3");
-        }
-#endif
-        replaceReason(action, "1");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclScrollBar::valueChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = std::to_string(value);
+    std::string reason = "1";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 void lclScrollBar::sliderReleased()
 {
-    qDebug() << "lclScrollBar::valueChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclScrollBar::valueChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, std::to_string(m_slider->value()).c_str());
-        replaceReason(action, "2");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclScrollBar::valueChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = std::to_string(m_slider->value());
+    std::string reason = "2";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 lclDial::lclDial(const tile_t& tile)
@@ -2378,246 +1281,41 @@ lclDial::lclDial(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(int(tile.min_value))
-    {
-        m_slider->setMinimum(int(tile.min_value));
-    }
-    else
-    {
-        m_slider->setMinimum(0);
-    }
-    if(int(tile.max_value))
-    {
-        m_slider->setMaximum(int(tile.max_value));
-    }
-    else
-    {
-        m_slider->setMaximum(0);
-    }
-#if 0
-    // FIXME
-    if(int(tile.small_increment))
-    {
-        m_slider->setTickInterval(int(tile.small_increment));
-    }
-    // FIXME
-    if(int(tile.big_increment))
-    {
-        m_slider->setTickInterval(int(tile.big_increment));
-    }
-#endif
-    if (tile.layout == VERTICAL)
-    {
-        m_slider->setOrientation(Qt::Vertical);
-    }
-    else
-    {
-        m_slider->setOrientation(Qt::Horizontal);
-    }
+    initRangeWidget(m_slider, m_vlayout, m_hlayout, tile);
 
-    if(int(tile.width))
-    {
-        m_slider->setMinimumWidth(int(tile.width * 10));
-    }
-
-    if(int(tile.height))
-    {
-        m_slider->setMinimumHeight(int(tile.height * 10));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_slider->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_slider->setMaximumWidth(m_slider->width());
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_slider->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_slider->setMaximumHeight(m_slider->height());
-        }
-    }
-
-    m_vlayout->addWidget(m_slider);
-    m_hlayout->addLayout(m_vlayout);
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
-
-    if(!tile.is_enabled)
-    {
-        m_slider->setEnabled(false);
-    }
-
-    if (std::regex_match(noQuotes(tile.value).c_str(), intRegex))
-    {
-        int value = atoi(noQuotes(tile.value).c_str());
-        m_slider->setValue(value);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_slider->setFocusPolicy(Qt::NoFocus);
-    }
-
-    /*
-     * FIXME
-     * big_increment
-     * label
-     * small_increment
-     *
-    */
-
-    QObject::connect(m_slider, &QDial::valueChanged, [&] (int value) { valueChanged(value); });
-    QObject::connect(m_slider, &QDial::sliderReleased, [&] { sliderReleased(); });
+    QObject::connect(m_slider, &QDial::valueChanged, [this](int value) { valueChanged(value); });
+    QObject::connect(m_slider, &QDial::sliderReleased, [this]() { sliderReleased(); });
 }
 
 void lclDial::valueChanged(int value)
 {
-    qDebug() << "lclDial::valueChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclDial::valueChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, std::to_string(value).c_str());
-#if 0
-        if(m_slider->tickInterval())
-        {
-            replaceReason(action, "1");
-        }
-        else
-        {
-            replaceReason(action, "3");
-        }
-#endif
-        replaceReason(action, "1");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclDial::valueChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = std::to_string(value);
+    std::string reason = "1";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 void lclDial::sliderReleased()
 {
-    qDebug() << "lclDial::valueChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclDial::valueChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceValue(action, std::to_string(m_slider->value()).c_str());
-        replaceReason(action, "2");
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclDial::valueChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = std::to_string(m_slider->value());
+    std::string reason = "2";
+    triggerDclAction(this->value(), "", &val, &reason);
 }
 
 lclSpacer::lclSpacer(const tile_t& tile)
     : lclGui(tile)
-    , m_spacer(new QSpacerItem(int(tile.width * 10), int(tile.height * 10)))
+    , m_spacer(new QSpacerItem(int(tile.width * 10), int(tile.height * 10),
+                               tile.fixed_width ? QSizePolicy::Fixed : QSizePolicy::Minimum,
+                               tile.fixed_height ? QSizePolicy::Fixed : QSizePolicy::Minimum))
 {
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_spacer->widget()->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_spacer->widget()->setMaximumWidth(80);
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_spacer->widget()->setMaximumWidth(int(tile.height * 10));
-        }
-        else
-        {
-            m_spacer->widget()->setMaximumWidth(32);
-        }
-    }
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_spacer->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_spacer->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_spacer->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_spacer->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_spacer->setAlignment(Qt::AlignCenter);
-        break;
-    case HORIZONTAL:
-        m_spacer->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_spacer->setAlignment(Qt::AlignVCenter);
-        break;
-    default:
-        break;
+    switch (tile.alignment) {
+        case LEFT:       m_spacer->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:      m_spacer->setAlignment(Qt::AlignRight); break;
+        case TOP:        m_spacer->setAlignment(Qt::AlignTop); break;
+        case BOTTOM:     m_spacer->setAlignment(Qt::AlignBottom); break;
+        case CENTERED:   m_spacer->setAlignment(Qt::AlignCenter); break;
+        case HORIZONTAL: m_spacer->setAlignment(Qt::AlignHCenter); break;
+        case VERTICAL:   m_spacer->setAlignment(Qt::AlignVCenter); break;
+        default: break;
     }
 }
 
@@ -2629,135 +1327,37 @@ lclToggle::lclToggle(const tile_t& tile)
 {
     m_toggle->setText(noQuotes(tile.label).c_str());
 
-    if(tile.is_default)
-    {
+    if (tile.is_default) {
         m_toggle->setShortcut(Qt::Key_Return);
-        m_toggle->setShortcut(Qt::Key_Enter);
     }
 
-    if(int(tile.width))
-    {
-        m_toggle->setMinimumWidth(int(tile.width * 10));
-    }
+    if (int(tile.width))  m_toggle->setMinimumWidth(int(tile.width * 10));
+    if (int(tile.height)) m_toggle->setMinimumHeight(int(tile.height * 10));
 
-    if(int(tile.height))
-    {
-        m_toggle->setMinimumHeight(int(tile.height * 10));
+    if (tile.fixed_width) {
+        m_toggle->setMaximumWidth(int(tile.width) ? int(tile.width * 10) : 80);
     }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_toggle->setMaximumWidth(int(tile.width * 10));
-        }
-        else
-        {
-            m_toggle->setMaximumWidth(80);
-        }
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_toggle->setMaximumHeight(int(tile.height * 10));
-        }
-        else
-        {
-            m_toggle->setMaximumHeight(32);
-        }
+    if (tile.fixed_height) {
+        m_toggle->setMaximumHeight(int(tile.height) ? int(tile.height * 10) : 32);
     }
 
     m_vlayout->addWidget(m_toggle);
     m_hlayout->addLayout(m_vlayout);
+    applyLayoutAlignment(m_hlayout, m_vlayout, tile.alignment);
 
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-        break;
-    }
+    if (!tile.is_enabled)  m_toggle->setEnabled(false);
+    if (!tile.is_tab_stop) m_toggle->setFocusPolicy(Qt::NoFocus);
+    if (noQuotes(tile.value) == "1") m_toggle->setChecked(true);
 
-    if(!tile.is_enabled)
-    {
-        m_toggle->setEnabled(false);
-    }
+    applyMnemonicToButton(m_toggle, tile);
 
-    if(!tile.is_tab_stop)
-    {
-        m_toggle->setFocusPolicy(Qt::NoFocus);
-    }
-
-    if(noQuotes(tile.value) == "1")
-    {
-        m_toggle->setChecked(true);
-    }
-
-    if(noQuotes(tile.mnemonic).size() == 1)
-    {
-        QString label = noQuotes(tile.label).c_str();
-
-        if(!label.contains("&") &&
-            label.contains(noQuotes(tile.mnemonic).c_str()))
-        {
-            label.replace(label.indexOf(noQuotes(tile.mnemonic).c_str()), 1, label.first(1) + "&");
-            m_toggle->setText(label);
-        }
-    }
-
-    QObject::connect(m_toggle, QOverload<int>::of(&QCheckBox::stateChanged), [&](int state) { stateChanged(state); });
+    QObject::connect(m_toggle, &QCheckBox::stateChanged, [this](int state) { stateChanged(state); });
 }
 
 void lclToggle::stateChanged(int state)
 {
-    Q_UNUSED(state)
-    qDebug() << "lclToggle::stateChanged key:" << noQuotes(this->value().key).c_str();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclToggle::stateChanged val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        if (state > 0)
-        {
-            replaceValue(action, "1");
-        }
-        else
-        {
-            replaceValue(action, "0");
-        }
-        replaceKey(action, noQuotes(this->value().key));
-        qDebug() << "lclToggle::stateChanged action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
+    std::string val = (state > 0) ? "1" : "0";
+    triggerDclAction(this->value(), "", &val);
 }
 
 lclImageButton::lclImageButton(const tile_t& tile)
@@ -2766,212 +1366,85 @@ lclImageButton::lclImageButton(const tile_t& tile)
     , m_vlayout(new QVBoxLayout)
     , m_hlayout(new QHBoxLayout)
 {
-    if(tile.is_default)
-    {
+    if (tile.is_default) {
         m_button->setShortcut(Qt::Key_Return);
-        m_button->setShortcut(Qt::Key_Enter);
     }
 
-    if(int(tile.width))
-    {
-        qDebug() << "[lclImageButton::lclImageButton] width" << int(tile.width);
-        m_button->setMinimumWidth(int(tile.width));
+    if (int(tile.width))  m_button->setMinimumWidth(int(tile.width));
+    if (int(tile.height)) m_button->setMinimumHeight(int(tile.height));
+
+    if (tile.fixed_width) {
+        m_button->setMaximumWidth(int(tile.width) ? int(tile.width) : 82);
     }
-
-    if(int(tile.height))
-    {
-        qDebug() << "[lclImageButton::lclImageButton] heigth" << int(tile.height);
-        m_button->setMinimumHeight(int(tile.height));
-    }
-
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            qDebug() << "[lclImageButton::lclImageButton] fixed_width" << int(tile.width);
-            m_button->setMaximumWidth(int(tile.width));
-        }
-        else
-        {
-            qDebug() << "[lclImageButton::lclImageButton] opt fixed_width" << int(tile.width);
-            m_button->setMaximumWidth(82);
-        }
-
-    }
-
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            qDebug() << "[lclImageButton::lclImageButton] fixed_height" << int(tile.height);
-            m_button->setMaximumHeight(int(tile.height));
-        }
-        else
-        {
-            qDebug() << "[lclImageButton::lclImageButton] opt fixed_height" << m_button->height();
-            m_button->setMaximumHeight(m_button->height());
-        }
+    if (tile.fixed_height) {
+        m_button->setMaximumHeight(int(tile.height) ? int(tile.height) : m_button->height());
     }
 
     m_vlayout->addWidget(m_button);
     m_hlayout->addLayout(m_vlayout);
+    applyLayoutAlignment(m_hlayout, m_vlayout, tile.alignment);
 
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_hlayout->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_hlayout->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_vlayout->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_vlayout->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case HORIZONTAL:
-        m_hlayout->setAlignment(Qt::AlignHCenter);
-        break;
-    case VERTICAL:
-        m_vlayout->setAlignment(Qt::AlignVCenter);
-        break;
-    default: {}
-    break;
-    }
+    if (!tile.is_enabled)  m_button->setEnabled(false);
+    if (!tile.is_tab_stop) m_button->setFocusPolicy(Qt::NoFocus);
 
-    if(!tile.is_enabled)
-    {
-        m_button->setEnabled(false);
-    }
-
-    m_button->setAutoFillBackground(true); // importent!
+    m_button->setAutoFillBackground(true);
     QPalette p = m_button->palette();
-    p.setColor(QPalette::Window, QColor(getDclQColor(tile.color)));
+    p.setColor(QPalette::Window, getDclQColor(tile.color));
     m_button->setPalette(p);
 
-    if(!tile.is_tab_stop)
-    {
-        m_button->setFocusPolicy(Qt::NoFocus);
-    }
-
-    /* FIXME aspect_ratio */
-
-    QObject::connect(m_button, QOverload<bool>::of(&QDclButton::clicked), [&](bool checked) { clicked(checked); });
+    QObject::connect(m_button, &QDclButton::clicked, [this](bool checked) { clicked(checked); });
 }
 
 void lclImageButton::clicked(bool checked)
 {
     Q_UNUSED(checked)
-    qDebug() << "lclImageButton::clicked key:" << noQuotes(this->value().key).c_str();
-    qDebug() << "lclImageButton::clicked width:" << m_button->width() << "height:" << m_button->height();
-
-    if (noQuotes(this->value().key) == "")
-    {
-        return;
-    }
-
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_" + noQuotes(this->value().key).c_str());
-    qDebug() << "lclImageButton::clicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0) {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        qDebug() << "lclImageButton::clicked action:" << action.c_str();
-
-        if (QString::fromStdString(noQuotes(this->value().key)) == "accept" ||
-            QString::fromStdString(noQuotes(this->value().label)).toUpper() == "OK")
-        {
-            dclEnv->set(std::to_string(this->value().dialog_Id) + "_dcl_result", lcl::integer(1));
-        }
-
-        replaceX(action, m_button->width());
-        replaceY(action, m_button->height());
-        replaceKey(action, noQuotes(this->value().key));
-        LispRun_SimpleString(action.c_str());
-    }
+    triggerDclAction(this->value(), "", nullptr, nullptr, m_button->width(), m_button->height());
 }
 
 lclImage::lclImage(const tile_t& tile)
     : lclGui(tile)
     , m_image(new QDclLabel)
 {
-    if(int(tile.width))
-    {
-        m_image->setMinimumWidth(int(tile.width));
+    if (int(tile.width))  m_image->setMinimumWidth(int(tile.width));
+    if (int(tile.height)) m_image->setMinimumHeight(int(tile.height));
+
+    if (tile.fixed_width) {
+        m_image->setMaximumWidth(int(tile.width) ? int(tile.width) : m_image->width());
+    }
+    if (tile.fixed_height) {
+        m_image->setMaximumHeight(int(tile.height) ? int(tile.height) : m_image->height());
     }
 
-    if(int(tile.height))
-    {
-        m_image->setMinimumHeight(int(tile.height));
+    switch (tile.alignment) {
+        case LEFT:     m_image->setAlignment(Qt::AlignLeft); break;
+        case RIGHT:    m_image->setAlignment(Qt::AlignRight); break;
+        case TOP:
+            m_image->setMinimumHeight(int(value().height * 1.5));
+            m_image->setAlignment(Qt::AlignTop);
+            break;
+        case BOTTOM:
+            m_image->setMinimumHeight(int(value().height * 1.5));
+            m_image->setAlignment(Qt::AlignBottom);
+            break;
+        case CENTERED: m_image->setAlignment(Qt::AlignCenter); break;
+        default: break;
     }
 
-    if (tile.fixed_width)
-    {
-        if(int(tile.width)) {
-            m_image->setMaximumWidth(int(tile.width));
-        }
-        else
-        {
-            m_image->setMaximumWidth(m_image->width());
-        }
-    }
+    if (!tile.is_enabled)  m_image->setEnabled(false);
+    if (!tile.is_tab_stop) m_image->setFocusPolicy(Qt::NoFocus);
 
-    if (tile.fixed_height)
-    {
-        if(int(tile.height))
-        {
-            m_image->setMaximumHeight(int(tile.height));
-        }
-        else
-        {
-            m_image->setMaximumHeight(m_image->height());
-        }
-    }
-
-    switch (tile.alignment)
-    {
-    case LEFT:
-        m_image->setAlignment(Qt::AlignLeft);
-        break;
-    case RIGHT:
-        m_image->setAlignment(Qt::AlignRight);
-        break;
-    case TOP:
-        m_image->setMinimumHeight(int(value().height * 1.5));
-        m_image->setAlignment(Qt::AlignTop);
-        break;
-    case BOTTOM:
-        m_image->setMinimumHeight(int(value().height * 1.5));
-        m_image->setAlignment(Qt::AlignBottom);
-        break;
-    case CENTERED:
-        m_image->setAlignment(Qt::AlignCenter);
-        break;
-    default: {}
-    break;
-    }
-
-    if(!tile.is_enabled)
-    {
-        m_image->setEnabled(false);
-    }
-
-    if(!tile.is_tab_stop)
-    {
-        m_image->setFocusPolicy(Qt::NoFocus);
-    }
-
-    m_image->setAutoFillBackground(true); // importent!
+    m_image->setAutoFillBackground(true);
     QPalette p = m_image->palette();
-    p.setColor(QPalette::Window, QColor(getDclQColor(tile.color)));
+    p.setColor(QPalette::Window, getDclQColor(tile.color));
     m_image->setPalette(p);
+}
 
-    /* FIXME aspect_ratio */
+static void setupStandardButton(QPushButton* btn, const QString& text, QStyle::StandardPixmap iconId, bool isDefault = false)
+{
+    btn->setText(text);
+    btn->setDefault(isDefault);
+    btn->setIcon(btn->style()->standardIcon(iconId));
+    btn->setFixedWidth(80);
 }
 
 lclOkCancel::lclOkCancel(const tile_t& tile)
@@ -2980,59 +1453,19 @@ lclOkCancel::lclOkCancel(const tile_t& tile)
     , m_btnCancel(new QPushButton)
     , m_layout(new QHBoxLayout)
 {
-    m_btnOk->setText(QObject::tr("&OK"));
-    m_btnCancel->setText(QObject::tr("&Cancel"));
-    m_btnOk->setDefault(true);
-
-    QStyle *style = m_btnOk->style();
-    m_btnOk->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogOkButton)));
-    m_btnCancel->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogCancelButton)));
-
-    m_btnCancel->setFixedWidth(80);
-    m_btnOk->setFixedWidth(80);
-    m_btnCancel->setFixedWidth(80);
+    setupStandardButton(m_btnOk, QObject::tr("&OK"), QStyle::SP_DialogOkButton, true);
+    setupStandardButton(m_btnCancel, QObject::tr("&Cancel"), QStyle::SP_DialogCancelButton);
 
     m_layout->addWidget(m_btnOk);
     m_layout->addWidget(m_btnCancel);
     m_layout->setAlignment(Qt::AlignLeft);
 
-    QObject::connect(m_btnOk, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { okClicked(checked); });
-    QObject::connect(m_btnCancel, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { cancelClicked(checked); });
+    QObject::connect(m_btnOk, &QPushButton::clicked, [this](bool c) { okClicked(c); });
+    QObject::connect(m_btnCancel, &QPushButton::clicked, [this](bool c) { cancelClicked(c); });
 }
 
-void lclOkCancel::okClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_accept");
-    qDebug() << "lclOkCancel::clicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "accept");
-        qDebug() << "lclOkCancel::okClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
-
-void lclOkCancel::cancelClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_cancel");
-    qDebug() << "lclOkCancel::cancelClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "cancel");
-        qDebug() << "lclOkCancel::okClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
+void lclOkCancel::okClicked(bool)     { triggerDclAction(this->value(), "accept"); }
+void lclOkCancel::cancelClicked(bool) { triggerDclAction(this->value(), "cancel"); }
 
 lclOkCancelHelp::lclOkCancelHelp(const tile_t& tile)
     : lclGui(tile)
@@ -3041,80 +1474,23 @@ lclOkCancelHelp::lclOkCancelHelp(const tile_t& tile)
     , m_btnHelp(new QPushButton)
     , m_layout(new QHBoxLayout)
 {
-    m_btnOk->setText(QObject::tr("&OK"));
-    m_btnCancel->setText(QObject::tr("&Cancel"));
-    m_btnHelp->setText(QObject::tr("&Help"));
-    m_btnOk->setDefault(tile.is_default);
-
-    QStyle *style = m_btnOk->style();
-    m_btnOk->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogOkButton)));
-    m_btnCancel->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogCancelButton)));
-    m_btnHelp->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogHelpButton)));
-
-    m_btnOk->setFixedWidth(80);
-    m_btnCancel->setFixedWidth(80);
-    m_btnHelp->setFixedWidth(80);
+    setupStandardButton(m_btnOk, QObject::tr("&OK"), QStyle::SP_DialogOkButton, tile.is_default);
+    setupStandardButton(m_btnCancel, QObject::tr("&Cancel"), QStyle::SP_DialogCancelButton);
+    setupStandardButton(m_btnHelp, QObject::tr("&Help"), QStyle::SP_DialogHelpButton);
 
     m_layout->addWidget(m_btnOk);
     m_layout->addWidget(m_btnCancel);
     m_layout->addWidget(m_btnHelp);
     m_layout->setAlignment(Qt::AlignLeft);
 
-    QObject::connect(m_btnOk, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { okClicked(checked); });
-    QObject::connect(m_btnCancel, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { cancelClicked(checked); });
-    QObject::connect(m_btnHelp, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { helpClicked(checked); });
+    QObject::connect(m_btnOk, &QPushButton::clicked, [this](bool c) { okClicked(c); });
+    QObject::connect(m_btnCancel, &QPushButton::clicked, [this](bool c) { cancelClicked(c); });
+    QObject::connect(m_btnHelp, &QPushButton::clicked, [this](bool c) { helpClicked(c); });
 }
 
-void lclOkCancelHelp::okClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_accept");
-    qDebug() << "lclOkCancelHelp::okClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "accept");
-        qDebug() << "lclOkCancel::okClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
-
-void lclOkCancelHelp::cancelClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_cancel");
-    qDebug() << "lclOkCancelHelp::cancelClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "cancel");
-        qDebug() << "lclOkCancel::cancelClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
-
-void lclOkCancelHelp::helpClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_help");
-    qDebug() << "lclOkCancelHelp::helpClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "help");
-        qDebug() << "lclOkCancel::helpClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
+void lclOkCancelHelp::okClicked(bool)     { triggerDclAction(this->value(), "accept"); }
+void lclOkCancelHelp::cancelClicked(bool) { triggerDclAction(this->value(), "cancel"); }
+void lclOkCancelHelp::helpClicked(bool)   { triggerDclAction(this->value(), "help"); }
 
 lclOkCancelHelpInfo::lclOkCancelHelpInfo(const tile_t& tile)
     : lclGui(tile)
@@ -3124,22 +1500,10 @@ lclOkCancelHelpInfo::lclOkCancelHelpInfo(const tile_t& tile)
     , m_btnInfo(new QPushButton)
     , m_layout(new QHBoxLayout)
 {
-    m_btnOk->setText(QObject::tr("&OK"));
-    m_btnCancel->setText(QObject::tr("&Cancel"));
-    m_btnHelp->setText(QObject::tr("&Help"));
-    m_btnInfo->setText(QObject::tr("&Info"));
-    m_btnOk->setDefault(tile.is_default);
-
-    QStyle *style = m_btnOk->style();
-    m_btnOk->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogOkButton)));
-    m_btnCancel->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogCancelButton)));
-    m_btnHelp->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogHelpButton)));
-    m_btnInfo->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_FileDialogInfoView)));
-
-    m_btnOk->setFixedWidth(80);
-    m_btnCancel->setFixedWidth(80);
-    m_btnHelp->setFixedWidth(80);
-    m_btnInfo->setFixedWidth(80);
+    setupStandardButton(m_btnOk, QObject::tr("&OK"), QStyle::SP_DialogOkButton, tile.is_default);
+    setupStandardButton(m_btnCancel, QObject::tr("&Cancel"), QStyle::SP_DialogCancelButton);
+    setupStandardButton(m_btnHelp, QObject::tr("&Help"), QStyle::SP_DialogHelpButton);
+    setupStandardButton(m_btnInfo, QObject::tr("&Info"), QStyle::SP_FileDialogInfoView);
 
     m_layout->addWidget(m_btnOk);
     m_layout->addWidget(m_btnCancel);
@@ -3147,79 +1511,16 @@ lclOkCancelHelpInfo::lclOkCancelHelpInfo(const tile_t& tile)
     m_layout->addWidget(m_btnInfo);
     m_layout->setAlignment(Qt::AlignLeft);
 
-    QObject::connect(m_btnOk, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { okClicked(checked); });
-    QObject::connect(m_btnCancel, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { cancelClicked(checked); });
-    QObject::connect(m_btnHelp, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { helpClicked(checked); });
-    QObject::connect(m_btnInfo, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { infoClicked(checked); });
+    QObject::connect(m_btnOk, &QPushButton::clicked, [this](bool c) { okClicked(c); });
+    QObject::connect(m_btnCancel, &QPushButton::clicked, [this](bool c) { cancelClicked(c); });
+    QObject::connect(m_btnHelp, &QPushButton::clicked, [this](bool c) { helpClicked(c); });
+    QObject::connect(m_btnInfo, &QPushButton::clicked, [this](bool c) { infoClicked(c); });
 }
 
-void lclOkCancelHelpInfo::okClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_accept");
-    qDebug() << "lclOkCancelHelpInfo::okClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "accept");
-        qDebug() << "lclOkCancel::okClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
-
-void lclOkCancelHelpInfo::cancelClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_cancel");
-    qDebug() << "lclOkCancelHelpInfo::cancelClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "cancel");
-        qDebug() << "lclOkCancel::cancelClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
-
-void lclOkCancelHelpInfo::helpClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_help");
-    qDebug() << "lclOkCancelHelpInfo::helpClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "help");
-        qDebug() << "lclOkCancel::helpClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
-
-void lclOkCancelHelpInfo::infoClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_info");
-    qDebug() << "lclOkCancelHelpInfo::infoClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "info");
-        qDebug() << "lclOkCancel::helpClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
+void lclOkCancelHelpInfo::okClicked(bool)     { triggerDclAction(this->value(), "accept"); }
+void lclOkCancelHelpInfo::cancelClicked(bool) { triggerDclAction(this->value(), "cancel"); }
+void lclOkCancelHelpInfo::helpClicked(bool)   { triggerDclAction(this->value(), "help"); }
+void lclOkCancelHelpInfo::infoClicked(bool)   { triggerDclAction(this->value(), "info"); }
 
 lclOkCancelHelpErrtile::lclOkCancelHelpErrtile(const tile_t& tile)
     : lclGui(tile)
@@ -3230,19 +1531,9 @@ lclOkCancelHelpErrtile::lclOkCancelHelpErrtile(const tile_t& tile)
     , m_hlayout(new QHBoxLayout)
     , m_layout(new QVBoxLayout)
 {
-    m_btnOk->setText(QObject::tr("&OK"));
-    m_btnCancel->setText(QObject::tr("&Cancel"));
-    m_btnHelp->setText(QObject::tr("&Help"));
-    m_btnOk->setDefault(tile.is_default);
-
-    QStyle *style = m_btnOk->style();
-    m_btnOk->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogOkButton)));
-    m_btnCancel->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogCancelButton)));
-    m_btnHelp->setIcon(style->standardIcon(QStyle::StandardPixmap(QStyle::SP_DialogHelpButton)));
-
-    m_btnOk->setFixedWidth(80);
-    m_btnCancel->setFixedWidth(80);
-    m_btnHelp->setFixedWidth(80);
+    setupStandardButton(m_btnOk, QObject::tr("&OK"), QStyle::SP_DialogOkButton, tile.is_default);
+    setupStandardButton(m_btnCancel, QObject::tr("&Cancel"), QStyle::SP_DialogCancelButton);
+    setupStandardButton(m_btnHelp, QObject::tr("&Help"), QStyle::SP_DialogHelpButton);
 
     m_hlayout->addWidget(m_btnOk);
     m_hlayout->addWidget(m_btnCancel);
@@ -3252,450 +1543,163 @@ lclOkCancelHelpErrtile::lclOkCancelHelpErrtile(const tile_t& tile)
     m_layout->addWidget(m_errTile);
     m_layout->setAlignment(Qt::AlignLeft);
 
-    QObject::connect(m_btnOk, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { okClicked(checked); });
-    QObject::connect(m_btnCancel, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { cancelClicked(checked); });
-    QObject::connect(m_btnHelp, QOverload<bool>::of(&QPushButton::clicked), [&](bool checked) { helpClicked(checked); });
+    QObject::connect(m_btnOk, &QPushButton::clicked, [this](bool c) { okClicked(c); });
+    QObject::connect(m_btnCancel, &QPushButton::clicked, [this](bool c) { cancelClicked(c); });
+    QObject::connect(m_btnHelp, &QPushButton::clicked, [this](bool c) { helpClicked(c); });
 }
 
-void lclOkCancelHelpErrtile::okClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_accept");
-    qDebug() << "lclOkCancelHelpErrtile::okClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "accept");
-        qDebug() << "lclOkCancel::okClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
+void lclOkCancelHelpErrtile::okClicked(bool)     { triggerDclAction(this->value(), "accept"); }
+void lclOkCancelHelpErrtile::cancelClicked(bool) { triggerDclAction(this->value(), "cancel"); }
+void lclOkCancelHelpErrtile::helpClicked(bool)   { triggerDclAction(this->value(), "help"); }
 
-void lclOkCancelHelpErrtile::cancelClicked(bool checked)
+// --- Gemeinsame Zeichenlogik für QDclLabel und QDclButton ---
+static void paintDclVectors(QPainter& painter, const dclVectors& pixs)
 {
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_cancel");
-    qDebug() << "lclOkCancelHelpErrtile::cancelClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "cancel");
-        qDebug() << "lclOkCancel::cancelClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
-    }
-}
+    for (const auto& l : pixs) {
+        if (l.action == DCL_LINE) {
+            painter.setPen(QPen(getDclQColor(static_cast<color_t>(l.color))));
+            painter.drawLine(l.x1, l.y1, l.x2, l.y2);
+        }
+        else if (l.action == DCL_RECT) {
+            painter.fillRect(l.x1, l.y1, l.x2, l.y2, QBrush(getDclQColor(static_cast<color_t>(l.color)), Qt::SolidPattern));
+        }
+        else if (l.action == DCL_TXT) {
+            QRect boundingRect;
+            QFont font = painter.font();
+            font.setPixelSize(l.y2);
+            painter.setFont(font);
+            painter.setPen(QPen(getDclQColor(static_cast<color_t>(l.color))));
+            painter.drawText(l.x1, l.y1, l.x2, l.y2, (Qt::AlignLeft | Qt::AlignTop), l.str, &boundingRect);
+        }
+        else if (l.action == DCL_PIX) {
+            if (QFile::exists(l.str)) {
+                painter.drawImage(QRect(l.x1, l.y1, l.x2, l.y2), QImage(l.str));
+            } else {
+                qDebug() << "[paintDclVectors] image file not found:" << l.str;
+            }
+        }
+        else if (l.action == DCL_SLD) {
+            QString file = l.str;
+            if (file.contains("(") && file.contains(")")) {
+                QStringList name = file.split("(");
+                if (name.size() == 2) {
+                    QFileInfo slideFileInfo(name.at(0));
+                    if (slideFileInfo.suffix().toLower() != "slb") {
+                        file = name.at(0) + ".slb(" + name.at(1);
+                    }
+                }
+            } else {
+                QFileInfo slideFileInfo(file);
+                if (slideFileInfo.suffix().toLower() != "sld") {
+                    file += ".sld";
+                }
+            }
 
-void lclOkCancelHelpErrtile::helpClicked(bool checked)
-{
-    Q_UNUSED(checked)
-    lclValuePtr val = dclEnv->get(std::to_string(this->value().dialog_Id) + "_help");
-    qDebug() << "lclOkCancelHelpErrtile::helpClicked val:" << val->print(true).c_str();
-    if (val->print(true).compare("nil") != 0)
-    {
-        const lclString *str = VALUE_CAST(lclString, val);
-        String action = "(do";
-        action += str->value();
-        action += ")";
-        replaceKey(action, "help");
-        qDebug() << "lclOkCancel::helpClicked action:" << action.c_str();
-        LispRun_SimpleString(action.c_str());
+            const QStringList path = file.split("(");
+            if (!path.isEmpty() && QFile::exists(path.at(0))) {
+                auto bgc = QColor(LC_GET_STR("background", RS_Settings::BACKGROUND));
+                bool darkBackground = ((bgc.red() * 299 + bgc.green() * 587 + bgc.blue() * 114) / 1000 < 125);
+
+                slide_draw_qpainter(&painter, l.x1, l.y1, l.x2, l.y2 * l.color / 1000,
+                                    darkBackground, qUtf8Printable(file));
+            } else {
+                qDebug() << "[paintDclVectors] slide file not found:" << file;
+            }
+        }
     }
 }
 
 QDclLabel::QDclLabel(QWidget *parent)
-    : QLabel(parent)
-    , m_pixs(new dclVectors(0))
-{
-
-}
+    : QLabel(parent), m_pixs(new dclVectors) {}
 
 void QDclLabel::paintEvent(QPaintEvent *event)
 {
-    QPainter *painter = new QPainter(this);
-
-    for (auto & l : *m_pixs)
-    {
-        if (l.action == DCL_LINE)
-        {
-            color_t color = static_cast<color_t>(l.color);
-            painter->setPen(QPen(getDclQColor(color)));
-            painter->drawLine(l.x1, l.y1, l.x2, l.y2);
-        }
-
-        if (l.action == DCL_RECT)
-        {
-            color_t color = static_cast<color_t>(l.color);
-            painter->fillRect(l.x1, l.y1, l.x2, l.y2, QBrush(getDclQColor(color), Qt::SolidPattern));
-        }
-
-        if (l.action == DCL_TXT)
-        {
-            QRect boundingRect;
-            QFont font = painter->font();
-            font.setPixelSize(l.y2);
-            painter->setFont(font);
-            const color_t color = static_cast<color_t>(l.color);
-            painter->setPen(QPen(getDclQColor(color)));
-            painter->drawText(l.x1, l.y1, l.x2, l.y2, (Qt::AlignLeft | Qt::AlignTop), l.str, &boundingRect);
-        }
-
-        if (l.action == DCL_PIX)
-        {
-            if (QFile::exists(l.str))
-            {
-                const QRect target(l.x1, l.y1, l.x2, l.y2);
-                painter->drawImage(target, QImage(l.str));
-            }
-            else
-            {
-                qDebug() << "[QDclLabel::paintEvent] file not found:" << l.str;
-            }
-        }
-
-        if (l.action == DCL_SLD)
-        {
-            QString file = l.str;
-
-            if (file.contains("(") && file.contains(")"))
-            {
-                QStringList name = file.split("(");
-                if (name.size() == 2)
-                {
-                    QFileInfo slideFileInfo(name.at(0));
-                    if (slideFileInfo.suffix().toLower() != "slb" ||
-                        slideFileInfo.suffix().toUpper() != "SLB")
-                    {
-                        file = name.at(0) + ".slb(" + name.at(1);
-                    }
-                }
-            }
-            else
-            {
-                QFileInfo slideFileInfo(file);
-                if (slideFileInfo.suffix().toLower() != "sld" ||
-                    slideFileInfo.suffix().toUpper() != "SLD")
-                {
-                    file += ".sld";
-                }
-            }
-
-            const QStringList &path = file.split("(");
-
-            if (path.size() && QFile::exists(path.at(0)))
-            {
-                bool darkBackground = true;
-                auto bgc = QColor(LC_GET_STR("background", RS_Settings::BACKGROUND));
-                if((bgc.red() * 299 + bgc.green() * 587 + bgc.blue() * 114) / 1000 >= 125)
-                {
-                    darkBackground = false;
-                }
-
-                slide_draw_qpainter(painter,
-                                    l.x1,
-                                    l.y1,
-                                    l.x2,
-                                    l.y2*l.color/1000,
-                                    darkBackground,
-                                    qUtf8Printable(file));
-            }
-            else
-            {
-                qDebug() << "[QDclLabel::paintEvent] file not found:" << l.str;
-            }
-        }
-    }
-
-    delete painter;
-
+    QPainter painter(this);
+    paintDclVectors(painter, *m_pixs);
     QLabel::paintEvent(event);
 }
 
-void QDclLabel::addLine(int x1,int y1,int x2,int y2, int color)
-{
-    dclVector v = { x1, y1, x2, y2, color, "", DCL_LINE };
-    m_pixs->push_back(v);
-}
-
-void QDclLabel::addRect(int x1,int y1,int width, int height, int color)
-{
-    dclVector v = { x1, y1, width, height, color, "", DCL_RECT };
-    m_pixs->push_back(v);
-}
-
-void QDclLabel::addText(int x1,int y1,int width, int height, const QString &text, int color)
-{
-    dclVector v = { x1, y1, width, height, color, text, DCL_TXT };
-    m_pixs->push_back(v);
-}
-
-void QDclLabel::addPicture(int x1,int y1,int width, int height, double aspect_ratio, const QString &name)
-{
-    int ar = int(aspect_ratio * 1000);
-    dclVector v = { x1, y1, width, height, ar, name, DCL_PIX };
-    m_pixs->push_back(v);
-}
-
-void QDclLabel::addSlide(int x1,int y1,int width, int height, double aspect_ratio, const QString &name)
-{
-    int ar = int(aspect_ratio * 1000);
-    dclVector v = { x1, y1, width, height, ar, name, DCL_SLD };
-    m_pixs->push_back(v);
-}
+void QDclLabel::addLine(int x1, int y1, int x2, int y2, int color) { m_pixs->push_back({ x1, y1, x2, y2, color, "", DCL_LINE }); }
+void QDclLabel::addRect(int x1, int y1, int w, int h, int color)   { m_pixs->push_back({ x1, y1, w, h, color, "", DCL_RECT }); }
+void QDclLabel::addText(int x1, int y1, int w, int h, const QString &text, int color) { m_pixs->push_back({ x1, y1, w, h, color, text, DCL_TXT }); }
+void QDclLabel::addPicture(int x1, int y1, int w, int h, double ar, const QString &name) { m_pixs->push_back({ x1, y1, w, h, int(ar * 1000), name, DCL_PIX }); }
+void QDclLabel::addSlide(int x1, int y1, int w, int h, double ar, const QString &name)   { m_pixs->push_back({ x1, y1, w, h, int(ar * 1000), name, DCL_SLD }); }
 
 QDclButton::QDclButton(QWidget *parent)
-    : QAbstractButton(parent)
-    , m_pixs(new dclVectors(0))
-{
-}
+    : QAbstractButton(parent), m_pixs(new dclVectors) {}
 
 void QDclButton::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
+    QPainter painter(this);
+    paintDclVectors(painter, *m_pixs);
+}
 
-    QPainter *painter = new QPainter(this);
+void QDclButton::addLine(int x1, int y1, int x2, int y2, int color) { m_pixs->push_back({ x1, y1, x2, y2, color, "", DCL_LINE }); }
+void QDclButton::addRect(int x1, int y1, int w, int h, int color)   { m_pixs->push_back({ x1, y1, w, h, color, "", DCL_RECT }); }
+void QDclButton::addText(int x1, int y1, int w, int h, const QString &text, int color) { m_pixs->push_back({ x1, y1, w, h, color, text, DCL_TXT }); }
+void QDclButton::addPicture(int x1, int y1, int w, int h, double ar, const QString &name) { m_pixs->push_back({ x1, y1, w, h, int(ar * 100), name, DCL_PIX }); }
+void QDclButton::addSlide(int x1, int y1, int w, int h, double ar, const QString &name)   { m_pixs->push_back({ x1, y1, w, h, int(ar * 100), name, DCL_SLD }); }
 
-    for (auto & l : *m_pixs)
-    {
-        if (l.action == DCL_LINE)
-        {
-            color_t color = static_cast<color_t>(l.color);
-            painter->setPen(QPen(getDclQColor(color)));
-            painter->drawLine(l.x1, l.y1, l.x2, l.y2);
-        }
-
-        if (l.action == DCL_RECT)
-        {
-            color_t color = static_cast<color_t>(l.color);
-            painter->fillRect(l.x1, l.y1, l.x2, l.y2, QBrush(getDclQColor(color), Qt::SolidPattern));
-        }
-
-        if (l.action == DCL_TXT)
-        {
-            QRect boundingRect;
-            QFont font = painter->font();
-            font.setPixelSize(l.y2);
-            painter->setFont(font);
-            const color_t color = static_cast<color_t>(l.color);
-            painter->setPen(QPen(getDclQColor(color)));
-            painter->drawText(l.x1, l.y1, l.x2, l.y2, (Qt::AlignLeft | Qt::AlignTop), l.str, &boundingRect);
-        }
-
-        if (l.action == DCL_PIX)
-        {
-            if (QFile::exists(l.str))
-            {
-                const QRect target(l.x1, l.y1, l.x2, l.y2);
-                painter->drawImage(target, QImage(l.str));
-            }
-            else
-            {
-                qDebug() << "[QDclLabel::paintEvent] file not found:" << l.str;
-            }
-        }
-
-        if (l.action == DCL_SLD)
-        {
-            QString file = l.str;
-
-            if (file.contains("(") && file.contains(")"))
-            {
-                QStringList name = file.split("(");
-                if (name.size() == 2)
-                {
-                    QFileInfo slideFileInfo(name.at(0));
-                    if (slideFileInfo.suffix().toLower() != "slb" ||
-                        slideFileInfo.suffix().toUpper() != "SLB")
-                    {
-                        file = name.at(0) + ".slb(" + name.at(1);
-                    }
-                }
-            }
-            else
-            {
-                QFileInfo slideFileInfo(file);
-                if (slideFileInfo.suffix().toLower() != "sld" ||
-                    slideFileInfo.suffix().toUpper() != "SLD")
-                {
-                    file += ".sld";
-                }
-            }
-
-            const QStringList &path = file.split("(");
-
-            if (path.size() && QFile::exists(path.at(0)))
-            {
-                bool darkBackground = true;
-                auto bgc = QColor(LC_GET_STR("background", RS_Settings::BACKGROUND));
-                if((bgc.red() * 299 + bgc.green() * 587 + bgc.blue() * 114) / 1000 >= 125)
-                {
-                    darkBackground = false;
-                }
-
-                slide_draw_qpainter(painter,
-                                    l.x1,
-                                    l.y1,
-                                    l.x2,
-                                    l.y2*l.color/1000,
-                                    darkBackground,
-                                    qUtf8Printable(file));
-            }
-            else
-            {
-                qDebug() << "[QDclLabel::paintEvent] file not found:" << file;
-            }
-        }
+static inline void replaceAll(std::string& str, const std::string& from, const std::string& to)
+{
+    size_t pos = 0;
+    while ((pos = str.find(from, pos)) != std::string::npos) {
+        str.replace(pos, from.length(), to);
+        pos += to.length();
     }
-
-    delete painter;
-}
-
-void QDclButton::addLine(int x1,int y1,int x2,int y2, int color)
-{
-    dclVector v = { x1, y1, x2, y2, color, "", DCL_LINE };
-    m_pixs->push_back(v);
-}
-
-void QDclButton::addRect(int x1,int y1,int width, int height, int color)
-{
-    dclVector v = { x1, y1, width, height, color, "", DCL_RECT };
-    m_pixs->push_back(v);
-}
-
-void QDclButton::addText(int x1,int y1,int width, int height, const QString &text, int color)
-{
-    dclVector v = { x1, y1, width, height, color, text, DCL_TXT };
-    m_pixs->push_back(v);
-}
-
-void QDclButton::addPicture(int x1,int y1,int width, int height, double aspect_ratio, const QString &name)
-{
-    int ar = int(aspect_ratio * 100);
-    dclVector v = { x1, y1, width, height, ar, name, DCL_PIX };
-    m_pixs->push_back(v);
-}
-
-void QDclButton::addSlide(int x1,int y1,int width, int height, double aspect_ratio, const QString &name)
-{
-    int ar = int(aspect_ratio * 100);
-    dclVector v = { x1, y1, width, height, ar, name, DCL_SLD };
-    m_pixs->push_back(v);
 }
 
 static inline void replaceValue(std::string &com, const std::string& value)
 {
-    std::size_t pyCom = com.find("(py-");
-
-    while(com.find("$value") != std::string::npos) {
-        if (pyCom != std::string::npos)
-        {
-            com.replace(com.find("$value"), 6, "\'" + value + "\'");
-        }
-        else
-        {
-            com.replace(com.find("$value"), 6, "\"" + value + "\"");
-        }
-    }
+    bool isPy = (com.find("(py-") != std::string::npos);
+    replaceAll(com, "$value", isPy ? ("'" + value + "'") : ("\"" + value + "\""));
 }
 
 static inline void replaceReason(std::string &com, const std::string& reason)
 {
-    while(com.find("$reason") != std::string::npos) {
-        com.replace(com.find("$reason"), 7, reason);
-    }
+    replaceAll(com, "$reason", reason);
 }
 
 static inline void replaceKey(std::string &com, const std::string& key)
 {
-    std::size_t pyCom = com.find("(py-");
-
-    while(com.find("$key") != std::string::npos) {
-        if (pyCom != std::string::npos)
-        {
-            com.replace(com.find("$key"), 4, "\'" + key + "\'");
-        }
-        else
-        {
-            com.replace(com.find("$key"), 4, "\"" + key + "\"");
-        }
-    }
+    bool isPy = (com.find("(py-") != std::string::npos);
+    replaceAll(com, "$key", isPy ? ("'" + key + "'") : ("\"" + key + "\""));
 }
 
-static inline void replaceX(std::string &com, int x)
-{
-    while(com.find("$x") != std::string::npos) {
-        com.replace(com.find("$x"),2, std::to_string(x));
-    }
-}
-
-static inline void replaceY(std::string &com, int y)
-{
-    while(com.find("$y") != std::string::npos) {
-        com.replace(com.find("$y"),2, std::to_string(y));
-    }
-}
+static inline void replaceX(std::string &com, int x) { replaceAll(com, "$x", std::to_string(x)); }
+static inline void replaceY(std::string &com, int y) { replaceAll(com, "$y", std::to_string(y)); }
 
 QColor getDclQColor(int c)
 {
-    QColor color = Qt::black;
-    if ((c < 257) && (c > -1))
-    {
+    if (c >= 0 && c < 257) {
         return RS_DXFColor::toQColor(c);
     }
-
-    if ((c < 0) && (c > -1002))
-    {
-        if (c == -1000)
-        {
-            return QApplication::palette().color(QPalette::WindowText);
-        }
-        if (c == -1001)
-        {
-            return QApplication::palette().color(QPalette::Window);
-        }
-        if (c == -1002)
-        {
-            return QApplication::palette().color(QPalette::Base);
-        }
-    }
-
-    return color;
+    if (c == -1000) return QApplication::palette().color(QPalette::WindowText);
+    if (c == -1001) return QApplication::palette().color(QPalette::Window);
+    if (c == -1002) return QApplication::palette().color(QPalette::Base);
+    return Qt::black;
 }
 
 static int getIcon(const char* label)
 {
-    int id = -1;
-    QString str = label;
-
-    str = str.toLower();
-    str = str.replace("&","");
-    str = str.replace(" ","");
-
-    qDebug() << "[getIcon] str:" << str;
-
+    QString str = QString(label).toLower().remove('&').remove(' ');
     for (int i = 0; i < MAX_DCL_ICONS; i++) {
         if (str == dclIcon[i].name) {
             return dclIcon[i].id;
         }
     }
-    qDebug() << "[getIcon] id:" << id;
-    return id;
+    return -1;
 }
 
 attribute_id_t getDclAttributeId(const String& str)
 {
-    attribute_id_t id = NOATTR;
-    for (int i =0; i < MAX_DCL_ATTR; i++) {
+    for (int i = 0; i < MAX_DCL_ATTR; i++) {
         if (str == dclAttribute[i].name) {
             return dclAttribute[i].id;
         }
     }
-    return id;
+    return NOATTR;
 }
 
 #endif // DEVELOPER

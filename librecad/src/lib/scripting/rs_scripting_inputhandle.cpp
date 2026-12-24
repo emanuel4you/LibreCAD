@@ -23,14 +23,24 @@
 #ifdef DEVELOPER
 
 #include "rs_scripting_inputhandle.h"
+
+#include <QCoreApplication>
 #include <QEventLoop>
 
 RS_Scripting_InputHandle::RS_Scripting_InputHandle(const QString &prompt, QLineEdit *parent)
     : m_edit(parent)
 {
     m_size = prompt.size();
+    if (!m_edit) {
+        return;
+    }
+
     QEventLoop loop;
-    connect(m_edit, SIGNAL(returnPressed()), &loop, SLOT(quit()));
+    connect(m_edit, &QLineEdit::returnPressed, &loop, &QEventLoop::quit);
+    connect(m_edit, &QObject::destroyed, &loop, &QEventLoop::quit);
+    if (QCoreApplication::instance()) {
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &loop, &QEventLoop::quit);
+    }
     loop.exec();
 }
 

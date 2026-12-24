@@ -29,6 +29,9 @@
 
 #include "rs_graphicview.h"
 #include "rs_scriptingapi.h"
+#include "rs_image.h"
+#include "lc_linetypenames.h"
+
 #include "rs_scripting_inputhandle.h"
 #include "rs_entity.h"
 #include "rs_insert.h"
@@ -658,11 +661,15 @@ bool RS_ScriptingApi::getDist(CommandEdit *cmdline, const char *msg, const RS_Ve
 
 bool RS_ScriptingApi::getAngle(CommandEdit *cmdline, const char *msg, const RS_Vector &basePoint, double &rad)
 {
-    getOrient(cmdline, msg, basePoint, rad);
-    rad = rad + RS_SCRIPTINGAPI->getGraphic()->getVariableDouble("$ANGBASE", 0.0);
-
-    return false;
+    if (!getOrient(cmdline, msg, basePoint, rad)) {
+        return false;
+    }
+    if (RS_Graphic* g = getGraphic()) {
+        rad += g->getVariableDouble("$ANGBASE", 0.0);
+    }
+    return true;
 }
+
 
 bool RS_ScriptingApi::getOrient(CommandEdit *cmdline, const char *msg, const RS_Vector &basePoint, double &rad)
 {
@@ -1025,56 +1032,48 @@ bool RS_ScriptingApi::trueColorDialog(int &tres, int &res, int tcolor, int color
 
 bool RS_ScriptingApi::getSelection(unsigned int &id)
 {
-    bool status = false;
-    std::vector<unsigned int> ssget;
-
-    if (getGraphicView() == NULL || getGraphic() == NULL){
-        qDebug() << "graphicView == NULL";
+    if (getGraphicView() == nullptr || getGraphic() == nullptr) {
         return false;
     }
 
+    std::vector<unsigned int> ssget;
+    bool status = false;
     auto ctx = QC_ApplicationWindow::getAppWindow()->getActionContext();
-
     auto actionSelect = std::make_shared<QC_ActionSelectSet>(ctx);
-    if (actionSelect)
-    {
+
+    if (actionSelect) {
         ctx->getGraphicView()->killAllActions();
         ctx->getGraphicView()->setCurrentAction(actionSelect);
 
         QEventLoop ev;
-        while (!actionSelect->isCompleted())
-        {
-            ev.processEvents ();
-            if (!ctx->getGraphicView()->hasAction())
+        while (!actionSelect->isCompleted()) {
+            ev.processEvents();
+            if (!ctx->getGraphicView()->hasAction()) {
                 break;
+            }
         }
+
+        if (actionSelect->isCompleted() && !actionSelect->wasCanceled()) {
+            actionSelect->getSelected(ssget);
+            status = true;
+        }
+        ctx->getGraphicView()->killAllActions();
     }
 
-    if (actionSelect->isCompleted() && !actionSelect->wasCanceled())
-    {
-        actionSelect->getSelected(ssget);
-        status = true;
-    }
-
-    ctx->getGraphicView()->killAllActions();
-
-    int length = ssget.size();
-    if (length == 0)
-    {
+    if (!status || ssget.empty()) {
         return false;
     }
 
-    lclValueVec* items = new lclValueVec(length);
-    for (int i = 0; i < length; i++) {
-        (*items)[i] = lcl::integer(ssget.at(i));
+    lclValueVec* items = new lclValueVec(ssget.size());
+    for (size_t i = 0; i < ssget.size(); i++) {
+        (*items)[i] = lcl::integer(ssget[i]);
     }
 
     id = getNewSelectionId();
-    shadowEnv->set(getSelectionName(getNewSelectionId()), lcl::list(items));
-
-    qDebug() << "[RS_ScriptingApi::getSelected] status:" << status;
-    return status;
+    shadowEnv->set(getSelectionName(id), lcl::list(items));
+    return true;
 }
+
 
 bool RS_ScriptingApi::getSingleSelection(std::vector<unsigned int> &selection_set)
 {
@@ -1126,71 +1125,46 @@ bool RS_ScriptingApi::getSingleSelection(std::vector<unsigned int> &selection_se
 
 bool RS_ScriptingApi::filterByData(RS_Entity *entity, const RS_ScriptingApiData &apiData)
 {
-    bool hasData = false;
+    bool matchedAny = false;
 
-    if(!apiData.etype.isEmpty())
-    {
-        hasData = false;
-        if(entity->rtti() == getEntityIdbyName(apiData.etype))
-        {
-            hasData = true;
-        }
+    if (!apiData.etype.isEmpty()) {
+        if (entity->rtti() != getEntityIdbyName(apiData.etype)) return false;
+        matchedAny = true;
     }
 
-    if(!apiData.layer.isEmpty())
-    {
-        hasData = false;
-        if(entity->getLayer()->getName() == apiData.layer)
-        {
-            hasData = true;
-        }
+    if (!apiData.layer.isEmpty()) {
+        if (!entity->getLayer() || entity->getLayer()->getName() != apiData.layer) return false;
+        matchedAny = true;
     }
 
-    if(!apiData.gc_lineWidth.empty())
-    {
-        hasData = false;
-        if(entity->getPen(false).getWidth() == apiData.pen.getWidth())
-        {
-            hasData = true;
-        }
+    if (!apiData.gc_lineWidth.empty()) {
+        if (entity->getPen(false).getWidth() != apiData.pen.getWidth()) return false;
+        matchedAny = true;
     }
 
-    if(!apiData.linetype.isEmpty())
-    {
-        hasData = false;
-        if(entity->getPen(false).getLineType() == apiData.pen.getLineType())
-        {
-            hasData = true;
-        }
+    if (!apiData.linetype.isEmpty()) {
+        if (entity->getPen(false).getLineType() != apiData.pen.getLineType()) return false;
+        matchedAny = true;
     }
 
-    if(!apiData.gc_62.empty())
-    {
-        hasData = false;
-        const RS_Color color = entity->getPen(false).getColor();
-        int exact_rgb;
-
-        if(LC_ColorNumbers::colorToNumber(color, &exact_rgb) == apiData.gc_62.front())
-        {
-            hasData = true;
+    if (!apiData.gc_62.empty()) {
+        int exact_rgb = -1;
+        if (LC_ColorNumbers::colorToNumber(entity->getPen(false).getColor(), &exact_rgb) != apiData.gc_62.front()) {
+            return false;
         }
+        matchedAny = true;
     }
 
-    if(!apiData.gc_402.empty())
-    {
-        hasData = false;
-        const RS_Color color = entity->getPen(false).getColor();
-        int exact_rgb;
-        LC_ColorNumbers::colorToNumber(color, &exact_rgb);
-
-        if(exact_rgb == apiData.gc_402.front())
-        {
-            hasData = true;
-        }
+    if (!apiData.gc_402.empty()) {
+        int exact_rgb = -1;
+        LC_ColorNumbers::colorToNumber(entity->getPen(false).getColor(), &exact_rgb);
+        if (exact_rgb != apiData.gc_402.front()) return false;
+        matchedAny = true;
     }
 
-    return hasData;
+    return matchedAny;
 }
+
 
 bool RS_ScriptingApi::getSelectionByData(const RS_ScriptingApiData &apiData, std::vector<unsigned int> &selection_set)
 {
@@ -1527,46 +1501,34 @@ bool RS_ScriptingApi::ssadd(unsigned int id, unsigned int ss, unsigned int &news
 bool RS_ScriptingApi::ssdel(unsigned int id, unsigned int ss)
 {
     bool found = false;
-
     lclValuePtr value = shadowEnv->get(getSelectionName(ss));
-    if (value)
-    {
+    if (value) {
         const lclList* list = DYNAMIC_CAST(lclList, value);
-
-        if (!list || list->count() == 0)
-        {
+        if (!list || list->isEmpty()) {
             return false;
         }
 
-        lclValueVec* items = new lclValueVec(0);
-        for (auto it = list->begin(), end = list->end(); it != end; it++)
-        {
+        lclValueVec* items = new lclValueVec();
+        items->reserve(list->count());
+        for (auto it = list->begin(), end = list->end(); it != end; ++it) {
             const lclInteger *idVal = DYNAMIC_CAST(lclInteger, *it);
             const unsigned int curr = idVal->value();
-
-            if (curr == id)
-            {
+            if (curr == id) {
                 found = true;
-            }
-            else
-            {
-                items->push_back(lcl::integer(id));
+            } else {
+                items->push_back(lcl::integer(curr));
             }
         }
 
-        if (found)
-        {
+        if (found) {
             shadowEnv->set(getSelectionName(ss), lcl::list(items));
             return true;
         }
-        else
-        {
-            delete items;
-        }
+        delete items;
     }
-
     return false;
 }
+
 
 bool RS_ScriptingApi::entsel(CommandEdit *cmdline, const QString &prompt, unsigned long &id, RS_Vector &point)
 {
@@ -1651,14 +1613,14 @@ int RS_ScriptingApi::loadDialog(const char *filename)
 
 bool RS_ScriptingApi::newDialog(const char *name, int id)
 {
-    const lclGui*     gui     = DYNAMIC_CAST(lclGui, dclEnv->get(STRF("#builtin-gui(%d)", id)));
-    lclValueVec*      items   = new lclValueVec(gui->value().tiles->size());
-    std::copy(gui->value().tiles->begin(), gui->value().tiles->end(), items->begin());
+    const lclGui* gui = DYNAMIC_CAST(lclGui, dclEnv->get(STRF("#builtin-gui(%d)", id)));
+    if (!gui || !gui->value().tiles) {
+        return false;
+    }
 
-    for (auto it = items->begin(), end = items->end(); it != end; it++) {
-        const lclGui* dlg = DYNAMIC_CAST(lclGui, *it);
-        qDebug() << "Dialog: " << dlg->value().name.c_str();
-        if (dlg->value().name == name) {
+    for (const auto& item : *gui->value().tiles) {
+        const lclGui* dlg = DYNAMIC_CAST(lclGui, item);
+        if (dlg && dlg->value().name == name) {
             openTile(dlg);
             return true;
         }
@@ -1669,100 +1631,42 @@ bool RS_ScriptingApi::newDialog(const char *name, int id)
 int RS_ScriptingApi::startDialog()
 {
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
+    if (!dialogId) {
+        return -1;
+    }
 
-    if(dialogId)
-    {
-        for (auto & tile : dclTiles)
-        {
-            if (tile->value().dialog_Id == dialogId->value())
-            {
-                const lclDialog* dlg = static_cast<const lclDialog*>(tile);
-                dlg->dialog()->show();
-                dlg->dialog()->setFixedSize(dlg->dialog()->geometry().width(),
-                                            dlg->dialog()->geometry().height());
-                if(tile->value().initial_focus != "")
-                {
-                    for (auto & child : dclTiles)
+    for (auto& tile : dclTiles) {
+        if (tile->value().id == DIALOG && tile->value().dialog_Id == dialogId->value()) {
+            const lclDialog* dlg = static_cast<const lclDialog*>(tile);
+            dlg->dialog()->show();
+            dlg->dialog()->setFixedSize(dlg->dialog()->geometry().width(),
+                                        dlg->dialog()->geometry().height());
+
+            std::string focusKey = noQuotes(tile->value().initial_focus);
+            if (!focusKey.empty()) {
+                for (auto& child : dclTiles) {
+                    if (child->value().dialog_Id == dialogId->value() &&
+                        noQuotes(child->value().key) == focusKey)
                     {
-                        if (child->value().dialog_Id == dialogId->value() &&
-                            child->value().key == tile->value().initial_focus)
-                        {
-                            switch (child->value().id)
-                            {
-                                case BUTTON:
-                                {
-                                    const lclButton* b = static_cast<const lclButton*>(tile);
-                                    b->button()->setFocus();
-                                }
-                                    break;
-                                case EDIT_BOX:
-                                {
-                                    const lclEdit* edit = static_cast<const lclEdit*>(tile);
-                                    edit->edit()->setFocus();
-                                }
-                                    break;
-                                case IMAGE_BUTTON:
-                                {
-                                    const lclImageButton* ib = static_cast<const lclImageButton*>(tile);
-                                    ib->button()->setFocus();
-                                }
-                                    break;
-                                case LIST_BOX:
-                                {
-                                    const lclListBox* l = static_cast<const lclListBox*>(tile);
-                                    l->list()->setFocus();
-                                }
-                                    break;
-                                case POPUP_LIST:
-                                {
-                                    const lclPopupList* pl = static_cast<const lclPopupList*>(tile);
-                                    pl->list()->setFocus();
-                                }
-                                    break;
-                                case RADIO_BUTTON:
-                                {
-                                    const lclRadioButton* rb = static_cast<const lclRadioButton*>(tile);
-                                    rb->button()->setFocus();
-                                }
-                                    break;
-                                case SCROLL:
-                                {
-                                    const lclScrollBar* sb = static_cast<const lclScrollBar*>(tile);
-                                    sb->slider()->setFocus();
-                                }
-                                    break;
-                                case SLIDER:
-                                {
-                                    const lclSlider* sl = static_cast<const lclSlider*>(tile);
-                                    sl->slider()->setFocus();
-                                }
-                                    break;
-                                case DIAL:
-                                {
-                                    const lclDial* sc = static_cast<const lclDial*>(tile);
-                                    sc->slider()->setFocus();
-                                }
-                                    break;
-                                case TOGGLE:
-                                {
-                                    const lclToggle* tb = static_cast<const lclToggle*>(tile);
-                                    tb->toggle()->setFocus();
-                                }
-                                    break;
-                                case TAB:
-                                {
-                                    const lclWidget* w = static_cast<const lclWidget*>(tile);
-                                    w->widget()->setFocus();
-                                }
-                                break;
-                                default:
-                                    break;
-                            }
+                        switch (child->value().id) {
+                            case BUTTON:       static_cast<const lclButton*>(child)->button()->setFocus(); break;
+                            case EDIT_BOX:     static_cast<const lclEdit*>(child)->edit()->setFocus(); break;
+                            case IMAGE_BUTTON: static_cast<const lclImageButton*>(child)->button()->setFocus(); break;
+                            case LIST_BOX:     static_cast<const lclListBox*>(child)->list()->setFocus(); break;
+                            case POPUP_LIST:   static_cast<const lclPopupList*>(child)->list()->setFocus(); break;
+                            case RADIO_BUTTON: static_cast<const lclRadioButton*>(child)->button()->setFocus(); break;
+                            case SCROLL:       static_cast<const lclScrollBar*>(child)->slider()->setFocus(); break;
+                            case SLIDER:       static_cast<const lclSlider*>(child)->slider()->setFocus(); break;
+                            case DIAL:         static_cast<const lclDial*>(child)->slider()->setFocus(); break;
+                            case TOGGLE:       static_cast<const lclToggle*>(child)->toggle()->setFocus(); break;
+                            case TAB:          static_cast<const lclWidget*>(child)->widget()->setFocus(); break;
+                            default: break;
                         }
+                        break;
                     }
                 }
-                return dlg->dialog()->exec();
             }
+            return dlg->dialog()->exec();
         }
     }
     return -1;
@@ -1770,25 +1674,13 @@ int RS_ScriptingApi::startDialog()
 
 void RS_ScriptingApi::unloadDialog(int id)
 {
-    if(id)
-    {
-        for (auto & tile : dclTiles)
-        {
-            if (tile->value().dialog_Id == id)
-            {
-                const lclDialog* dlg = static_cast<const lclDialog*>(tile);
-                delete dlg->dialog();
-
-                break;
+    for (int i = static_cast<int>(dclTiles.size()) - 1; i >= 0; --i) {
+        if (dclTiles[i]->value().dialog_Id == id) {
+            if (dclTiles[i]->value().id == DIALOG) {
+                const lclDialog* dlg = static_cast<const lclDialog*>(dclTiles[i]);
+                dlg->dialog()->close();
             }
-        }
-    }
-
-    for (int i = 0; i < (int) dclTiles.size(); i++)
-    {
-        if(dclTiles.at(i)->value().dialog_Id == id)
-        {
-            dclTiles.erase(dclTiles.begin()+i);
+            dclTiles.erase(dclTiles.begin() + i);
         }
     }
 
@@ -1798,14 +1690,12 @@ void RS_ScriptingApi::unloadDialog(int id)
 
 void RS_ScriptingApi::termDialog()
 {
-    for (int i = dclTiles.size() - 1; i >= 0; i--)
-    {
-        if (dclTiles.at(i)->value().id == DIALOG)
-        {
-            const lclDialog* dlg = static_cast<const lclDialog*>(dclTiles.at(i));
+    for (int i = static_cast<int>(dclTiles.size()) - 1; i >= 0; --i) {
+        if (dclTiles[i]->value().id == DIALOG) {
+            const lclDialog* dlg = static_cast<const lclDialog*>(dclTiles[i]);
             dlg->dialog()->done(0);
             dlg->dialog()->deleteLater();
-            dclEnv->set(STRF("#builtin-gui(%d)", dclTiles.at(i)->value().dialog_Id), lcl::nilValue());
+            dclEnv->set(STRF("#builtin-gui(%d)", dclTiles[i]->value().dialog_Id), lcl::nilValue());
         }
     }
     dclTiles.clear();
@@ -1814,31 +1704,25 @@ void RS_ScriptingApi::termDialog()
 
 bool RS_ScriptingApi::doneDialog(int res, int &x, int &y)
 {
-    int result = -1;
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
+    if (!dialogId) {
+        return false;
+    }
 
-    if(dialogId)
-    {
-        for (auto & tile : dclTiles)
-        {
-            if (tile->value().dialog_Id == dialogId->value())
-            {
-                const lclDialog* dlg = static_cast<const lclDialog*>(tile);
-                const lclInteger *dlg_result = VALUE_CAST(lclInteger, dclEnv->get(std::to_string(dialogId->value()) + "_dcl_result"));
+    for (auto& tile : dclTiles) {
+        if (tile->value().id == DIALOG && tile->value().dialog_Id == dialogId->value()) {
+            const lclDialog* dlg = static_cast<const lclDialog*>(tile);
+            const lclInteger *dlg_result = VALUE_CAST(lclInteger, dclEnv->get(std::to_string(dialogId->value()) + "_dcl_result"));
 
-                result = dlg_result->value();
-
-                //qDebug() << "RS_ScriptingApi::doneDialog] result:" << result;
-                if (res > 1)
-                {
-                    result = res;
-                }
-                //qDebug() << "RS_ScriptingApi::doneDialog] res:" << res;
-                dlg->dialog()->done(result);
-                x = dlg->dialog()->x();
-                y = dlg->dialog()->y();
-                return true;
+            int result = dlg_result ? dlg_result->value() : -1;
+            if (res > 1) {
+                result = res;
             }
+
+            dlg->dialog()->done(result);
+            x = dlg->dialog()->x();
+            y = dlg->dialog()->y();
+            return true;
         }
     }
     return false;
@@ -1850,90 +1734,72 @@ bool RS_ScriptingApi::setTile(const char *key, const char *val)
     QRegularExpressionMatch match = intRegExpr.match(val);
 
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
-    for (auto & tile : dclTiles)
-    {
-        if(tile->value().dialog_Id != dialogId->value())
-        {
+    if (!dialogId) {
+        return false;
+    }
+
+    for (auto& tile : dclTiles) {
+        if (tile->value().dialog_Id != dialogId->value()) {
             continue;
         }
-        if (noQuotes(tile->value().key) == key)
-        {
-            switch (tile->value().id)
-            {
-            case EDIT_BOX:
-            {
-                const lclEdit* edit = static_cast<const lclEdit*>(tile);
-                edit->edit()->setText(val);
-            }
-                break;
-            case TEXT:
-            case ERRTILE:
-            {
-                const lclLabel* l = static_cast<const lclLabel*>(tile);
-                l->label()->setText(val);
-            }
-                break;
-            case BUTTON:
-            {
-                const lclButton* b = static_cast<const lclButton*>(tile);
-                b->button()->setText(val);
-            }
-                break;
-            case RADIO_BUTTON:
-            {
-                const lclRadioButton* rb = static_cast<const lclRadioButton*>(tile);
-                rb->button()->setText(val);
-            }
-                break;
-            case TOGGLE:
-            {
-                const lclToggle* tb = static_cast<const lclToggle*>(tile);
-                if(std::string("0") == val)
-                {
-                    tb->toggle()->setChecked(false);
+        if (noQuotes(tile->value().key) == key) {
+            switch (tile->value().id) {
+                case EDIT_BOX:
+                    static_cast<const lclEdit*>(tile)->edit()->setText(val);
+                    break;
+                case TEXT:
+                case ERRTILE:
+                    static_cast<const lclLabel*>(tile)->label()->setText(val);
+                    break;
+                case BUTTON:
+                    static_cast<const lclButton*>(tile)->button()->setText(val);
+                    break;
+                case RADIO_BUTTON:
+                    static_cast<const lclRadioButton*>(tile)->button()->setText(val);
+                    break;
+                case TOGGLE: {
+                    auto* tb = static_cast<const lclToggle*>(tile)->toggle();
+                    if (std::string("0") == val) tb->setChecked(false);
+                    else if (std::string("1") == val) tb->setChecked(true);
+                    break;
                 }
-                if(std::string("1") == val)
-                {
-                    tb->toggle()->setChecked(true);
+                case OK_CANCEL_HELP_ERRTILE:
+                    static_cast<const lclOkCancelHelpErrtile*>(tile)->errtile()->setText(val);
+                    break;
+                case DIAL:
+                    if (match.hasMatch()) static_cast<const lclDial*>(tile)->slider()->setValue(std::atoi(val));
+                    break;
+                case SCROLL:
+                    if (match.hasMatch()) static_cast<const lclScrollBar*>(tile)->slider()->setValue(std::atoi(val));
+                    break;
+                case SLIDER:
+                    if (match.hasMatch()) static_cast<const lclSlider*>(tile)->slider()->setValue(std::atoi(val));
+                    break;
+                case LIST_BOX: {
+                    auto* lw = static_cast<const lclListBox*>(tile)->list();
+                    lw->clearSelection();
+                    const QStringList parts = QString(val).split(' ', Qt::SkipEmptyParts);
+                    for (const QString& part : parts) {
+                        bool ok = false;
+                        int row = part.toInt(&ok);
+                        if (ok && row >= 0 && row < lw->count()) {
+                            lw->item(row)->setSelected(true);
+                            lw->setCurrentRow(row);
+                        }
+                    }
+                    break;
                 }
-            }
-                break;
-            case OK_CANCEL_HELP_ERRTILE:
-            {
-                const lclOkCancelHelpErrtile* err = static_cast<const lclOkCancelHelpErrtile*>(tile);
-                err->errtile()->setText(val);
-            }
-                break;
-            case DIAL:
-            {
-                const lclDial* sc = static_cast<const lclDial*>(tile);
-
-                if (match.hasMatch())
-                {
-                    sc->slider()->setValue(atoi(val));
+                case POPUP_LIST: {
+                    bool ok = false;
+                    int idx = QString(val).toInt(&ok);
+                    auto* cb = static_cast<const lclPopupList*>(tile)->list();
+                    if (ok && idx >= 0 && idx < cb->count()) {
+                        cb->setCurrentIndex(idx);
+                    }
+                    break;
                 }
-            }
-             break;
-            case SCROLL:
-            {
-                const lclScrollBar* sc = static_cast<const lclScrollBar*>(tile);
-                if (match.hasMatch())
-                {
-                    sc->slider()->setValue(atoi(val));
-                }
-            }
-                break;
-            case SLIDER:
-            {
-                const lclSlider* sc = static_cast<const lclSlider*>(tile);
-                if (match.hasMatch())
-                {
-                    sc->slider()->setValue(atoi(val));
-                }
-            }
-                break;
-            default:
-                return false;
+                default:
+                    return false;
             }
             return true;
         }
@@ -1944,15 +1810,13 @@ bool RS_ScriptingApi::setTile(const char *key, const char *val)
 bool RS_ScriptingApi::actionTile(const char *id, const char *action)
 {
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
-
-    lclValuePtr value = dclEnv->get(std::to_string(dialogId->value()) + "_" + id);
-    qDebug() << "value->print(true)" << value->print(true).c_str();
-    if (value->print(true).compare("nil") == 0) {
-        dclEnv->set(std::to_string(dialogId->value()) + "_" + id, lcl::string(action));
-        return true;
+    if (!dialogId) {
+        return false;
     }
-    return false;
+    dclEnv->set(std::to_string(dialogId->value()) + "_" + id, lcl::string(action));
+    return true;
 }
+
 
 bool RS_ScriptingApi::addLayer(const char *name, const RS_Pen &pen, int state)
 {
@@ -2328,772 +2192,311 @@ bool RS_ScriptingApi::grtext(int flag, const char *msg)
 bool RS_ScriptingApi::entmake(const RS_ScriptingApiData &apiData)
 {
     RS_Graphic* graphic = getGraphic();
-
-    if (graphic)
-    {
-        if (apiData.etype == "LAYER" && apiData.layer != "")
-        {
-            return addLayer(qUtf8Printable(apiData.layer), apiData.pen, apiData.gc_70.empty() ? 0.0 : apiData.gc_70.front()) ? true : false;
-        }
-
-        else if (apiData.etype == "LINE"
-                 && !apiData.gc_10.empty()
-                 && !apiData.gc_11.empty())
-        {
-            addLine(apiData.gc_10.front(),
-                    apiData.gc_11.front(),
-                    apiData.pen);
-        }
-
-        else if (apiData.etype == "CIRCLE"
-                 && !apiData.gc_10.empty()
-                 && !apiData.gc_40.empty())
-        {
-            addCircle(apiData.gc_10.front(),
-                      apiData.gc_40.front(),
-                      apiData.pen);
-        }
-
-        else if (apiData.etype == "ARC"
-                 && !apiData.gc_10.empty()
-                 && !apiData.gc_40.empty()
-                 && !apiData.gc_50.empty()
-                 && !apiData.gc_51.empty())
-        {
-            addArc(apiData.gc_10.front(),
-                   apiData.gc_40.front(),
-                   apiData.gc_50.front(),
-                   apiData.gc_51.front(),
-                   apiData.pen);
-        }
-
-        else if (apiData.etype == "ELLIPSE"
-                 && !apiData.gc_10.empty()
-                 && !apiData.gc_11.empty()
-                 && !apiData.gc_40.empty())
-        {
-            addEllipse(apiData.gc_10.front(),
-                       apiData.gc_11.front(),
-                       apiData.gc_40.front(),
-                       apiData.pen);
-        }
-
-        else if (apiData.etype == "POINT" && !apiData.gc_10.empty())
-        {
-            addPoint(apiData.gc_10.front(), apiData.pen);
-        }
-
-        else if (apiData.etype == "LWPOLYLINE" && !apiData.gc_10.empty())
-        {
-            std::vector<Plug_VertexData> vertex;
-
-            if (apiData.gc_42.size() == apiData.gc_10.size())
-            {
-                for (unsigned int i = 0; i < apiData.gc_10.size(); i++)
-                {
-                    vertex.push_back(Plug_VertexData(QPointF(apiData.gc_10.at(i).x,
-                                            apiData.gc_10.at(i).y),
-                                            apiData.gc_42.at(i)));
-                }
-            }
-            else
-            {
-                for(auto const& pt: apiData.gc_10){
-                    vertex.push_back(Plug_VertexData(QPointF(pt.x,
-                                            pt.y),
-                                            0.0));
-                }
-            }
-
-            addLwPolyline(vertex, apiData.gc_70.empty() ? 0.0 : apiData.gc_70.front(), apiData.pen);
-        }
-
-        else if (apiData.etype == "MTEXT" && !apiData.gc_10.empty())
-        {
-            double height = 0.0;
-            double width = 100.0;
-            double angle = 0.0;
-
-            if(!apiData.gc_40.empty())
-            {
-                height = apiData.gc_40.front();
-            }
-
-            if(!apiData.gc_41.empty())
-            {
-                width = apiData.gc_41.front();
-            }
-
-            if(!apiData.gc_50.empty())
-            {
-                angle = apiData.gc_50.front();
-            }
-
-            addMText(apiData.gc_10.front(),
-                     height,
-                     width,
-                     angle,
-                     apiData.gc_73.empty() ? 0.0 : apiData.gc_73.front(),
-                     apiData.gc_72.empty() ? 0.0 : apiData.gc_72.front(),
-                     apiData.gc_71.empty() ? 0.0 : apiData.gc_71.front(),
-                     apiData.text.isEmpty() ? "" : apiData.text,
-                     apiData.style.isEmpty() ? "STANDARD" : apiData.style,
-                     apiData.pen);
-        }
-
-        else if (apiData.etype == "TEXT" && !apiData.gc_10.empty())
-        {
-            double height = 0.0;
-            double width = 1.0;
-            double angle = 0.0;
-
-            if(!apiData.gc_40.empty())
-            {
-                height = apiData.gc_40.front();
-            }
-
-            if(!apiData.gc_41.empty())
-            {
-                width = apiData.gc_41.front();
-            }
-
-            if(!apiData.gc_50.empty())
-            {
-                angle = apiData.gc_50.front();
-            }
-
-            addText(apiData.gc_10.front(),
-                    height,
-                    width,
-                    angle,
-                    apiData.gc_73.empty() ? 0.0 : apiData.gc_73.front(),
-                    apiData.gc_72.empty() ? 0.0 : apiData.gc_72.front(),
-                    apiData.gc_71.empty() ? 0.0 : apiData.gc_71.front(),
-                    apiData.text.isEmpty() ? "" : apiData.text,
-                    apiData.style.isEmpty() ? "STANDARD" : apiData.style,
-                    apiData.pen);
-        }
-
-        else if (apiData.etype == "SOLID"
-                 && !apiData.gc_10.empty()
-                 && !apiData.gc_11.empty()
-                 && !apiData.gc_12.empty())
-        {
-            if(!apiData.gc_13.empty())
-            {
-                RS_SolidData data(apiData.gc_10.front(),
-                                  apiData.gc_11.front(),
-                                  apiData.gc_12.front(),
-                                  apiData.gc_13.front());
-
-                addSolid(data, apiData.pen);
-            }
-            else
-            {
-                RS_SolidData data(apiData.gc_10.front(),
-                                  apiData.gc_11.front(),
-                                  apiData.gc_12.front());
-
-                addSolid(data, apiData.pen);
-            }
-        }
-
-        else if (apiData.etype == "SPLINE" && !apiData.gc_10.empty())
-        {
-            bool closed = false;
-            bool enoughPoints = false;
-            int splineDegree = 0;
-            int count = 0;
-
-            std::vector<RS_Vector> controlPoints;
-
-            if(!apiData.gc_70.empty())
-            {
-                if (apiData.gc_70.front() & 1)
-                {
-                    closed = true;
-                }
-            }
-
-            if(!apiData.gc_71.empty())
-            {
-                splineDegree = apiData.gc_71.front();
-            }
-
-            for(auto const& pt: apiData.gc_10)
-            {
-                controlPoints.push_back({ pt });
-            }
-
-            count = controlPoints.size();
-
-            switch (splineDegree) {
-                case 1: {
-                    enoughPoints = count > 2;
-                    break;
-                }
-                case 2: {
-                    enoughPoints = count > 3;
-                    break;
-                }
-                case 3: {
-                    enoughPoints = count > 3;
-                    break;
-                }
-                default:
-                    enoughPoints = true;
-            }
-
-            if(count > 2 && enoughPoints)
-            {
-                RS_SplineData data = RS_SplineData(splineDegree, closed);
-                addSpline(data, controlPoints, apiData.pen);
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        else if (apiData.etype == "DIMENSION"
-                 && !apiData.gc_100.empty()
-                 && !apiData.gc_10.empty())
-        {
-            qDebug() << "[DIMENSION] - start";
-
-            RS_Vector middleOfText;
-            RS_MTextData::MTextLineSpacingStyle lineSpacingStyle = RS_MTextData::AtLeast;
-            double lineSpacingFactor = 1.0;
-            double angle = 0.0;
-            QString text = "";
-            QString style = "Standard";
-
-            if(!apiData.text.isEmpty())
-            {
-                text = apiData.text.front();
-            }
-
-            if(!apiData.block.size())
-            {
-                style = apiData.block;
-            }
-
-            if(!apiData.gc_11.empty())
-            {
-                middleOfText = apiData.gc_11.front();
-            }
-
-            if(!apiData.gc_41.empty())
-            {
-                lineSpacingFactor = apiData.gc_41.front();
-            }
-
-            if(!apiData.gc_53.empty())
-            {
-                angle = apiData.gc_53.front();
-            }
-
-            if(!apiData.gc_72.empty())
-            {
-                if (apiData.gc_72.front() == 2)
-                {
-                    lineSpacingStyle = RS_MTextData::Exact;
-                }
-            }
-
-            auto* dimStyle = new LC_DimStyle();
-
-            RS_DimensionData data(apiData.gc_10.front(),
-                                  middleOfText,
-                                  RS_MTextData::VAMiddle,
-                                  RS_MTextData::HACenter,
-                                  lineSpacingStyle,
-                                  lineSpacingFactor,
-                                  text,
-                                  style,
-                                  angle,
-                                  0.0 /* double hdir */,
-                                  true /* bool autoTextLocation */,
-                                  dimStyle   /* LC_DimStyle* dimStyleOverride */,
-                                  false /* flipArr1 */,
-                                  false /* flipArr2 */
-                                );
-
-
-            if(apiData.gc_100.front().toUpper() == "ACDBROTATEDDIMENSION") // posible eSubtype = 3!!
-            {
-                qDebug() << "[DIMENSION] - exit";
-                if (apiData.gc_13.empty()
-                        || apiData.gc_13.empty()
-                        || apiData.gc_14.empty())
-                {
-                    qDebug() << "[DIMENSION] - exit";
-                    return false;
-                }
-
-                double angle = 0.0, oblique = 0.0;
-
-                if (!apiData.gc_50.empty())
-                {
-                    angle = apiData.gc_50.front();
-                }
-
-                if (!apiData.gc_52.empty())
-                {
-                    oblique = apiData.gc_52.front();
-                }
-
-                RS_DimLinearData edata(apiData.gc_13.front(),
-                                       apiData.gc_14.front(),
-                                       angle,
-                                       oblique);
-
-                addDimLinear(data, edata, apiData.pen);
-            }
-
-            qDebug() << "[DIMENSION] - start2";
-            if(apiData.gc_100.front().toUpper() == "ACDBALIGNEDDIMENSION")
-            {
-                if (apiData.gc_13.empty()
-                        || apiData.gc_13.empty()
-                        || apiData.gc_14.empty())
-                {
-                    qDebug() << "[DIMENSION] - exit";
-                    return false;
-                }
-
-                RS_DimAlignedData edata(apiData.gc_13.front(),
-                                        apiData.gc_14.front());
-
-                addDimAligned(data, edata, apiData.pen);
-            }
-
-            else if(apiData.gc_100.front().toUpper() == "ACDB3POINTANGULARDIMENSION")
-            {
-                qDebug() << "[DIMENSION] - exit";
-                if (apiData.gc_13.empty()
-                        || apiData.gc_14.empty()
-                        || apiData.gc_15.empty()
-                        || apiData.gc_16.empty())
-                {
-                    qDebug() << "[DIMENSION] - exit";
-                    return false;
-                }
-
-                RS_DimAngularData edata(apiData.gc_13.front(),
-                                        apiData.gc_14.front(),
-                                        apiData.gc_15.front(),
-                                        apiData.gc_16.front());
-
-                addDimAngular(data, edata, apiData.pen);
-            }
-
-            else if(apiData.gc_100.front().toUpper() == "ACDBRADIALDIMENSION")
-            {
-                qDebug() << "[DIMENSION] - ACDBRADIALDIMENSION";
-                if (apiData.gc_40.empty() || apiData.gc_15.empty())
-                {
-                    qDebug() << "[DIMENSION] - exit";
-                    return false;
-                }
-
-                RS_DimRadialData edata(apiData.gc_15.front(),
-                                       apiData.gc_40.front());
-
-                addDimRadial(data, edata, apiData.pen);
-            }
-
-            else if(apiData.gc_100.front().toUpper() == "ACDBDIAMETRICDIMENSION")
-            {
-                qDebug() << "[DIMENSION] - exit";
-                if (apiData.gc_40.empty() || apiData.gc_15.empty())
-                {
-                    qDebug() << "[DIMENSION] - exit";
-                    return false;
-                }
-
-                RS_DimDiametricData edata(apiData.gc_15.front(),
-                                          apiData.gc_40.front());
-
-                addDimDiametric(data, edata, apiData.pen);
-            }
-        }
-
-        else if (apiData.etype == "HATCH" && !apiData.gc_10.empty())
-        {
-            return false;
-        }
-
-        else if (apiData.etype == "INSERT" && !apiData.gc_10.empty() && !apiData.block.isEmpty())
-        {
-            RS_Vector scaleFactor(1.0, 1.0, 1.0);
-            RS_Vector spacing(0.0, 0.0);
-            double angle = 0.0;
-            double cols = 1.0;
-            double rows = 1.0;
-
-            if (!apiData.gc_41.empty())
-            {
-                scaleFactor.x = apiData.gc_41.front();
-            }
-
-            if (!apiData.gc_42.empty())
-            {
-                scaleFactor.y = apiData.gc_42.front();
-            }
-
-            if (!apiData.gc_43.empty())
-            {
-                scaleFactor.z = apiData.gc_43.front();
-            }
-
-            if (!apiData.gc_44.empty())
-            {
-                spacing.x = apiData.gc_44.front();
-            }
-
-            if (!apiData.gc_45.empty())
-            {
-                spacing.y =  apiData.gc_45.front();
-            }
-
-            if (!apiData.gc_50.empty())
-            {
-                angle = apiData.gc_50.front();
-            }
-
-            if (!apiData.gc_70.empty())
-            {
-                cols = apiData.gc_70.front();
-            }
-
-            if (!apiData.gc_71.empty())
-            {
-                rows = apiData.gc_71.front();
-            }
-
-            RS_InsertData data(apiData.block,
-                               apiData.gc_10.front(),
-                                scaleFactor,
-                                angle,
-                                cols,
-                                rows,
-                                spacing,
-                                nullptr,
-                                RS2::Update);
-
-            addBlock(data, apiData.pen);
-        }
-
-        else if (apiData.etype == "IMAGE"
-                 && !apiData.gc_10.empty()
-                 && !apiData.gc_11.empty()
-                 && !apiData.gc_12.empty()
-                 && !apiData.gc_13.empty())
-        {
-#if 0
-            int brightness = 50;
-            int contrast = 50;
-            int fade = 0;
-            //QString file;
-
-            if (!apiData.gc_281.empty())
-            {
-                brightness = apiData.gc_281.front();
-            }
-
-            if (!apiData.gc_282.empty())
-            {
-                contrast = apiData.gc_282.front();
-            }
-
-            if (!apiData.gc_283.empty())
-            {
-                fade = apiData.gc_283.front();
-            }
-
-            RS_ImageData edata(handle,
-                               apiData.gc_10.front(),
-                               apiData.gc_11.front(),
-                               apiData.gc_12.front(),
-                               apiData.gc_13.front()),
-                         file,
-                         brightness,
-                         contrast,
-                         fade);
-#endif
-            return false;
-        }
-
-        else
-        {
-            return false;
-        }
-
-        RS_GraphicView* v = getGraphicView();
-        if (v) {
-            v->redraw();
-        }
-
-        return true;
+    if (!graphic) {
+        return false;
     }
 
-    return false;
+    if (apiData.etype == "LAYER" && !apiData.layer.isEmpty()) {
+        return addLayer(qUtf8Printable(apiData.layer), apiData.pen, apiData.gc_70.empty() ? 0 : apiData.gc_70.front());
+    }
+    else if (apiData.etype == "LINE" && !apiData.gc_10.empty() && !apiData.gc_11.empty()) {
+        addLine(apiData.gc_10.front(), apiData.gc_11.front(), apiData.pen);
+    }
+    else if (apiData.etype == "CIRCLE" && !apiData.gc_10.empty() && !apiData.gc_40.empty()) {
+        addCircle(apiData.gc_10.front(), apiData.gc_40.front(), apiData.pen);
+    }
+    else if (apiData.etype == "ARC" && !apiData.gc_10.empty() && !apiData.gc_40.empty() && !apiData.gc_50.empty() && !apiData.gc_51.empty()) {
+        addArc(apiData.gc_10.front(), apiData.gc_40.front(), apiData.gc_50.front(), apiData.gc_51.front(), apiData.pen);
+    }
+    else if (apiData.etype == "ELLIPSE" && !apiData.gc_10.empty() && !apiData.gc_11.empty() && !apiData.gc_40.empty()) {
+        addEllipse(apiData.gc_10.front(), apiData.gc_11.front(), apiData.gc_40.front(), apiData.pen);
+    }
+    else if (apiData.etype == "POINT" && !apiData.gc_10.empty()) {
+        addPoint(apiData.gc_10.front(), apiData.pen);
+    }
+    else if (apiData.etype == "LWPOLYLINE" && !apiData.gc_10.empty()) {
+        std::vector<Plug_VertexData> vertex;
+        vertex.reserve(apiData.gc_10.size());
+        bool hasBulge = (apiData.gc_42.size() == apiData.gc_10.size());
+        for (size_t i = 0; i < apiData.gc_10.size(); i++) {
+            vertex.emplace_back(QPointF(apiData.gc_10[i].x, apiData.gc_10[i].y), hasBulge ? apiData.gc_42[i] : 0.0);
+        }
+        addLwPolyline(vertex, apiData.gc_70.empty() ? false : (apiData.gc_70.front() & 1), apiData.pen);
+    }
+    else if (apiData.etype == "MTEXT" && !apiData.gc_10.empty()) {
+        double height = apiData.gc_40.empty() ? 0.0 : apiData.gc_40.front();
+        double width  = apiData.gc_41.empty() ? 100.0 : apiData.gc_41.front();
+        double angle  = apiData.gc_50.empty() ? 0.0 : apiData.gc_50.front();
+
+        addMText(apiData.gc_10.front(), height, width, angle,
+                 apiData.gc_73.empty() ? 0 : apiData.gc_73.front(),
+                 apiData.gc_72.empty() ? 0 : apiData.gc_72.front(),
+                 apiData.gc_71.empty() ? 0 : apiData.gc_71.front(),
+                 apiData.text,
+                 apiData.style.isEmpty() ? "STANDARD" : apiData.style,
+                 apiData.pen);
+    }
+    else if (apiData.etype == "TEXT" && !apiData.gc_10.empty()) {
+        double height = apiData.gc_40.empty() ? 0.0 : apiData.gc_40.front();
+        double width  = apiData.gc_41.empty() ? 1.0 : apiData.gc_41.front();
+        double angle  = apiData.gc_50.empty() ? 0.0 : apiData.gc_50.front();
+
+        addText(apiData.gc_10.front(), height, width, angle,
+                apiData.gc_73.empty() ? 0 : apiData.gc_73.front(),
+                apiData.gc_72.empty() ? 0 : apiData.gc_72.front(),
+                apiData.gc_71.empty() ? 0 : apiData.gc_71.front(),
+                apiData.text,
+                apiData.style.isEmpty() ? "STANDARD" : apiData.style,
+                apiData.pen);
+    }
+    else if (apiData.etype == "SOLID" && !apiData.gc_10.empty() && !apiData.gc_11.empty() && !apiData.gc_12.empty()) {
+        if (!apiData.gc_13.empty()) {
+            RS_SolidData data(apiData.gc_10.front(), apiData.gc_11.front(), apiData.gc_12.front(), apiData.gc_13.front());
+            addSolid(data, apiData.pen);
+        } else {
+            RS_SolidData data(apiData.gc_10.front(), apiData.gc_11.front(), apiData.gc_12.front());
+            addSolid(data, apiData.pen);
+        }
+    }
+    else if (apiData.etype == "SPLINE" && !apiData.gc_10.empty()) {
+        bool closed = !apiData.gc_70.empty() && (apiData.gc_70.front() & 1);
+        int splineDegree = apiData.gc_71.empty() ? 0 : apiData.gc_71.front();
+        int count = static_cast<int>(apiData.gc_10.size());
+
+        bool enoughPoints = true;
+        if (splineDegree == 1) enoughPoints = count > 2;
+        else if (splineDegree == 2 || splineDegree == 3) enoughPoints = count > 3;
+
+        if (count > 2 && enoughPoints) {
+            RS_SplineData data(splineDegree, closed);
+            addSpline(data, apiData.gc_10, apiData.pen);
+        } else {
+            return false;
+        }
+    }
+    else if (apiData.etype == "DIMENSION" && !apiData.gc_100.empty() && !apiData.gc_10.empty()) {
+        RS_Vector middleOfText = apiData.gc_11.empty() ? RS_Vector() : apiData.gc_11.front();
+        RS_MTextData::MTextLineSpacingStyle lineSpacingStyle =
+            (!apiData.gc_72.empty() && apiData.gc_72.front() == 2) ? RS_MTextData::Exact : RS_MTextData::AtLeast;
+        double lineSpacingFactor = apiData.gc_41.empty() ? 1.0 : apiData.gc_41.front();
+        double angle = apiData.gc_53.empty() ? 0.0 : apiData.gc_53.front();
+        QString text = apiData.text;
+        QString style = !apiData.block.isEmpty() ? apiData.block : QStringLiteral("Standard");
+
+        auto* dimStyle = new LC_DimStyle();
+        RS_DimensionData data(apiData.gc_10.front(), middleOfText,
+                              RS_MTextData::VAMiddle, RS_MTextData::HACenter,
+                              lineSpacingStyle, lineSpacingFactor,
+                              text, style, angle, 0.0, true, dimStyle, false, false);
+
+        // Subclass-Name steht als letztes Element in gc_100
+        const QString subType = apiData.gc_100.back().toUpper();
+
+        if (subType == "ACDBROTATEDDIMENSION") {
+            if (apiData.gc_13.empty() || apiData.gc_14.empty()) { delete dimStyle; return false; }
+            double dimAngle = apiData.gc_50.empty() ? 0.0 : apiData.gc_50.front();
+            double oblique  = apiData.gc_52.empty() ? 0.0 : apiData.gc_52.front();
+            addDimLinear(data, RS_DimLinearData(apiData.gc_13.front(), apiData.gc_14.front(), dimAngle, oblique), apiData.pen);
+        }
+        else if (subType == "ACDBALIGNEDDIMENSION") {
+            if (apiData.gc_13.empty() || apiData.gc_14.empty()) { delete dimStyle; return false; }
+            addDimAligned(data, RS_DimAlignedData(apiData.gc_13.front(), apiData.gc_14.front()), apiData.pen);
+        }
+        else if (subType == "ACDB3POINTANGULARDIMENSION") {
+            if (apiData.gc_13.empty() || apiData.gc_14.empty() || apiData.gc_15.empty() || apiData.gc_16.empty()) {
+                delete dimStyle;
+                return false;
+            }
+            addDimAngular(data, RS_DimAngularData(apiData.gc_13.front(), apiData.gc_14.front(), apiData.gc_15.front(), apiData.gc_16.front()), apiData.pen);
+        }
+        else if (subType == "ACDBRADIALDIMENSION") {
+            if (apiData.gc_40.empty() || apiData.gc_15.empty()) { delete dimStyle; return false; }
+            addDimRadial(data, RS_DimRadialData(apiData.gc_15.front(), apiData.gc_40.front()), apiData.pen);
+        }
+        else if (subType == "ACDBDIAMETRICDIMENSION") {
+            if (apiData.gc_40.empty() || apiData.gc_15.empty()) { delete dimStyle; return false; }
+            addDimDiametric(data, RS_DimDiametricData(apiData.gc_15.front(), apiData.gc_40.front()), apiData.pen);
+        }
+        else {
+            delete dimStyle;
+            return false;
+        }
+    }
+    else if (apiData.etype == "INSERT" && !apiData.gc_10.empty() && !apiData.block.isEmpty()) {
+        RS_Vector scaleFactor(
+            apiData.gc_41.empty() ? 1.0 : apiData.gc_41.front(),
+            apiData.gc_42.empty() ? 1.0 : apiData.gc_42.front(),
+            apiData.gc_43.empty() ? 1.0 : apiData.gc_43.front()
+        );
+        RS_Vector spacing(
+            apiData.gc_44.empty() ? 0.0 : apiData.gc_44.front(),
+            apiData.gc_45.empty() ? 0.0 : apiData.gc_45.front()
+        );
+        double angle = apiData.gc_50.empty() ? 0.0 : apiData.gc_50.front();
+        int cols = apiData.gc_70.empty() ? 1 : apiData.gc_70.front();
+        int rows = apiData.gc_71.empty() ? 1 : apiData.gc_71.front();
+
+        RS_InsertData data(apiData.block, apiData.gc_10.front(), scaleFactor, angle, cols, rows, spacing, nullptr, RS2::Update);
+        addBlock(data, apiData.pen);
+    }
+    else {
+        return false;
+    }
+
+    if (RS_GraphicView* v = getGraphicView()) {
+        v->redraw();
+    }
+    return true;
 }
 
 bool RS_ScriptingApi::entmod(RS_Entity *entity, const RS_ScriptingApiData &apiData)
 {
+    if (!entity) {
+        return false;
+    }
+
     switch (entity->rtti())
     {
-        case RS2::EntityPoint:
-            {
-                if (!apiData.gc_10.empty())
-                {
-                    RS_Point* p = (RS_Point*)entity;
-                    p->setPos(apiData.gc_10.front());
-                }
+        case RS2::EntityPoint: {
+            if (!apiData.gc_10.empty()) {
+                static_cast<RS_Point*>(entity)->setPos(apiData.gc_10.front());
             }
             break;
-        case RS2::EntityLine:
-        {
-            RS_Line* l = (RS_Line*)entity;
-            if (!apiData.gc_10.empty())
-            {
-                l->setStartpoint(apiData.gc_10.front());
-            }
-
-            if (!apiData.gc_11.empty())
-            {
-                l->setEndpoint(apiData.gc_11.front());
-            }
         }
+        case RS2::EntityLine: {
+            auto* l = static_cast<RS_Line*>(entity);
+            if (!apiData.gc_10.empty()) l->setStartpoint(apiData.gc_10.front());
+            if (!apiData.gc_11.empty()) l->setEndpoint(apiData.gc_11.front());
             break;
-        case RS2::EntityArc:
-        {
-            RS_Arc* a = (RS_Arc*)entity;
-
-            if (!apiData.gc_10.empty())
-            {
-                a->setCenter(apiData.gc_10.front());
-            }
-
-            if (!apiData.gc_40.empty())
-            {
-                a->setRadius(apiData.gc_40.front());
-            }
-
-            if (!apiData.gc_50.empty())
-            {
-                a->setAngle1(apiData.gc_50.front());
-            }
-
-            if (!apiData.gc_51.empty())
-            {
-                a->setAngle2(apiData.gc_51.front());
-            }
         }
+        case RS2::EntityArc: {
+            auto* a = static_cast<RS_Arc*>(entity);
+            if (!apiData.gc_10.empty()) a->setCenter(apiData.gc_10.front());
+            if (!apiData.gc_40.empty()) a->setRadius(apiData.gc_40.front());
+            if (!apiData.gc_50.empty()) a->setAngle1(apiData.gc_50.front());
+            if (!apiData.gc_51.empty()) a->setAngle2(apiData.gc_51.front());
             break;
-        case RS2::EntityCircle:
-        {
-            RS_Circle* c = (RS_Circle*)entity;
-            if (!apiData.gc_10.empty())
-            {
-                c->setCenter(apiData.gc_10.front());
-            }
-
-            if (!apiData.gc_40.empty())
-            {
-                c->setRadius(apiData.gc_40.front());
-            }
         }
+        case RS2::EntityCircle: {
+            auto* c = static_cast<RS_Circle*>(entity);
+            if (!apiData.gc_10.empty()) c->setCenter(apiData.gc_10.front());
+            if (!apiData.gc_40.empty()) c->setRadius(apiData.gc_40.front());
             break;
-        case RS2::EntityEllipse:
-        {
-            RS_Ellipse* ellipse=static_cast<RS_Ellipse*>(entity);
-
-            if (!apiData.gc_10.empty())
-            {
-                ellipse->setCenter(apiData.gc_10.front());
-            }
-
-            if (!apiData.gc_11.empty())
-            {
-                ellipse->setMajorP(apiData.gc_11.front());
-            }
-
-            if (!apiData.gc_40.empty())
-            {
-                ellipse->setRatio(apiData.gc_40.front());
-            }
         }
+        case RS2::EntityEllipse: {
+            auto* ellipse = static_cast<RS_Ellipse*>(entity);
+            if (!apiData.gc_10.empty()) ellipse->setCenter(apiData.gc_10.front());
+            if (!apiData.gc_11.empty()) ellipse->setMajorP(apiData.gc_11.front());
+            if (!apiData.gc_40.empty()) ellipse->setRatio(apiData.gc_40.front());
             break;
-        case RS2::EntityInsert:
-        {
-            RS_Insert* i = (RS_Insert*)entity;
-
-            if (!apiData.gc_10.empty())
-            {
-                i->setInsertionPoint(apiData.gc_10.front());
-            }
-
-            if (!apiData.gc_41.empty())
-            {
-                RS_Vector scale(i->getScale());
-                scale.x = apiData.gc_41.front();
-                i->setScale(scale);
-            }
-
-            if (!apiData.gc_42.empty())
-            {
-                RS_Vector scale(i->getScale());
-                scale.y = apiData.gc_42.front();
-                i->setScale(scale);
-            }
-
-            if (!apiData.gc_43.empty())
-            {
-                RS_Vector scale(i->getScale());
-                scale.z = apiData.gc_43.front();
-                i->setScale(scale);
-            }
-
-            if (!apiData.gc_44.empty())
-            {
-                RS_Vector spacing(i->getSpacing());
-                spacing.x = apiData.gc_44.front();
-                i->setSpacing(spacing);
-            }
-
-            if (!apiData.gc_45.empty())
-            {
-                RS_Vector spacing(i->getSpacing());
-                spacing.y = apiData.gc_45.front();
-                i->setSpacing(spacing);
-            }
-
-            if (!apiData.gc_50.empty())
-            {
-                i->setAngle(apiData.gc_50.front());
-            }
-
-            if (!apiData.gc_70.empty())
-            {
-                i->setCols(apiData.gc_70.front());
-            }
-
-            if (!apiData.gc_71.empty())
-            {
-                i->setRows(apiData.gc_71.front());
-            }
         }
+        case RS2::EntityInsert: {
+            auto* ins = static_cast<RS_Insert*>(entity);
+            if (!apiData.gc_10.empty()) ins->setInsertionPoint(apiData.gc_10.front());
+
+            RS_Vector scale = ins->getScale();
+            if (!apiData.gc_41.empty()) scale.x = apiData.gc_41.front();
+            if (!apiData.gc_42.empty()) scale.y = apiData.gc_42.front();
+            if (!apiData.gc_43.empty()) scale.z = apiData.gc_43.front();
+            ins->setScale(scale);
+
+            RS_Vector spacing = ins->getSpacing();
+            if (!apiData.gc_44.empty()) spacing.x = apiData.gc_44.front();
+            if (!apiData.gc_45.empty()) spacing.y = apiData.gc_45.front();
+            ins->setSpacing(spacing);
+
+            if (!apiData.gc_50.empty()) ins->setAngle(apiData.gc_50.front());
+            if (!apiData.gc_70.empty()) ins->setCols(static_cast<int>(apiData.gc_70.front()));
+            if (!apiData.gc_71.empty()) ins->setRows(static_cast<int>(apiData.gc_71.front()));
             break;
-        case RS2::EntityMText:
-        {
-            RS_MText* mt = (RS_MText*)entity;
-
-            if (!apiData.gc_10.empty())
-            {
-                mt->moveRef(mt->getInsertionPoint(), apiData.gc_10.front());
-            }
-
-            if (!apiData.text.isEmpty())
-            {
-                mt->setText(apiData.text.front());
-            }
-
-            if (!apiData.style.isEmpty())
-            {
-                mt->setStyle(apiData.style.front());
-            }
         }
+        case RS2::EntityMText: {
+            auto* mt = static_cast<RS_MText*>(entity);
+            if (!apiData.gc_10.empty()) mt->moveRef(mt->getInsertionPoint(), apiData.gc_10.front());
+            if (!apiData.text.isEmpty())  mt->setText(apiData.text);
+            if (!apiData.style.isEmpty()) mt->setStyle(apiData.style);
             break;
-        case RS2::EntityText:
-        {
-            RS_Text* t = (RS_Text*)entity;
-
-            if (!apiData.gc_10.empty())
-            {
-                t->moveRef(t->getInsertionPoint(), apiData.gc_10.front());
-            }
-
-            if (!apiData.text.isEmpty())
-            {
-                t->setText(apiData.text.front());
-            }
-
-            if (!apiData.style.isEmpty())
-            {
-                t->setStyle(apiData.style.front());
-            }
         }
-        entity->setPen(apiData.pen);
+        case RS2::EntityText: {
+            auto* t = static_cast<RS_Text*>(entity);
+            if (!apiData.gc_10.empty()) t->moveRef(t->getInsertionPoint(), apiData.gc_10.front());
+            if (!apiData.text.isEmpty())  t->setText(apiData.text);
+            if (!apiData.style.isEmpty()) t->setStyle(apiData.style);
             break;
+        }
         default:
-        {
             return false;
-        }
-        return true;
     }
-    return false;
+
+    entity->setPen(apiData.pen);
+    entity->update();
+    if (RS_GraphicView* v = getGraphicView()) {
+        v->redraw(RS2::RedrawDrawing);
+    }
+    return true;
 }
+
 
 bool RS_ScriptingApi::getTile(const char *key, std::string &result)
 {
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
+    if (!dialogId) {
+        return false;
+    }
 
-    for (auto & tile : dclTiles)
-    {
-        if(tile->value().dialog_Id != dialogId->value())
-        {
+    for (auto& tile : dclTiles) {
+        if (tile->value().dialog_Id != dialogId->value()) {
             continue;
         }
-        if (noQuotes(tile->value().key) == key)
-        {
-            switch (tile->value().id)
-            {
+        if (noQuotes(tile->value().key) == key) {
+            switch (tile->value().id) {
                 case EDIT_BOX:
-                {
-                    const lclEdit* e = static_cast<const lclEdit*>(tile);
-                    result = qUtf8Printable(e->edit()->text());
-                }
+                    result = qUtf8Printable(static_cast<const lclEdit*>(tile)->edit()->text());
                     break;
-                case LIST_BOX:
-                {
-                    const lclListBox* lb = static_cast<const lclListBox*>(tile);
-                    result = std::to_string(lb->list()->currentRow());
-                }
+                case LIST_BOX: {
+                    auto* lw = static_cast<const lclListBox*>(tile)->list();
+                    if (tile->value().multiple_select) {
+                        QStringList indices;
+                        for (int i = 0; i < lw->count(); ++i) {
+                            if (lw->item(i)->isSelected()) {
+                                indices << QString::number(i);
+                            }
+                        }
+                        result = indices.join(" ").toStdString();
+                    } else {
+                        result = std::to_string(lw->currentRow());
+                    }
                     break;
+                }
                 case BUTTON:
-                {
-                    const lclButton* b = static_cast<const lclButton*>(tile);
-                    result = qUtf8Printable(b->button()->text());
-                }
+                    result = qUtf8Printable(static_cast<const lclButton*>(tile)->button()->text());
                     break;
                 case RADIO_BUTTON:
-                {
-                    const lclButton* rb = static_cast<const lclButton*>(tile);
-                    result = qUtf8Printable(rb->button()->text());
-                }
+                    result = static_cast<const lclRadioButton*>(tile)->button()->isChecked() ? "1" : "0";
+                    break;
+                case TOGGLE:
+                    result = static_cast<const lclToggle*>(tile)->toggle()->isChecked() ? "1" : "0";
                     break;
                 case TEXT:
-                {
-                    const lclLabel* l = static_cast<const lclLabel*>(tile);
-                    result = qUtf8Printable(l->label()->text());
-                }
+                case ERRTILE:
+                    result = qUtf8Printable(static_cast<const lclLabel*>(tile)->label()->text());
                     break;
                 case POPUP_LIST:
-                {
-                    const lclPopupList* pl = static_cast<const lclPopupList*>(tile);
-                    result = std::to_string(pl->list()->currentIndex());
-                }
+                    result = std::to_string(static_cast<const lclPopupList*>(tile)->list()->currentIndex());
+                    break;
+                case SLIDER:
+                    result = std::to_string(static_cast<const lclSlider*>(tile)->slider()->value());
+                    break;
+                case SCROLL:
+                    result = std::to_string(static_cast<const lclScrollBar*>(tile)->slider()->value());
+                    break;
+                case DIAL:
+                    result = std::to_string(static_cast<const lclDial*>(tile)->slider()->value());
                     break;
                 default:
-                {
                     return false;
-                }
-                return true;
             }
-            break;
+            return true;
         }
     }
     return false;
@@ -3102,151 +2505,81 @@ bool RS_ScriptingApi::getTile(const char *key, std::string &result)
 bool RS_ScriptingApi::getAttr(const char *key, const char *attr, std::string &result)
 {
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
+    if (!dialogId) {
+        return false;
+    }
 
-    for (auto & tile : dclTiles)
-    {
-        if(tile->value().dialog_Id != dialogId->value())
-        {
+    for (auto& tile : dclTiles) {
+        if (tile->value().dialog_Id != dialogId->value()) {
             continue;
         }
-        if (noQuotes(tile->value().key) == key)
-        {
+        if (noQuotes(tile->value().key) == key) {
             switch (getDclAttributeId(attr)) {
-            case ACTION:
-                result = tile->value().action;
-                break;
-            case ALIGNMENT:
-                result = std::to_string((int)tile->value().alignment);
-                break;
-            case ALLOW_ACCEPT:
-                result = boolToString(tile->value().allow_accept);
-                break;
-            case ASPECT_RATIO:
-                result = std::to_string(tile->value().aspect_ratio);
-                break;
-            case BIG_INCREMENT:
-                result = std::to_string(tile->value().big_increment);
-                break;
-            case CHILDREN_ALIGNMENT:
-            {
-                for (int i = 0; i < MAX_DCL_POS; i++)
-                {
-                    if (tile->value().children_alignment == dclPosition[i].pos)
-                    {
-                        result = dclPosition[i].name;
-                        break;
+                case ACTION:                result = tile->value().action; break;
+                case ALIGNMENT:             result = std::to_string(static_cast<int>(tile->value().alignment)); break;
+                case ALLOW_ACCEPT:          result = boolToString(tile->value().allow_accept); break;
+                case ASPECT_RATIO:          result = std::to_string(tile->value().aspect_ratio); break;
+                case BIG_INCREMENT:         result = std::to_string(tile->value().big_increment); break;
+                case CHILDREN_ALIGNMENT: {
+                    for (int i = 0; i < MAX_DCL_POS; i++) {
+                        if (tile->value().children_alignment == dclPosition[i].pos) {
+                            result = dclPosition[i].name;
+                            break;
+                        }
                     }
+                    break;
                 }
-            }
-                break;
-            case CHILDREN_FIXED_HEIGHT:
-                result = boolToString(tile->value().children_fixed_height);
-                break;
-            case CHILDREN_FIXED_WIDTH:
-                result = boolToString(tile->value().children_fixed_width);
-                break;
-            case COLOR:
-            {
-                for (int i = 0; i < MAX_DCL_COLOR; i++)
-                {
-                    if (tile->value().color == dclColor[i].color)
-                    {
-                        result = dclColor[i].name;
-                        break;
+                case CHILDREN_FIXED_HEIGHT: result = boolToString(tile->value().children_fixed_height); break;
+                case CHILDREN_FIXED_WIDTH:  result = boolToString(tile->value().children_fixed_width); break;
+                case COLOR: {
+                    bool found = false;
+                    for (int i = 0; i < MAX_DCL_COLOR; i++) {
+                        if (tile->value().color == dclColor[i].color) {
+                            result = dclColor[i].name;
+                            found = true;
+                            break;
+                        }
                     }
-                }
-                result = std::to_string((int)tile->value().color);
-                break;
-            }
-            case EDIT_LIMIT:
-                result = std::to_string(tile->value().edit_limit);
-                break;
-            case EDIT_WIDTH:
-                result = std::to_string(tile->value().edit_width);
-                break;
-            case FIXED_HEIGHT:
-                result = boolToString(tile->value().fixed_height);
-                break;
-            case FIXED_WIDTH:
-                result = boolToString(tile->value().fixed_width);
-                break;
-            case FIXED_WIDTH_FONT:
-                result = boolToString(tile->value().fixed_width_font);
-                break;
-            case HEIGHT:
-                result = std::to_string(tile->value().height);
-                break;
-            case INITIAL_FOCUS:
-                result = tile->value().initial_focus;
-                break;
-            case IS_BOLD:
-                result = boolToString(tile->value().is_bold);
-                break;
-            case IS_CANCEL:
-                result = boolToString(tile->value().is_cancel);
-                break;
-            case IS_DEFAULT:
-                result = boolToString(tile->value().is_default);
-                break;
-            case IS_ENABLED:
-                result = boolToString(tile->value().is_enabled);
-                break;
-            case IS_TAB_STOP:
-                result = boolToString(tile->value().is_tab_stop);
-                break;
-            case KEY:
-                result = tile->value().key;
-                break;
-            case LABEL:
-                result = tile->value().label;
-                break;
-            case LAYOUT:
-            {
-                for (int i = 0; i < MAX_DCL_POS; i++)
-                {
-                    if (tile->value().layout == dclPosition[i].pos)
-                    {
-                        result = dclPosition[i].name;
-                        break;
+                    if (!found) {
+                        result = std::to_string(static_cast<int>(tile->value().color));
                     }
+                    break;
                 }
-            }
-                break;
-            case LIST:
-                result = tile->value().list;
-                break;
-            case MAX_VALUE:
-                result = std::to_string(tile->value().max_value);
-                break;
-            case MIN_VALUE:
-                result = std::to_string(tile->value().min_value);
-                break;
-            case MNEMONIC:
-                result = tile->value().mnemonic;
-                break;
-            case MULTIPLE_SELECT:
-                result = boolToString(tile->value().multiple_select);
-                break;
-            case PASSWORD_CHAR:
-                result = tile->value().password_char;
-                break;
-            case SMALL_INCREMENT:
-                result = std::to_string(tile->value().small_increment);
-                break;
-            case TABS:
-                result = tile->value().tabs;
-                break;
-            case TAB_TRUNCATE:
-                result = boolToString(tile->value().tab_truncate);
-                break;
-            case VALUE:
-                result = tile->value().value;
-                break;
-            case WIDTH:
-                result = std::to_string(tile->value().width);
-                break;
-            default:
-                return false;
+                case EDIT_LIMIT:            result = std::to_string(tile->value().edit_limit); break;
+                case EDIT_WIDTH:            result = std::to_string(tile->value().edit_width); break;
+                case FIXED_HEIGHT:          result = boolToString(tile->value().fixed_height); break;
+                case FIXED_WIDTH:           result = boolToString(tile->value().fixed_width); break;
+                case FIXED_WIDTH_FONT:      result = boolToString(tile->value().fixed_width_font); break;
+                case HEIGHT:                result = std::to_string(tile->value().height); break;
+                case INITIAL_FOCUS:         result = tile->value().initial_focus; break;
+                case IS_BOLD:               result = boolToString(tile->value().is_bold); break;
+                case IS_CANCEL:             result = boolToString(tile->value().is_cancel); break;
+                case IS_DEFAULT:            result = boolToString(tile->value().is_default); break;
+                case IS_ENABLED:            result = boolToString(tile->value().is_enabled); break;
+                case IS_TAB_STOP:           result = boolToString(tile->value().is_tab_stop); break;
+                case KEY:                   result = tile->value().key; break;
+                case LABEL:                 result = tile->value().label; break;
+                case LAYOUT: {
+                    for (int i = 0; i < MAX_DCL_POS; i++) {
+                        if (tile->value().layout == dclPosition[i].pos) {
+                            result = dclPosition[i].name;
+                            break;
+                        }
+                    }
+                    break;
+                }
+                case LIST:                  result = tile->value().list; break;
+                case MAX_VALUE:             result = std::to_string(tile->value().max_value); break;
+                case MIN_VALUE:             result = std::to_string(tile->value().min_value); break;
+                case MNEMONIC:              result = tile->value().mnemonic; break;
+                case MULTIPLE_SELECT:       result = boolToString(tile->value().multiple_select); break;
+                case PASSWORD_CHAR:         result = tile->value().password_char; break;
+                case SMALL_INCREMENT:       result = std::to_string(tile->value().small_increment); break;
+                case TABS:                  result = tile->value().tabs; break;
+                case TAB_TRUNCATE:          result = boolToString(tile->value().tab_truncate); break;
+                case VALUE:                 result = tile->value().value; break;
+                case WIDTH:                 result = std::to_string(tile->value().width); break;
+                default:                    return false;
             }
             return true;
         }
@@ -3257,192 +2590,51 @@ bool RS_ScriptingApi::getAttr(const char *key, const char *attr, std::string &re
 bool RS_ScriptingApi::modeTile(const char *key, int mode)
 {
     const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
+    if (!dialogId) {
+        return false;
+    }
 
-    for (auto & tile : dclTiles)
-    {
-        if(tile->value().dialog_Id != dialogId->value())
-        {
+    auto applyWidgetMode = [mode](QWidget* w) -> bool {
+        switch (mode) {
+            case 0: w->setEnabled(true);  return true;
+            case 1: w->setEnabled(false); return true;
+            case 2: w->setFocus();        return true;
+            default: return false;
+        }
+    };
+
+    for (auto& tile : dclTiles) {
+        if (tile->value().dialog_Id != dialogId->value()) {
             continue;
         }
 
-        if (noQuotes(tile->value().key) == key)
-        {
-            switch (tile->value().id)
-            {
-            case EDIT_BOX:
-            {
-                qDebug() << "modeTile EDIT_BOX";
-                const lclEdit* e = static_cast<const lclEdit*>(tile);
-                switch (mode)
-                {
-                    case 0:
-                    {
-                        e->edit()->setEnabled(true);
-                    }
-                        break;
-                    case 1:
-                    {
-                        e->edit()->setEnabled(false);
-                    }
-                        break;
-                    case 2:
-                    {
-                        e->edit()->setFocus();
-                    }
-                        break;
-                    case 3:
-                    {
-                        e->edit()->selectAll();
-                    }
-                        break;
-                    default:
-                        return false;
+        if (noQuotes(tile->value().key) == key) {
+            switch (tile->value().id) {
+                case EDIT_BOX: {
+                    auto* e = static_cast<const lclEdit*>(tile)->edit();
+                    if (mode == 3) { e->selectAll(); return true; }
+                    return applyWidgetMode(e);
                 }
-            }
-            break;
-            case LIST_BOX:
-            {
-                qDebug() << "modeTile LIST_BOX";
-                const lclListBox* e = static_cast<const lclListBox*>(tile);
-                switch (mode)
-                {
-                    case 0:
-                    {
-                        e->list()->setEnabled(true);
-                    }
-                        break;
-                    case 1:
-                    {
-                        e->list()->setEnabled(false);
-                    }
-                        break;
-                    case 2:
-                    {
-                        e->list()->setFocus();
-                    }
-                        break;
-                    case 3:
-                    {
-                        e->list()->selectAll();
-                    }
-                        break;
-                    default:
-                        return false;
+                case LIST_BOX: {
+                    auto* lb = static_cast<const lclListBox*>(tile)->list();
+                    if (mode == 3) { lb->selectAll(); return true; }
+                    return applyWidgetMode(lb);
                 }
+                case BUTTON:       return applyWidgetMode(static_cast<const lclButton*>(tile)->button());
+                case RADIO_BUTTON: return applyWidgetMode(static_cast<const lclRadioButton*>(tile)->button());
+                case TOGGLE:       return applyWidgetMode(static_cast<const lclToggle*>(tile)->toggle());
+                case TEXT:         return applyWidgetMode(static_cast<const lclLabel*>(tile)->label());
+                case POPUP_LIST:   return applyWidgetMode(static_cast<const lclPopupList*>(tile)->list());
+                case SLIDER:       return applyWidgetMode(static_cast<const lclSlider*>(tile)->slider());
+                case SCROLL:       return applyWidgetMode(static_cast<const lclScrollBar*>(tile)->slider());
+                case DIAL:         return applyWidgetMode(static_cast<const lclDial*>(tile)->slider());
+                default:           return false;
             }
-            break;
-            case BUTTON:
-            {
-                qDebug() << "modeTile BUTTON";
-                const lclButton* b = static_cast<const lclButton*>(tile);
-                switch (mode)
-                {
-                    case 0:
-                    {
-                        b->button()->setEnabled(true);
-                    }
-                        break;
-                    case 1:
-                    {
-                        b->button()->setEnabled(false);
-                    }
-                        break;
-                    case 2:
-                    {
-                        b->button()->setFocus();
-                    }
-                        break;
-                    default:
-                        return false;
-                }
-            }
-            break;
-            case RADIO_BUTTON:
-            {
-                qDebug() << "modeTile RADIO_BUTTON";
-                const lclButton* rb = static_cast<const lclButton*>(tile);
-                switch (mode)
-                {
-                    case 0:
-                    {
-                        rb->button()->setEnabled(true);
-                    }
-                        break;
-                    case 1:
-                    {
-                        rb->button()->setEnabled(false);
-                    }
-                        break;
-                    case 2:
-                    {
-                        rb->button()->setFocus();
-                    }
-                        break;
-                    default:
-                        return false;
-                }
-            }
-            break;
-            case TEXT:
-            {
-                qDebug() << "modeTile TEXT";
-                const lclLabel* l = static_cast<const lclLabel*>(tile);
-                switch (mode)
-                {
-                    case 0:
-                    {
-                        l->label()->setEnabled(true);
-                    }
-                        break;
-                    case 1:
-                    {
-                        l->label()->setEnabled(false);
-                    }
-                        break;
-                    case 2:
-                    {
-                        l->label()->setFocus();
-                    }
-                        break;
-                    default:
-                        return false;
-                }
-            }
-            break;
-            case POPUP_LIST:
-            {
-                qDebug() << "modeTile POPUP_LIST";
-                const lclPopupList* pl = static_cast<const lclPopupList*>(tile);
-                switch (mode)
-                {
-                    case 0:
-                    {
-                        pl->list()->setEnabled(true);
-                    }
-                       break;
-                    case 1:
-                    {
-                        pl->list()->setEnabled(false);
-                    }
-                        break;
-                    case 2:
-                    {
-                        pl->list()->setFocus();
-                    }
-                        break;
-                    default:
-                        return false;
-                }
-            }
-                break;
-            default:
-                return false;
-            }
-            return true;
         }
     }
     return false;
 }
+
 
 bool RS_ScriptingApi::startList(const char *key, int operation, int index)
 {
@@ -3510,6 +2702,7 @@ bool RS_ScriptingApi::addList(const char *val, std::string &result)
                         }
                         const lclInteger *index = VALUE_CAST(lclInteger, dclEnv->get("start_list_index"));
                         QListWidgetItem *item = lb->list()->item(index->value());
+                        if (!item) return false; // protect Out-of-Range-Index!
                         item->setText(val);
                         result = std::string(val);
                         return true;
@@ -4340,358 +3533,234 @@ bool RS_ScriptingApi::setvar(const char *var, double v1, double v2, const char *
 
 RS_ScriptingApi::SysVarResult RS_ScriptingApi::getvar(const char *var, int &int_result, double &v1_result, double &v2_result, double &v3_result, std::string &str_result)
 {
-
     RS_Graphic *graphic = getGraphic();
-
-    if(!graphic)
-    {
+    if (!graphic) {
         return RS_ScriptingApi::None;
     }
 
-    const QString sysvar = var;
+    const QString sysvar = QString(var).toUpper();
 
-    if (sysvar.toUpper() == "ACADVER")
-    {
+    if (sysvar == "ACADVER") {
         QString acadver = graphic->getVariableString("$ACADVER", "");
         static const QRegularExpression regexp(QStringLiteral("[a-zA-Z]"));
         acadver.replace(regexp, "");
         str_result = acadver.toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else if (sysvar.toUpper() == "ANGBASE")
-    {
+    else if (sysvar == "ANGBASE") {
         v1_result = graphic->getVariableDouble("$ANGBASE", 0.0);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "ANGDIR")
-    {
+    else if (sysvar == "ANGDIR") {
         int_result = graphic->getVariableInt("$ANGDIR", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "AUNITS")
-    {
+    else if (sysvar == "AUNITS") {
         int_result = graphic->getVariableInt("$AUNITS", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "AUPREC")
-    {
+    else if (sysvar == "AUPREC") {
         int_result = graphic->getVariableInt("$AUPREC", 4);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "CLAYER")
-    {
+    else if (sysvar == "CLAYER") {
         str_result = graphic->getVariableString("$CLAYER", "0").toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else if (sysvar.toUpper() == "DIMSTYLE")
-    {
+    else if (sysvar == "DIMSTYLE") {
         str_result = graphic->getVariableString("$DIMSTYLE", "Standard").toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else if (sysvar.toUpper() == "DIMSCALE")
-    {
+    else if (sysvar == "DIMSCALE") {
         v1_result = graphic->getVariableDouble("$DIMSCALE", 1.0);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMASZ")
-    {
+    else if (sysvar == "DIMASZ") {
         v1_result = graphic->getVariableDouble("$DIMASZ", 2.5);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMEXO")
-    {
+    else if (sysvar == "DIMEXO") {
         v1_result = graphic->getVariableDouble("$DIMEXO", 0.625);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMEXE")
-    {
+    else if (sysvar == "DIMEXE") {
         v1_result = graphic->getVariableDouble("$DIMEXE", 1.25);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMFXL")
-    {
+    else if (sysvar == "DIMFXL") {
         v1_result = graphic->getVariableDouble("$DIMFXL", 1.0);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMTXT")
-    {
+    else if (sysvar == "DIMTXT") {
         v1_result = graphic->getVariableDouble("$DIMTXT", 2.5);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMTSZ")
-    {
+    else if (sysvar == "DIMTSZ") {
         v1_result = graphic->getVariableDouble("$DIMTSZ", 2.5);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMLFAC")
-    {
+    else if (sysvar == "DIMLFAC") {
         v1_result = graphic->getVariableDouble("$DIMLFAC", 1.0);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMGAP")
-    {
+    else if (sysvar == "DIMGAP") {
         v1_result = graphic->getVariableDouble("$DIMGAP", 0.625);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "DIMTIH")
-    {
+    else if (sysvar == "DIMTIH") {
         int_result = graphic->getVariableInt("$DIMTIH", 2);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMZIN")
-    {
+    else if (sysvar == "DIMZIN") {
         int_result = graphic->getVariableInt("$DIMZIN", 1);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMAZIN")
-    {
+    else if (sysvar == "DIMAZIN") {
         int_result = graphic->getVariableInt("$DIMAZIN", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMCLRD")
-    {
+    else if (sysvar == "DIMCLRD") {
         int_result = graphic->getVariableInt("$DIMCLRD", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMCLRE")
-    {
+    else if (sysvar == "DIMCLRE") {
         int_result = graphic->getVariableInt("$DIMCLRE", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMCLRT")
-    {
+    else if (sysvar == "DIMCLRT") {
         int_result = graphic->getVariableInt("$DIMCLRT", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMADEC")
-    {
+    else if (sysvar == "DIMADEC") {
         int_result = graphic->getVariableInt("$DIMADEC", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMDEC")
-    {
+    else if (sysvar == "DIMDEC") {
         int_result = graphic->getVariableInt("$DIMDEC", 2);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMAUNI")
-    {
+    else if (sysvar == "DIMAUNIT") {
         int_result = graphic->getVariableInt("$DIMAUNIT", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMLUNIT")
-    {
+    else if (sysvar == "DIMLUNIT") {
         int_result = graphic->getVariableInt("$DIMLUNIT", 2);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMDSEP")
-    {
+    else if (sysvar == "DIMDSEP") {
         int_result = graphic->getVariableInt("$DIMDSEP", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMFXLON")
-    {
+    else if (sysvar == "DIMFXLON") {
         int_result = graphic->getVariableInt("$DIMFXLON", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMTXSTY")
-    {
+    else if (sysvar == "DIMTXSTY") {
         str_result = graphic->getVariableString("$DIMTXSTY", "standard").toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else if (sysvar.toUpper() == "DIMLWD")
-    {
+    else if (sysvar == "DIMLWD") {
         int_result = graphic->getVariableInt("$DIMLWD", -2);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DIMLWE")
-    {
+    else if (sysvar == "DIMLWE") {
         int_result = graphic->getVariableInt("$DIMLWE", -2);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "DWGCODEPAGE")
-    {
+    else if (sysvar == "DWGCODEPAGE") {
         str_result = graphic->getVariableString("$DWGCODEPAGE", "ANSI_1252").toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else if (sysvar.toUpper() == "EXTMIN")
-    {
-#if 0
-        const RS_Vector ext = graphic->getVariableVector("$EXTMIN", RS_Vector(0.0, 0.0,0.0));
-#else
+    else if (sysvar == "EXTMIN") {
         const RS_Vector extMin = graphic->getMin();
-#endif
         v1_result = extMin.x;
         v2_result = extMin.y;
         v3_result = extMin.z;
         return RS_ScriptingApi::Vector3D;
     }
-
-    else if (sysvar.toUpper() == "EXTMAX")
-    {
-#if 0
-        const RS_Vector ext = graphic->getVariableVector("$EXTMAX" , RS_Vector(0.0, 0.0,0.0));
-#else
+    else if (sysvar == "EXTMAX") {
         const RS_Vector extMax = graphic->getMax();
-#endif
         v1_result = extMax.x;
         v2_result = extMax.y;
         v3_result = extMax.z;
         return RS_ScriptingApi::Vector3D;
     }
-
-    else if (sysvar.toUpper() == "GRIDMODE")
-    {
-        int_result = graphic->getVariableInt("$GRIDMODE" , 1);
+    else if (sysvar == "GRIDMODE") {
+        int_result = graphic->getVariableInt("$GRIDMODE", 1);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "GRIDUNIT")
-    {
-        const RS_Vector spacing = graphic->getVariableVector("$GRIDUNIT" , RS_Vector(0.0,0.0));
-
+    else if (sysvar == "GRIDUNIT") {
+        const RS_Vector spacing = graphic->getVariableVector("$GRIDUNIT", RS_Vector(0.0, 0.0));
         v1_result = spacing.x;
         v2_result = spacing.y;
         return RS_ScriptingApi::Vector2D;
     }
-
-    else if ("INPUTHISTORYMODE")
-    {
+    else if (sysvar == "INPUTHISTORYMODE") {
         int_result = LC_GET_INT("INPUTHISTORYMODE", 1);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "INSUNITS")
-    {
+    else if (sysvar == "INSUNITS") {
         int_result = graphic->getVariableInt("$INSUNITS", 0);
         return RS_ScriptingApi::Int;
     }
-
-#if 0
-    else if (sysvar.toUpper() == "JOINSTYLE")
-    {
-        int_result = graphic->getVariableDouble("$JOINSTYLE", -999.9);
-        return RS_ScriptingApi::Int;
-    }
-#endif
-
-    else if (sysvar.toUpper() == "LUNITS")
-    {
+    else if (sysvar == "LUNITS") {
         int_result = graphic->getVariableInt("$LUNITS", 2);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "LUPREC")
-    {
+    else if (sysvar == "LUPREC") {
         int_result = graphic->getVariableInt("$LUPREC", 4);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "PDMODE")
-    {
-        int_result = graphic->getVariableInt("$PDMODE" , LC_DEFAULTS_PDMode);
+    else if (sysvar == "PDMODE") {
+        int_result = graphic->getVariableInt("$PDMODE", LC_DEFAULTS_PDMode);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "PDSIZE")
-    {
-        int_result = graphic->getVariableDouble("$PDSIZE", LC_DEFAULTS_PDSize);
-        return RS_ScriptingApi::Int;
+    else if (sysvar == "PDSIZE") {
+        v1_result = graphic->getVariableDouble("$PDSIZE", LC_DEFAULTS_PDSize);
+        return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "PSVPSCALE")
-    {
+    else if (sysvar == "PSVPSCALE") {
         v1_result = graphic->getVariableDouble("$PSVPSCALE", 1.0);
         return RS_ScriptingApi::Double;
     }
-
-    else if (sysvar.toUpper() == "UCSNAME")
-    {
+    else if (sysvar == "UCSNAME") {
         str_result = graphic->getVariableString("$UCSNAME", "").toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else if (sysvar.toUpper() == "UCSORG")
-    {
-        const RS_Vector origin = graphic->getVariableVector("$UCSORG" , RS_Vector(0.0,0.0));
+    else if (sysvar == "UCSORG") {
+        const RS_Vector origin = graphic->getVariableVector("$UCSORG", RS_Vector(0.0, 0.0));
         v1_result = origin.x;
         v2_result = origin.y;
         return RS_ScriptingApi::Vector2D;
     }
-
-    else if (sysvar.toUpper() == "UCSORTHOVIEW")
-    {
-        int_result = graphic->getVariableDouble("$UCSORTHOVIEW", 0);
+    else if (sysvar == "UCSORTHOVIEW") {
+        int_result = graphic->getVariableInt("$UCSORTHOVIEW", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "UCSXDIR")
-    {
-        const RS_Vector xAxis = graphic->getVariableVector("$UCSXDIR" , RS_Vector(0.0,0.0));
+    else if (sysvar == "UCSXDIR") {
+        const RS_Vector xAxis = graphic->getVariableVector("$UCSXDIR", RS_Vector(0.0, 0.0));
         v1_result = xAxis.x;
         v2_result = xAxis.y;
         return RS_ScriptingApi::Vector2D;
     }
-
-    else if (sysvar.toUpper() == "UCSYDIR")
-    {
-        const RS_Vector yAxis = graphic->getVariableVector("$UCSYDIR" , RS_Vector(0.0,0.0));
+    else if (sysvar == "UCSYDIR") {
+        const RS_Vector yAxis = graphic->getVariableVector("$UCSYDIR", RS_Vector(0.0, 0.0));
         v1_result = yAxis.x;
         v2_result = yAxis.y;
         return RS_ScriptingApi::Vector2D;
     }
-
-    else if (sysvar.toUpper() == "SNAPSTYL")
-    {
+    else if (sysvar == "SNAPSTYL") {
         int_result = graphic->getVariableInt("$SNAPSTYLE", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "SNAPISOPAIR")
-    {
+    else if (sysvar == "SNAPISOPAIR") {
         int_result = graphic->getVariableInt("$SNAPISOPAIR", 0);
         return RS_ScriptingApi::Int;
     }
-
-    else if (sysvar.toUpper() == "TEXTSTYLE")
-    {
+    else if (sysvar == "TEXTSTYLE") {
         str_result = graphic->getVariableString("$TEXTSTYLE", "Standard").toStdString();
         return RS_ScriptingApi::String;
     }
-
-    else
-    {}
 
     return RS_ScriptingApi::None;
 }
@@ -4699,42 +3768,501 @@ RS_ScriptingApi::SysVarResult RS_ScriptingApi::getvar(const char *var, int &int_
 RS_EntityContainer* RS_ScriptingApi::getContainer() const
 {
     auto& appWin = QC_ApplicationWindow::getAppWindow();
-    RS_GraphicView* graphicView = appWin->getCurrentGraphicView();;
-    return graphicView == NULL ? NULL : graphicView->getDocument();
+    if (!appWin) {
+        return nullptr;
+    }
+    RS_GraphicView* graphicView = appWin->getCurrentGraphicView();
+    return graphicView == nullptr ? nullptr : graphicView->getDocument();
 }
 
 RS_Document* RS_ScriptingApi::getDocument() const
 {
     auto& appWin = QC_ApplicationWindow::getAppWindow();
-    return appWin->getCurrentDocument();
+    return appWin ? appWin->getCurrentDocument() : nullptr;
 }
 
 RS_Graphic* RS_ScriptingApi::getGraphic() const
 {
-    auto& appWin=QC_ApplicationWindow::getAppWindow();
-    RS_Document* d = appWin->getCurrentDocument();
-
-    if (d && d->rtti()==RS2::EntityGraphic)
-    {
-        RS_Graphic* graphic = (RS_Graphic*)d;
-        if (graphic==NULL) {
-            return NULL;
-        }
-        return graphic;
+    auto& appWin = QC_ApplicationWindow::getAppWindow();
+    if (!appWin) {
+        return nullptr;
     }
-    return NULL;
+    RS_Document* d = appWin->getCurrentDocument();
+    if (d && d->rtti() == RS2::EntityGraphic) {
+        return static_cast<RS_Graphic*>(d);
+    }
+    return nullptr;
 }
 
 RS_GraphicView* RS_ScriptingApi::getGraphicView() const
 {
-    auto& appWin=QC_ApplicationWindow::getAppWindow();
-    return appWin->getCurrentGraphicView();
+    auto& appWin = QC_ApplicationWindow::getAppWindow();
+    return appWin ? appWin->getCurrentGraphicView() : nullptr;
 }
 
 LC_GraphicViewport* RS_ScriptingApi::getViewPort() const
 {
     RS_GraphicView *gv = getGraphicView();
-    return gv == NULL ? NULL : gv->getViewPort();
+    return gv == nullptr ? nullptr : gv->getViewPort();
+}
+
+bool RS_ScriptingApi::ssmemb(unsigned int id, unsigned int ss) const
+{
+    lclValuePtr value = shadowEnv->get(getSelectionName(ss));
+    if (!value) {
+        return false;
+    }
+    const lclList* list = DYNAMIC_CAST(lclList, value);
+    if (!list || list->isEmpty()) {
+        return false;
+    }
+
+    for (auto it = list->begin(), end = list->end(); it != end; ++it) {
+        if (const lclInteger* idVal = DYNAMIC_CAST(lclInteger, *it)) {
+            if (idVal->value() == id) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool RS_ScriptingApi::sssetfirst(unsigned int ss)
+{
+    RS_Document* doc = getDocument();
+    RS_GraphicView* gv = getGraphicView();
+    RS_EntityContainer* container = getContainer();
+    if (!doc || !gv || !container) {
+        return false;
+    }
+
+    // Zuerst aktuelle Auswahl aufheben (entspricht (sssetfirst nil nil))
+    RS_Selection sel(gv);
+    sel.selectAll(false);
+
+    if (ss == 0) {
+        gv->redraw(RS2::RedrawDrawing);
+        return true;
+    }
+
+    lclValuePtr value = shadowEnv->get(getSelectionName(ss));
+    if (!value) {
+        return false;
+    }
+    const lclList* list = DYNAMIC_CAST(lclList, value);
+    if (!list) {
+        return false;
+    }
+
+    for (auto it = list->begin(), end = list->end(); it != end; ++it) {
+        if (const lclInteger* idVal = DYNAMIC_CAST(lclInteger, *it)) {
+            unsigned int targetId = idVal->value();
+            for (auto e : *container) {
+                if (e->getId() == targetId && e->isAlive()) {
+                    sel.selectSingle(e);
+                    break;
+                }
+            }
+        }
+    }
+
+    gv->redraw(RS2::RedrawDrawing);
+    return true;
+}
+
+bool RS_ScriptingApi::ssgetByData(const RS_ScriptingApiData &apiData, unsigned int &id)
+{
+    std::vector<unsigned int> selection_set;
+    if (!getSelectionByData(apiData, selection_set) || selection_set.empty()) {
+        return false;
+    }
+
+    lclValueVec* items = new lclValueVec(selection_set.size());
+    for (size_t i = 0; i < selection_set.size(); ++i) {
+        (*items)[i] = lcl::integer(selection_set[i]);
+    }
+
+    id = getNewSelectionId();
+    shadowEnv->set(getSelectionName(id), lcl::list(items));
+    return true;
+}
+
+bool RS_ScriptingApi::ssgetAll(unsigned int &id)
+{
+    std::vector<unsigned int> selection_set;
+    if (!selectAll(selection_set) || selection_set.empty()) {
+        return false;
+    }
+
+    lclValueVec* items = new lclValueVec(selection_set.size());
+    for (size_t i = 0; i < selection_set.size(); ++i) {
+        (*items)[i] = lcl::integer(selection_set[i]);
+    }
+
+    id = getNewSelectionId();
+    shadowEnv->set(getSelectionName(id), lcl::list(items));
+    return true;
+}
+
+bool RS_ScriptingApi::clientDataTile(const char *key, const char *data)
+{
+    const lclInteger *dialogId = VALUE_CAST(lclInteger, dclEnv->get("load_dialog_id"));
+    if (!dialogId || !key || !data) {
+        return false;
+    }
+    dclEnv->set(std::to_string(dialogId->value()) + "_" + key + "_data", lcl::string(data));
+    return true;
+}
+
+
+bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out) const
+{
+    RS_Graphic *graphic = getGraphic();
+    if (!graphic || id == 0) {
+        return false;
+    }
+
+    RS_Entity *e = nullptr;
+    for (RS_Entity *cand = graphic->firstEntity(RS2::ResolveNone);
+         cand; cand = graphic->nextEntity(RS2::ResolveNone))
+    {
+        if (cand->isAlive() && cand->getId() == id) {
+            e = cand;
+            break;
+        }
+    }
+
+    if (!e) {
+        return false;
+    }
+
+    out = RS_ScriptingApiData();
+    out.id.push_back(e->getId());
+    out.parentId = e->getParent() ? e->getParent()->getId() : 0;
+    out.handle = QString::fromStdString(getEntityHndl(e->getId()));
+
+    RS_Pen pen = e->getPen(false);
+    out.pen = pen;
+
+    if (pen.getLineType() != RS2::LineByLayer) {
+        out.linetype = LC_LineTypeNames::lineTypeToName(pen.getLineType());
+    }
+
+    if (pen.getWidth() != RS2::WidthByLayer) {
+        int width = static_cast<int>(pen.getWidth());
+        out.dxfWidth = (width < 0) ? 1.0 : double(width) / 100.0;
+        out.gc_lineWidth.push_back(width);
+    }
+
+    RS_Color color = pen.getColor();
+    if (!color.isByLayer()) {
+        int exact_rgb = -1;
+        out.gc_62.push_back(LC_ColorNumbers::colorToNumber(color, &exact_rgb));
+        if (exact_rgb >= 0) {
+            out.exactRgb = exact_rgb;
+            out.gc_420.push_back(exact_rgb);
+        }
+    }
+
+    out.layer = e->getLayer() ? e->getLayer()->getName() : QStringLiteral("0");
+    out.gc_100.push_back(QStringLiteral("AcDbEntity"));
+
+    switch (e->rtti())
+    {
+        case RS2::EntityPoint: {
+            auto* p = static_cast<RS_Point*>(e);
+            out.etype = QStringLiteral("POINT");
+            out.gc_100.push_back(QStringLiteral("AcDbPoint"));
+            out.gc_10.push_back(p->getPos());
+            break;
+        }
+        case RS2::EntityLine: {
+            auto* l = static_cast<RS_Line*>(e);
+            out.etype = QStringLiteral("LINE");
+            out.gc_100.push_back(QStringLiteral("AcDbLine"));
+            out.gc_10.push_back(l->getStartpoint());
+            out.gc_11.push_back(l->getEndpoint());
+            break;
+        }
+        case RS2::EntityCircle: {
+            auto* c = static_cast<RS_Circle*>(e);
+            out.etype = QStringLiteral("CIRCLE");
+            out.gc_100.push_back(QStringLiteral("AcDbCircle"));
+            out.gc_10.push_back(c->getCenter());
+            out.gc_40.push_back(c->getRadius());
+            break;
+        }
+        case RS2::EntityArc: {
+            auto* a = static_cast<RS_Arc*>(e);
+            out.etype = QStringLiteral("ARC");
+            out.gc_100.push_back(QStringLiteral("AcDbArc"));
+            out.gc_10.push_back(a->getCenter());
+            out.gc_40.push_back(a->getRadius());
+            out.gc_50.push_back(a->isReversed() ? a->getAngle2() : a->getAngle1());
+            out.gc_51.push_back(a->isReversed() ? a->getAngle1() : a->getAngle2());
+            break;
+        }
+        case RS2::EntityEllipse: {
+            auto* el = static_cast<RS_Ellipse*>(e);
+            out.etype = QStringLiteral("ELLIPSE");
+            out.gc_100.push_back(QStringLiteral("AcDbEllipse"));
+            out.gc_10.push_back(el->getCenter());
+            out.gc_11.push_back(el->getMajorP());
+            out.gc_40.push_back(el->getRatio());
+            out.gc_41.push_back(el->isReversed() ? el->getData().angle2 : el->getData().angle1);
+            out.gc_42.push_back(el->isReversed() ? el->getData().angle1 : el->getData().angle2);
+            break;
+        }
+        case RS2::EntitySolid: {
+            auto* sol = static_cast<RS_Solid*>(e);
+            out.etype = QStringLiteral("SOLID");
+            out.gc_100.push_back(QStringLiteral("AcDbTrace"));
+            out.gc_10.push_back(sol->getCorner(0));
+            out.gc_11.push_back(sol->getCorner(1));
+            out.gc_12.push_back(sol->getCorner(2));
+            if (!sol->isTriangle()) {
+                out.gc_13.push_back(sol->getCorner(3));
+            }
+            break;
+        }
+        case RS2::EntityPolyline: {
+            auto* pl = static_cast<RS_Polyline*>(e);
+            bool is3d = false;
+            for (const auto& v : pl->getRefPoints()) {
+                if (v.z != 0.0) { is3d = true; break; }
+            }
+
+            if (is3d) {
+                out.etype = QStringLiteral("POLYLINE");
+                out.gc_100.push_back(QStringLiteral("AcDb3dPolyline"));
+                out.gc_70.push_back(8 | (pl->isClosed() ? 1 : 0));
+            } else {
+                out.etype = QStringLiteral("LWPOLYLINE");
+                out.gc_100.push_back(QStringLiteral("AcDbPolyline"));
+                out.gc_70.push_back(pl->isClosed() ? 1 : 0);
+
+                RS_Entity* lastSeg = nullptr;
+                for (RS_Entity* seg = pl->firstEntity(RS2::ResolveNone);
+                     seg; seg = pl->nextEntity(RS2::ResolveNone))
+                {
+                    lastSeg = seg;
+                    double bulge = 0.0;
+                    if (seg->rtti() == RS2::EntityArc) {
+                        auto* arc = static_cast<RS_Arc*>(seg);
+                        double sweep = arc->getAngleLength();
+                        bulge = std::tan(sweep / 4.0) * (arc->isReversed() ? -1.0 : 1.0);
+                    }
+                    out.gc_10.push_back(seg->getStartpoint());
+                    out.gc_40.push_back(0.0);
+                    out.gc_41.push_back(0.0);
+                    out.gc_42.push_back(bulge);
+                }
+                if (lastSeg && !pl->isClosed()) {
+                    out.gc_10.push_back(lastSeg->getEndpoint());
+                    out.gc_40.push_back(0.0);
+                    out.gc_41.push_back(0.0);
+                    out.gc_42.push_back(0.0);
+                }
+            }
+            break;
+        }
+        case RS2::EntitySpline: {
+            auto* spl = static_cast<RS_Spline*>(e);
+            out.etype = QStringLiteral("SPLINE");
+            out.gc_100.push_back(QStringLiteral("AcDbSpline"));
+            out.gc_70.push_back(spl->isClosed() ? 1 : 8);
+            out.gc_71.push_back(spl->getDegree());
+            out.gc_72.push_back(spl->getNumberOfKnots());
+            out.gc_73.push_back(static_cast<int>(spl->getNumberOfControlPoints()));
+            out.gc_74.push_back(0);
+            out.gc_42.push_back(1e-07);
+            out.gc_43.push_back(1e-07);
+            out.gc_44.push_back(1e-07);
+            for (const auto& cp : spl->getControlPoints()) {
+                out.gc_10.push_back(cp);
+            }
+            for (double k : spl->getData().knotslist) {
+                out.gc_40.push_back(k);
+            }
+            break;
+        }
+        case RS2::EntityInsert: {
+            auto* ins = static_cast<RS_Insert*>(e);
+            out.etype = QStringLiteral("INSERT");
+            out.block = ins->getName();
+            out.gc_100.push_back(QStringLiteral("AcDbBlockReference"));
+            out.gc_10.push_back(ins->getInsertionPoint());
+            out.gc_41.push_back(ins->getScale().x);
+            out.gc_42.push_back(ins->getScale().y);
+            out.gc_43.push_back(ins->getScale().z);
+            out.gc_50.push_back(ins->getAngle() * 180.0 / M_PI);
+            out.gc_70.push_back(ins->getCols());
+            out.gc_71.push_back(ins->getRows());
+            out.gc_44.push_back(ins->getSpacing().y);
+            out.gc_45.push_back(ins->getSpacing().x);
+            break;
+        }
+        case RS2::EntityMText: {
+            auto* t = static_cast<RS_MText*>(e);
+            out.etype = QStringLiteral("MTEXT");
+            out.text = t->getText();
+            out.style = t->getStyle();
+            out.gc_100.push_back(QStringLiteral("AcDbMText"));
+            out.gc_10.push_back(t->getInsertionPoint());
+            out.gc_40.push_back(t->getUsedTextHeight());
+            out.gc_41.push_back(t->getWidth());
+            out.gc_71.push_back(t->getAlignment());
+
+            int dxfDir = 5;
+            switch (t->getDrawingDirection()) {
+                case RS_MTextData::LeftToRight: dxfDir = 1; break;
+                case RS_MTextData::RightToLeft: dxfDir = 2; break;
+                case RS_MTextData::TopToBottom: dxfDir = 3; break;
+                default: break;
+            }
+            out.gc_72.push_back(dxfDir);
+            out.gc_43.push_back(t->getHeight());
+            out.gc_50.push_back(t->getAngle() * 180.0 / M_PI);
+            out.gc_73.push_back(t->getLineSpacingStyle() == RS_MTextData::AtLeast ? 1 : 2);
+            out.gc_44.push_back(t->getLineSpacingFactor());
+            break;
+        }
+        case RS2::EntityText: {
+            auto* t = static_cast<RS_Text*>(e);
+            out.etype = QStringLiteral("TEXT");
+            out.text = t->getText();
+            out.style = t->getStyle();
+            out.gc_100.push_back(QStringLiteral("AcDbText"));
+            out.gc_10.push_back(t->getInsertionPoint());
+            out.gc_40.push_back(t->getHeight());
+            out.gc_50.push_back(t->getAngle() * 180.0 / M_PI);
+            out.gc_41.push_back(t->getWidthRel());
+            out.gc_71.push_back(static_cast<int>(t->getTextGeneration()));
+            out.gc_72.push_back(static_cast<int>(t->getHAlign()));
+
+            bool hasAlign = (t->getVAlign() != RS_TextData::VABaseline || t->getHAlign() != RS_TextData::HALeft);
+            out.gc_11.push_back(hasAlign ? t->getInsertionPoint() : RS_Vector(0.0, 0.0, 0.0));
+            out.gc_73.push_back(static_cast<int>(t->getVAlign()));
+            break;
+        }
+        case RS2::EntityDimLinear:
+        case RS2::EntityDimAligned:
+        case RS2::EntityDimAngular:
+        case RS2::EntityDimRadial:
+        case RS2::EntityDimDiametric: {
+            auto* dim = static_cast<RS_Dimension*>(e);
+            out.etype = QStringLiteral("DIMENSION");
+            out.text = dim->getText();
+            out.style = dim->getStyle();
+            out.gc_100.push_back(QStringLiteral("AcDbDimension"));
+            out.gc_10.push_back(dim->getDefinitionPoint());
+            out.gc_11.push_back(dim->getMiddleOfText());
+
+            int att = 1;
+            if (dim->getHAlign() == RS_MTextData::HACenter) att = 2;
+            else if (dim->getHAlign() == RS_MTextData::HARight) att = 3;
+            if (dim->getVAlign() == RS_MTextData::VAMiddle) att += 3;
+            else if (dim->getVAlign() == RS_MTextData::VABottom) att += 6;
+
+            out.gc_71.push_back(att);
+            out.gc_72.push_back(dim->getLineSpacingStyle() == RS_MTextData::AtLeast ? 1 : 2);
+            out.gc_41.push_back(dim->getLineSpacingFactor());
+            out.gc_42.push_back(dim->getFixedLength());
+
+            switch (e->rtti()) {
+                case RS2::EntityDimAligned: {
+                    auto* da = static_cast<RS_DimAligned*>(e);
+                    out.gc_70.push_back(1 + 32);
+                    out.gc_13.push_back(da->getExtensionPoint1());
+                    out.gc_14.push_back(da->getExtensionPoint2());
+                    out.gc_100.push_back(QStringLiteral("AcDbAlignedDimension"));
+                    break;
+                }
+                case RS2::EntityDimDiametric: {
+                    auto* dr = static_cast<RS_DimDiametric*>(e);
+                    out.gc_70.push_back(3 + 32);
+                    out.gc_40.push_back(dr->getLeader());
+                    out.gc_15.push_back(dim->getDefinitionPoint());
+                    out.gc_100.push_back(QStringLiteral("AcDbDiametricDimension"));
+                    break;
+                }
+                case RS2::EntityDimRadial: {
+                    auto* dr = static_cast<RS_DimRadial*>(e);
+                    out.gc_70.push_back(4 + 32);
+                    out.gc_15.push_back(dim->getDefinitionPoint());
+                    out.gc_40.push_back(dr->getLeader());
+                    out.gc_100.push_back(QStringLiteral("AcDbRadialDimension"));
+                    break;
+                }
+                case RS2::EntityDimAngular: {
+                    auto* da = static_cast<RS_DimAngular*>(e);
+                    if (da->getDefinitionPoint3() == da->getDefinitionPoint()) {
+                        out.gc_70.push_back(5 + 32);
+                        out.gc_13.push_back(da->getDefinitionPoint());
+                        out.gc_14.push_back(da->getDefinitionPoint());
+                        out.gc_15.push_back(da->getDefinitionPoint());
+                    } else {
+                        out.gc_70.push_back(2 + 32);
+                        out.gc_13.push_back(da->getDefinitionPoint1());
+                        out.gc_14.push_back(da->getDefinitionPoint2());
+                        out.gc_15.push_back(da->getDefinitionPoint3());
+                        out.gc_16.push_back(da->getDefinitionPoint4());
+                    }
+                    out.gc_100.push_back(QStringLiteral("AcDb3PointAngularDimension"));
+                    break;
+                }
+                default: {
+                    auto* dl = static_cast<RS_DimLinear*>(e);
+                    out.gc_70.push_back(0 + 32);
+                    out.gc_100.push_back(QStringLiteral("AcDbAlignedDimension"));
+                    out.gc_13.push_back(dl->getExtensionPoint1());
+                    out.gc_14.push_back(dl->getExtensionPoint2());
+                    out.gc_50.push_back(dl->getAngle() * 180.0 / M_PI);
+                    out.gc_52.push_back(dl->getOblique());
+                    out.gc_100.push_back(QStringLiteral("AcDbRotatedDimension"));
+                    break;
+                }
+            }
+            break;
+        }
+        case RS2::EntityHatch: {
+            auto* h = static_cast<RS_Hatch*>(e);
+            out.etype = QStringLiteral("HATCH");
+            out.block = h->getPattern();
+            out.gc_100.push_back(QStringLiteral("AcDbHatch"));
+            out.gc_10.push_back(RS_Vector(0.0, 0.0, 0.0));
+            if (!h->isSolid()) {
+                out.gc_52.push_back(h->getAngle());
+                out.gc_41.push_back(h->getScale());
+            }
+            out.gc_70.push_back(h->isSolid() ? 1 : 0);
+            break;
+        }
+        case RS2::EntityImage: {
+            auto* img = static_cast<RS_Image*>(e);
+            out.etype = QStringLiteral("IMAGE");
+            out.text = img->getFile();
+            out.gc_100.push_back(QStringLiteral("AcDbRasterImage"));
+            out.gc_10.push_back(img->getInsertionPoint());
+            out.gc_11.push_back(img->getUVector());
+            out.gc_12.push_back(img->getVVector());
+            out.gc_13.push_back(RS_Vector(double(img->getWidth()), double(img->getHeight()), 0.0));
+            out.gc_70.push_back(1);
+            out.gc_280.push_back(0);
+            out.gc_281.push_back(img->getBrightness());
+            out.gc_282.push_back(img->getContrast());
+            out.gc_283.push_back(img->getFade());
+            out.gc_71.push_back(1);
+            for (const auto& v : img->getCorners()) {
+                out.gc_14.push_back(v);
+            }
+            break;
+        }
+        default:
+            return false;
+    }
+
+    return true;
 }
 
 #endif // DEVELOPER

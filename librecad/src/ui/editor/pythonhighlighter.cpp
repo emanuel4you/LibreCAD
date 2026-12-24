@@ -227,6 +227,14 @@ PythonHighlighter::PythonHighlighter(QTextDocument *parent)
         QStringLiteral("\\b.startImage\\b"),
         QStringLiteral("\\b.startList\\b"),
         QStringLiteral("\\b.textImage\\b"),
+        QStringLiteral("\\b.clientDataTile\\b"),
+        QStringLiteral("\\b.distance\\b"),
+        QStringLiteral("\\b.inters\\b"),
+        QStringLiteral("\\b.snvalid\\b"),
+        QStringLiteral("\\b.ssmemb\\b"),
+        QStringLiteral("\\b.sssetfirst\\b"),
+        QStringLiteral("\\b.tblnext\\b"),
+        QStringLiteral("\\b.tblsearch\\b"),
         QStringLiteral("\\b.vectorImage\\b"),
     };
 
@@ -302,7 +310,7 @@ PythonHighlighter::PythonHighlighter(QTextDocument *parent)
     highlightingRules.append(rule);
 
 // rule [16]
-    rule.pattern = QRegularExpression(QStringLiteral("[$](x|y|value|key|reason)"));
+    rule.pattern = QRegularExpression(QStringLiteral("[$](x|y|value|key|reason|data)"));
     rule.format = placeholderFormat;
     highlightingRules.append(rule);
 
@@ -380,6 +388,9 @@ bool PythonHighlighter::matchMultiline(const QString &text, const QRegularExpres
         {
             setCurrentBlockState(inState);
             length = text.size() - start + add;
+        }
+        if (length <= 0) {
+            break;
         }
         // Apply formatting
         setFormat(start, length, format);

@@ -179,7 +179,7 @@ int showHelpMessage() {
     qDebug()<<"  dwg2dxf\tConvert DWG file(s) to DXF. Use -h for help.";
 #ifdef DEVELOPER
     qDebug()<<"  dxf2sld\tConvert DXF file(s) to SLD. Use -h for help.";
-    qDebug()<<"  dxf2dwg\tCompress SLD file(s) to SLDLIB. Use -h for help.";
+    qDebug()<<"  slidelib\tCompress SLD file(s) to SLDLIB. Use -h for help.";
 #endif
     qDebug()<<"";
     qDebug()<<"Options:";

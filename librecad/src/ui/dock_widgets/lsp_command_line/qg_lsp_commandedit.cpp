@@ -28,18 +28,6 @@
 #include <QRegularExpression>
 #include <QDebug>
 
-//namespace {
-// Limits for command file reading
-// limit for the number of lines read together
-//constexpr unsigned g_maxLinesToRead = 10240;
-// the maximum line length allowed
-//constexpr unsigned g_maxLineLength = 4096;
-//}
-
-/**
- * Default Constructor. You must call init manually if you choose
- * to use this constructor.
- */
 QG_Lsp_CommandEdit::QG_Lsp_CommandEdit(QWidget* parent)
     : CommandEdit(parent)
 {
@@ -48,12 +36,9 @@ QG_Lsp_CommandEdit::QG_Lsp_CommandEdit(QWidget* parent)
 
 void QG_Lsp_CommandEdit::reset()
 {
-    if (this->dockName() == "Lisp Ide")
-    {
+    if (this->dockName() == "Lisp Ide") {
         setPrompt("_$ ");
-    }
-    else
-    {
+    } else {
         setPrompt(QObject::tr("Command: "));
     }
     doProcess(true);
@@ -64,83 +49,59 @@ void QG_Lsp_CommandEdit::reset()
 
 void QG_Lsp_CommandEdit::processInput(QString input)
 {
-    qDebug() << "[QG_Lsp_CommandEdit::processInput] input:" << input;
     setCurrent();
 
-    if (!m_doProcess)
-    {
-        qDebug() << "[QG_Lsp_CommandEdit::processInput] !m_doProcess";
+    if (!m_doProcess) {
         m_doProcess = true;
         return;
     }
 
-    if (input.size() == 0)
-    {
+    if (input.isEmpty()) {
         it = historyList.end();
         emit message("");
         prompt();
         return;
     }
 
-    if (input == "(clear)" ||
-        input == QObject::tr("clear"))
-    {
+    if (input == "(clear)" || input == QObject::tr("clear")) {
         emit clearCommandsHistory();
         prompt();
         return;
     }
 
-    if (input == "help" ||
-        input == "copyright" ||
-        input == "credits" ||
-        input == "license")
-    {
+    if (input == "help" || input == "copyright" ||
+        input == "credits" || input == "license") {
         input = "(" + input + ")";
     }
 
-    static QRegularExpression lispRegex(QStringLiteral("[ \t]*[\[!(\"'`~:^]|[ \t]*@[a-zA-Z_-]"));
-    QRegularExpressionMatch lispCom = lispRegex.match(input);
-
-    if (isAlias(qUtf8Printable(input)) || lispCom.hasMatch())
-    {
-        QString buffer_out = "";
-        //QString buffer_err = "";
-
-        buffer_out += RS_LISP->runCommand(input).c_str();
+    static const QRegularExpression lispRegex(QStringLiteral(R"(^[ \t]*[\[!("'`~:^]|^[ \t]*@[a-zA-Z_-])"));
+    if (isAlias(qUtf8Printable(input)) || lispRegex.match(input).hasMatch()) {
+        QString buffer_out = QString::fromStdString(RS_LISP->runCommand(input));
         historyList.append(input);
         it = historyList.end();
         prompt();
 
         emit message(input);
-        if (buffer_out.compare("") != 0) {
-            const QString out = buffer_out;
-            emit message(out);
+        if (!buffer_out.isEmpty()) {
+            if (buffer_out.endsWith('\n')) buffer_out.chop(1);
+            emit message(buffer_out);
         }
-    }
-    else
-    {
+    } else {
         input.replace("pline", "polyline");
-        // author: ravas
 
-        // convert 10..0 to @10,0
         static const QRegularExpression regex(R"~(([-\w\.\\]+)\.\.)~");
         input.replace(regex, "@\\1,");
 
-        if (isForeignCommand(input))
-        {
-            if (input.contains(";"))
-            {
-                foreach (auto str, input.split(";"))
-                {
-                    if (str.contains("\\"))
+        if (isForeignCommand(input)) {
+            if (input.contains(';')) {
+                for (const QString& str : input.split(';')) {
+                    if (str.contains('\\'))
                         processVariable(str);
                     else
                         emit command(str);
                 }
-            }
-            else
-            {
-                if (input.contains("\\"))
+            } else {
+                if (input.contains('\\'))
                     processVariable(input);
                 else
                     emit command(input);
@@ -161,7 +122,9 @@ void QG_Lsp_CommandEdit::setCurrent()
 void QG_Lsp_CommandEdit::runFile(const QString& path)
 {
     setCurrent();
-    emit message(RS_LISP->runFileCmd(path).c_str());
+    QString out = QString::fromStdString(RS_LISP->runFileCmd(path));
+    if (out.endsWith('\n')) out.chop(1);
+    emit message(out);
 }
 
 #endif // DEVELOPER

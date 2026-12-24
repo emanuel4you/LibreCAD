@@ -20,7 +20,6 @@
  Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  ******************************************************************************/
 
-
 #ifdef DEVELOPER
 
 #include "rs_lisp_lcl.h"
@@ -29,25 +28,23 @@
 #include <regex>
 #include <fstream>
 #include <iostream>
-#include <string.h>
+#include <memory>
+#include <cstring>
 
 #include <QDebug>
 #include <QObject>
 
-typedef std::regex              Regex;
+static const std::regex intRegex("^[-+]?\\d+$");
+static const std::regex floatRegex("^[+-]?\\d+\\.\\d+$");
+static const std::regex closeRegex("[\\)\\]}]");
+static const std::regex dclRegex("^[A-Za-z0-9_]+");
 
-static const Regex intRegex("^[-+]?\\d+$");
-static const Regex floatRegex("^[+-]?\\d+[.]{1}\\d+$");
-static const Regex closeRegex("[\\)\\]}]");
-static const Regex dclRegex("^[A-Za-z0-9_]+");
-
-static const Regex whitespaceRegex("[\\s,]+|;.*|//.*");
-static const Regex tokenRegexes[] = {
-    Regex("~ "),
-    Regex("~@"),
-    Regex("[\\[\\]{}()'`~^@]"),
-    Regex("\"(?:\\\\.|[^\\\\\"])*\""),
-    Regex("[^\\s\\[\\]{}('\"`,;)]+"),
+static const std::regex whitespaceRegex("[\\s,]+|;.*|//.*");
+static const std::regex tokenRegexes[] = {
+    std::regex("~@"),
+    std::regex("[\\[\\]{}()'`~^@]"),
+    std::regex("\"(?:\\\\.|[^\\\\\"])*\""),
+    std::regex("[^\\s\\[\\]{}('\"`,;)]+"),
 };
 
 int dclId = -1;
@@ -79,25 +76,23 @@ public:
 private:
     void skipWhitespace();
     void nextToken();
-
-    bool matchRegex(const Regex& regex);
+    bool matchRegex(const std::regex& regex);
 
     typedef String::const_iterator StringIter;
 
     String      m_token;
-    String      m_lastToken = "";
     StringIter  m_iter;
     StringIter  m_end;
 };
 
 Tokeniser::Tokeniser(const String& input)
-:   m_iter(input.begin())
-,   m_end(input.end())
+    : m_iter(input.begin())
+    , m_end(input.end())
 {
     nextToken();
 }
 
-bool Tokeniser::matchRegex(const Regex& regex)
+bool Tokeniser::matchRegex(const std::regex& regex)
 {
     if (eof()) {
         return false;
@@ -109,21 +104,11 @@ bool Tokeniser::matchRegex(const Regex& regex)
         return false;
     }
 
-#ifdef _MSC_VER
-    ASSERT(match.size() == 1, "Should only have one submatch, not %llu\n",
-                              match.size());
-#else
-    ASSERT(match.size() == 1, "Should only have one submatch, not %lu\n",
-                              match.size());
-#endif
-
+    ASSERT(match.size() == 1, "Should only have one submatch\n");
     ASSERT(match.position(0) == 0, "Need to match first character\n");
     ASSERT(match.length(0) > 0, "Need to match a non-empty string\n");
 
-    // Don't advance  m_iter now, do it after we've consumed the token in
-    // next().  If we do it now, we hit eof() when there's still one token left.
     m_token = match.str(0);
-
     return true;
 }
 
@@ -136,18 +121,17 @@ void Tokeniser::nextToken()
         return;
     }
 
-    for (auto &it : tokenRegexes) {
+    for (const auto& it : tokenRegexes) {
         if (matchRegex(it)) {
             return;
         }
     }
 
     String mismatch(m_iter, m_end);
-    if (mismatch[0] == '"') {
-        LCL_CHECK(false, "expected '\"', got EOF");
-    }
-    else {
-        LCL_CHECK(false, "unexpected '%s'", mismatch.c_str());
+    if (!mismatch.empty() && mismatch[0] == '"') {
+        LCL_FAIL("expected '\"', got EOF");
+    } else {
+        LCL_FAIL("unexpected '%s'", mismatch.c_str());
     }
 }
 
@@ -160,8 +144,7 @@ void Tokeniser::skipWhitespace()
 
 static lclValuePtr readAtom(Tokeniser& tokeniser);
 static lclValuePtr readForm(Tokeniser& tokeniser);
-static void readList(Tokeniser& tokeniser, lclValueVec* items,
-                      const String& end);
+static void readList(Tokeniser& tokeniser, lclValueVec* items, const String& end);
 static lclValuePtr processMacro(Tokeniser& tokeniser, const String& symbol);
 
 lclValuePtr readStr(const String& input)
@@ -177,28 +160,62 @@ static void readTile(Tokeniser& tokeniser, tile_t& tile);
 static void copyTile(const tile_t &a, tile_t &b);
 static bool ends_with(const std::string& str, const std::string& suffix);
 static bool isLclAlias(const String& alias);
-static const String lclCom(const String& alias);
+static String lclCom(const String& alias);
 static bool getDclBool(const String& str);
 static bool isdclAttribute(const String& str);
-#if 0
-static bool isdclTile(const String& str);
-#endif
 static pos_t getDclPos(const String& str);
 static tile_id_t getDclId(const String& str);
 static int getDclColor(const String& str);
-static lclValuePtr readDclFile(Tokeniser& tokeniser, bool start = false, bool parent=false);
+static lclValuePtr readDclFile(Tokeniser& tokeniser, bool start = false, bool parent = false);
 static lclValuePtr addTile(tile_t tile);
+
+#include <filesystem>
+#include <set>
+
+static String preprocessDclIncludes(const std::filesystem::path& filePath, std::set<std::string>& visited)
+{
+    std::error_code ec;
+    auto canon = std::filesystem::weakly_canonical(filePath, ec).string();
+    if (visited.count(canon)) {
+        return String();
+    }
+    visited.insert(canon);
+
+    std::ifstream file(filePath, std::ios::in | std::ios::binary);
+    if (file.fail()) {
+        return String();
+    }
+
+    String raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    String result;
+    result.reserve(raw.size());
+
+    std::istringstream stream(raw);
+    String line;
+    static const std::regex incRegex(R"~(^\s*@include\s+"([^"]+)")~");
+
+    while (std::getline(stream, line)) {
+        std::smatch match;
+        if (std::regex_search(line, match, incRegex)) {
+            std::filesystem::path incPath = filePath.parent_path() / match[1].str();
+            result += preprocessDclIncludes(incPath, visited);
+            result += "\n";
+        } else {
+            result += line;
+            result += "\n";
+        }
+    }
+    return result;
+}
 
 lclValuePtr loadDcl(const String& path)
 {
-    std::ifstream file(path.c_str());
-    String data;
-    data.reserve(file.tellg());
-    file.seekg(0, std::ios::beg);
-    data.append(std::istreambuf_iterator<char>(file.rdbuf()),
-    std::istreambuf_iterator<char>());
+    std::error_code ec;
+    LCL_CHECK(std::filesystem::exists(path, ec), "Cannot open DCL file: %s", path.c_str());
 
-    data += "}"; // closing 'virtuell container'
+    std::set<std::string> visited;
+    String data = preprocessDclIncludes(std::filesystem::path(path), visited);
+    data += "}"; // closing virtual container
 
     Tokeniser tokeniser(data);
     if (tokeniser.eof()) {
@@ -212,12 +229,10 @@ static lclValuePtr readForm(Tokeniser& tokeniser)
     LCL_CHECK(!tokeniser.eof(), "expected form, got EOF");
     String token = tokeniser.peek();
 
-    LCL_CHECK(!std::regex_match(token, closeRegex),
-            "unexpected '%s'", token.c_str());
+    LCL_CHECK(!std::regex_match(token, closeRegex), "unexpected '%s'", token.c_str());
 
     if (token == "(") {
         tokeniser.next();
-
         std::unique_ptr<lclValueVec> items(new lclValueVec);
         readList(tokeniser, items.get(), ")");
         return lcl::list(items.release());
@@ -236,9 +251,10 @@ static lclValuePtr readForm(Tokeniser& tokeniser)
     }
 
     if (isLclAlias(token)) {
-        std::string com = lclCom(token);
+        tokeniser.next(); // Konsumiere Alias-Token sauber
+        String com = lclCom(token);
         std::unique_ptr<lclValueVec> items(new lclValueVec);
-        items->push_back(lcl::symbol(com.c_str()));
+        items->push_back(lcl::symbol(com));
         return lcl::list(items.release());
     }
 
@@ -251,7 +267,7 @@ static lclValuePtr readAtom(Tokeniser& tokeniser)
         const char* token;
         const char* symbol;
     };
-    ReaderMacro macroTable[] = {
+    static const ReaderMacro macroTable[] = {
         { "@",   "deref" },
         { "`",   "quasiquote" },
         { "'",   "quote" },
@@ -263,26 +279,26 @@ static lclValuePtr readAtom(Tokeniser& tokeniser)
         const char* token;
         lclValuePtr value;
     };
-    Constant constantTable[] = {
-        { "false",      lcl::falseValue()  },
-        { "nil",        lcl::nilValue()    },
-        { "true",       lcl::trueValue()   },
-        { "T",          lcl::trueValue()   },
-        { "pi",         lcl::piValue()     },
-        { "!false",     lcl::falseValue()  },
-        { "!nil",       lcl::nilValue()    },
-        { "!true",      lcl::trueValue()   },
-        { "!T",         lcl::trueValue()   },
-        { "!pi",        lcl::piValue()     },
-        { "ATOM",       lcl::typeAtom()    },
-        { "FILE",       lcl::typeFile()    },
-        { "INT",        lcl::typeInteger() },
-        { "LIST",       lcl::typeList()    },
-        { "REAL",       lcl::typeReal()    },
-        { "STR",        lcl::typeString()  },
-        { "VEC",        lcl::typeVector()  },
-        { "KEYW",       lcl::typeKeword()  },
-        { "ENAME",      lcl::typeEname()  }
+    static const Constant constantTable[] = {
+        { "false",  lcl::falseValue()  },
+        { "nil",    lcl::nilValue()    },
+        { "true",   lcl::trueValue()   },
+        { "T",      lcl::trueValue()   },
+        { "pi",     lcl::piValue()     },
+        { "!false", lcl::falseValue()  },
+        { "!nil",   lcl::nilValue()    },
+        { "!true",  lcl::trueValue()   },
+        { "!T",     lcl::trueValue()   },
+        { "!pi",    lcl::piValue()     },
+        { "ATOM",   lcl::typeAtom()    },
+        { "FILE",   lcl::typeFile()    },
+        { "INT",    lcl::typeInteger() },
+        { "LIST",   lcl::typeList()    },
+        { "REAL",   lcl::typeReal()    },
+        { "STR",    lcl::typeString()  },
+        { "VEC",    lcl::typeVector()  },
+        { "KEYW",   lcl::typeKeword()  },
+        { "ENAME",  lcl::typeEname()   }
     };
 
     String token = tokeniser.next();
@@ -295,16 +311,15 @@ static lclValuePtr readAtom(Tokeniser& tokeniser)
     if (token == "^") {
         lclValuePtr meta = readForm(tokeniser);
         lclValuePtr value = readForm(tokeniser);
-        // Note that meta and value switch places
         return lcl::list(lcl::symbol("with-meta"), value, meta);
     }
 
-    for (Constant  &constant : constantTable) {
+    for (const auto& constant : constantTable) {
         if (token == constant.token) {
             return constant.value;
         }
     }
-    for (auto &macro : macroTable) {
+    for (const auto& macro : macroTable) {
         if (token == macro.token) {
             return processMacro(tokeniser, macro.symbol);
         }
@@ -316,16 +331,15 @@ static lclValuePtr readAtom(Tokeniser& tokeniser)
         return lcl::ldouble(token);
     }
     if (token[0] == '!') {
-        return lcl::symbol(token.erase(0, 1));
+        return lcl::symbol(token.substr(1));
     }
 
     return lcl::symbol(token);
 }
 
-static void readList(Tokeniser& tokeniser, lclValueVec* items,
-                      const String& end)
+static void readList(Tokeniser& tokeniser, lclValueVec* items, const String& end)
 {
-    while (1) {
+    while (true) {
         LCL_CHECK(!tokeniser.eof(), "expected '%s', got EOF", end.c_str());
         if (tokeniser.peek() == end) {
             tokeniser.next();
@@ -342,22 +356,18 @@ static lclValuePtr processMacro(Tokeniser& tokeniser, const String& symbol)
 
 static bool isLclAlias(const String& alias)
 {
-    for (auto & com : LclCom)
-    {
-        if (com.alias == alias)
-        {
+    for (const auto& com : LclCom) {
+        if (com.alias == alias) {
             return true;
         }
     }
     return false;
 }
 
-static const String lclCom(const String& alias)
+static String lclCom(const String& alias)
 {
-    for (auto & com : LclCom)
-    {
-        if (com.alias == alias)
-        {
+    for (const auto& com : LclCom) {
+        if (com.alias == alias) {
             return com.command;
         }
     }
@@ -368,7 +378,6 @@ static lclValuePtr readDclFile(Tokeniser& tokeniser, bool start, bool parent)
 {
     LCL_CHECK(!tokeniser.eof(), "expected form, got EOF");
     String token = tokeniser.peek();
-    int i;
 
     if (start) {
         dclId++;
@@ -376,316 +385,212 @@ static lclValuePtr readDclFile(Tokeniser& tokeniser, bool start, bool parent)
         tile.name = "#<dcl-tiles>";
         tile.tiles = new lclValueVec;
         readTile(tokeniser, tile);
-        qDebug() << "readDclFile " << tile.name.c_str();
-        return lcl::dclgui(tile); // dclId
+        return lcl::dclgui(tile);
     }
 
-    if (token.compare(":") == 0) {
+    if (token == ":") {
         tokeniser.next();
+        LCL_CHECK(!tokeniser.eof(), "expected tile name after ':'");
         token = tokeniser.peek();
-        qDebug() << "readDclFile(): ':' Dcl Name: " << tokeniser.peek().c_str();
-        i = 0;
-        for (auto &it : dclProtoTile) {
-            if (token == it.name) {
-                qDebug() << "readDclFile(): got proto Dcl Tile..." << tokeniser.peek().c_str();
+
+        for (size_t i = 0; i < dclProtoTile.size(); ++i) {
+            if (token == dclProtoTile[i].name) {
                 tokeniser.next();
                 tile_t tile;
                 copyTile(dclProtoTile[i], tile);
                 tile.has_parent = parent;
-                tokeniser.next();
+                if (!tokeniser.eof() && tokeniser.peek() == "{") {
+                    tokeniser.next();
+                }
                 readTile(tokeniser, tile);
                 return addTile(tile);
             }
-            i++;
         }
-        for (auto &it : dclTile) {
-            if (ends_with(token, it.name)) {
-                qDebug() << "readDclFile(): known Dcl Tile..." << tokeniser.peek().c_str();
+
+        for (const auto& it : dclTile) {
+            if (token == it.name || ends_with(token, it.name)) {
                 tokeniser.next();
                 tile_t tile;
                 tile.name = token;
-                tile.id = getDclId(token);
+                tile.id = getDclId(it.name);
                 tile.has_parent = parent;
                 tile.tiles = new lclValueVec;
-                token = tokeniser.peek();
-                tokeniser.next();
-                readTile(tokeniser, tile);
-                //qDebug() << "Debug" << tile.label.c_str();
-                return addTile(tile);
-            }
-            if (token == it.name) {
-                qDebug() << "readDclFile(): real Dcl Tile..." << tokeniser.peek().c_str();
-                tokeniser.next();
-                tile_t tile;
-                tile.name = token;
-                tile.id = getDclId(token);
-                tile.has_parent = parent;
-                tile.tiles = new lclValueVec;
-                token = tokeniser.peek();
-                tokeniser.next();
+                if (!tokeniser.eof() && tokeniser.peek() == "{") {
+                    tokeniser.next();
+                }
                 readTile(tokeniser, tile);
                 return addTile(tile);
             }
         }
     }
 
-    if (std::regex_match(tokeniser.peek(), dclRegex)) {
-        token = tokeniser.peek();
-        qDebug() << "readDclFile(): 'dclRegex' Dcl Name: " << tokeniser.peek().c_str();
-        for (auto &it : dclTile) { //errortile, spacer, ...
+    if (std::regex_match(token, dclRegex)) {
+        for (const auto& it : dclTile) {
             if (token == it.name) {
-                qDebug() << "readDclFile(): 'dclTile': " << tokeniser.peek().c_str();
                 tile_t tile;
                 tile.name = token;
                 tile.id = getDclId(token);
                 tile.has_parent = parent;
                 tile.tiles = new lclValueVec(0);
-                token = tokeniser.peek();
                 tokeniser.next();
-                //std::cout << "readDclFile(): 'dclTile' next: " << tokeniser.peek() << std::endl;
-                qDebug() << "readDclFile(): 'dclTile' next: " << tokeniser.peek().c_str();
                 return addTile(tile);
             }
         }
-        tokeniser.next();
-        tokeniser.next();
+
+        tokeniser.next(); // Name überspringen
+        if (!tokeniser.eof() && tokeniser.peek() == ":") {
+            tokeniser.next(); // ':' überspringen
+        }
+        LCL_CHECK(!tokeniser.eof(), "unexpected EOF in DCL definition");
+
         tile_t tile;
         tile.name = token;
         tile.id = getDclId(tokeniser.peek());
         tile.has_parent = parent;
         tile.tiles = new lclValueVec;
-        tokeniser.next();
+        tokeniser.next(); // Typ-Name überspringen
         readTile(tokeniser, tile);
-        for (auto &it : dclTile) {
+
+        for (const auto& it : dclTile) {
             if (ends_with(token, String("_").append(it.name))) {
-                std::cout <<"readDclFile(): ("<< tile.name <<" = proto) ";
                 dclProtoTile.push_back(tile);
-                return NULL;
+                return nullptr;
             }
         }
-        qDebug() << "readDclFile(): 'dclTile' bottom" << tokeniser.peek().c_str();
         return addTile(tile);
     }
-    std::cout << "X-( : " << tokeniser.peek() << std::endl;
-    return NULL;
+
+    qDebug() << "[readDclFile] skipping unexpected token:" << token.c_str();
+    tokeniser.next();
+    return nullptr;
 }
 
 static void readTile(Tokeniser& tokeniser, tile_t& tile)
 {
-    qDebug() << "[readTile] >>>>> START FOR >>>>>" <<"("<<tile.name.c_str()<<")";
-    String token;
-    int parent = true;
-
+    bool parent = (tile.id != DIALOG);
     tile.dialog_Id = dclId;
 
-    if (tile.id == DIALOG) {
-        parent = false;
-    }
+    while (!tokeniser.eof()) {
+        String current = tokeniser.peek();
 
-    while (1) {
-        qDebug() <<"[readTile] ("<<tile.name.c_str()<<") AT TOP";
-
-        if (tokeniser.eof()) {
-            return;
-        }
-
-        if (tokeniser.peek() == "}") {
-            //qDebug() <<"("<<tile.name.c_str()<<") - end";
-            //qDebug() << " ... } -> bye bye...";
+        if (current == "}") {
             tokeniser.next();
-            qDebug() << "[readTile] <<<<< END FOR <<<<" <<"("<<tile.name.c_str()<<")";
             return;
         }
 
-        if (tokeniser.peek() == "{") {
-            qDebug() << "[readTile] ("<<tile.name.c_str()<<") open bracet - start";
-            qDebug() << " -> { ...";
+        if (current == "{") {
             tokeniser.next();
             continue;
         }
 
-        if (tokeniser.peek() == ":") {
-            qDebug() << "[readTile] ("<<tile.name.c_str()<<") ";
-            qDebug() << "[readTile] ':' [<- readDclFile(tokeniser, false) token: " << tokeniser.peek().c_str();
-            tile.tiles->push_back(readDclFile(tokeniser, false, parent));
+        if (current == ":") {
+            lclValuePtr child = readDclFile(tokeniser, false, parent);
+            if (child) {
+                tile.tiles->push_back(child);
+            }
+            continue;
         }
 
-        qDebug() << "[readTile] isdclAttribute for: " <<"("<<tile.name.c_str()<<") ?";
-        if (isdclAttribute(tokeniser.peek())) {
-
-            qDebug() << "got attribute...";
-            token = tokeniser.peek();
-            tokeniser.next();
-            tokeniser.next();
-            switch (getDclAttributeId(token)) {
-                case ACTION:
-                    tile.action = tokeniser.peek();
-                    break;
-                case ALIGNMENT:
-                    tile.alignment = getDclPos(tokeniser.peek());
-                    break;
-                case ALLOW_ACCEPT:
-                    tile.allow_accept = getDclBool(tokeniser.peek());
-                    break;
-                case ASPECT_RATIO:
-                    tile.aspect_ratio = atof(tokeniser.peek().c_str());
-                    break;
-                case BIG_INCREMENT:
-                    tile.big_increment = atoi(tokeniser.peek().c_str());
-                    break;
-                case CHILDREN_ALIGNMENT:
-                    tile.children_alignment = getDclPos(tokeniser.peek());
-                    break;
-                case CHILDREN_FIXED_HEIGHT:
-              tile.children_fixed_height = getDclBool(tokeniser.peek());
-                    break;
-                case CHILDREN_FIXED_WIDTH:
-                    tile.children_fixed_width = getDclBool(tokeniser.peek());
-                    break;
-                case COLOR:
-            {
-                int color = 0;
-                if (std::regex_match(tokeniser.peek(), intRegex)) {
-                    if (((color < 257) && (color > -1)) ||
-                        ((color < 0) && (color > -1002)))
-                    {
-                        color = std::stoi(tokeniser.peek());
+        if (isdclAttribute(current)) {
+            String attrName = tokeniser.next(); // Attributname
+            if (!tokeniser.eof() && tokeniser.peek() == "=") {
+                tokeniser.next(); // '=' überspringen
+            }
+            LCL_CHECK(!tokeniser.eof(), "unexpected EOF after attribute '%s'", attrName.c_str());
+            String val = tokeniser.next(); // Attributwert konsumieren
+            while (!tokeniser.eof() && tokeniser.peek() == "+") {
+                tokeniser.next();
+                if (!tokeniser.eof() && !tokeniser.peek().empty() && tokeniser.peek().front() == '"') {
+                    String nextStr = tokeniser.next();
+                    if (val.size() >= 2 && nextStr.size() >= 2) {
+                        val = val.substr(0, val.size() - 1) + nextStr.substr(1);
                     }
-                        tile.color = color;
-                }
-                else
-                {
-                        tile.color = getDclColor(tokeniser.peek());
                 }
             }
+
+            switch (getDclAttributeId(attrName)) {
+                case ACTION:                tile.action = val; break;
+                case ALIGNMENT:             tile.alignment = getDclPos(val); break;
+                case ALLOW_ACCEPT:          tile.allow_accept = getDclBool(val); break;
+                case ASPECT_RATIO:          tile.aspect_ratio = std::atof(val.c_str()); break;
+                case BIG_INCREMENT:         tile.big_increment = std::atoi(val.c_str()); break;
+                case CHILDREN_ALIGNMENT:    tile.children_alignment = getDclPos(val); break;
+                case CHILDREN_FIXED_HEIGHT: tile.children_fixed_height = getDclBool(val); break;
+                case CHILDREN_FIXED_WIDTH:  tile.children_fixed_width = getDclBool(val); break;
+                case COLOR: {
+                    if (std::regex_match(val, intRegex)) {
+                        int c = std::stoi(val);
+                        if ((c >= 0 && c < 257) || (c < 0 && c >= -1002)) {
+                            tile.color = c;
+                        } else {
+                            tile.color = 0;
+                        }
+                    } else {
+                        tile.color = getDclColor(val);
+                    }
                     break;
-                case EDIT_LIMIT:
-                    tile.edit_limit = atoi(tokeniser.peek().c_str());
-                    break;
-                case EDIT_WIDTH:
-                    tile.edit_width = atof(tokeniser.peek().c_str());
-                    break;
-                case FIXED_HEIGHT:
-                    tile.fixed_height = getDclBool(tokeniser.peek());
-                    break;
-                case FIXED_WIDTH:
-                    tile.fixed_width = getDclBool(tokeniser.peek());
-                    break;
-                case FIXED_WIDTH_FONT:
-                    tile.fixed_width_font = getDclBool(tokeniser.peek());
-                    break;
-                case HEIGHT:
-                    tile.height = atof(tokeniser.peek().c_str());
-                    break;
-                case INITIAL_FOCUS:
-                    tile.initial_focus = tokeniser.peek();
-                    break;
-                case IS_BOLD:
-                    tile.is_bold = getDclBool(tokeniser.peek());
-                    break;
-                case IS_CANCEL:
-                    tile.is_cancel = getDclBool(tokeniser.peek());
-                    break;
-                case IS_DEFAULT:
-                    tile.is_default = getDclBool(tokeniser.peek());
-                    break;
-                case IS_ENABLED:
-                    tile.is_enabled = getDclBool(tokeniser.peek());
-                    break;
-                case IS_TAB_STOP:
-                    tile.is_tab_stop = getDclBool(tokeniser.peek());
-                    break;
-                case KEY:
-                    tile.key = tokeniser.peek();
-                    break;
-                case LABEL:
-                    tile.label = tokeniser.peek();
-                    break;
-                case LAYOUT:
-                    tile.layout = getDclPos(tokeniser.peek());
-                    break;
-                case LIST:
-                    tile.list = tokeniser.peek();
-                    break;
-                case MAX_VALUE:
-                    tile.max_value = atoi(tokeniser.peek().c_str());
-                    break;
-                case MIN_VALUE:
-                    tile.min_value = atoi(tokeniser.peek().c_str());
-                    break;
-                case MNEMONIC:
-                    tile.mnemonic = tokeniser.peek();
-                    break;
-                case MULTIPLE_SELECT:
-                    tile.multiple_select = getDclBool(tokeniser.peek());
-                    break;
-                case PASSWORD_CHAR:
-                    tile.password_char = tokeniser.peek();
-                    break;
-                case SMALL_INCREMENT:
-                    tile.small_increment = atoi(tokeniser.peek().c_str());
-                    break;
-                case TABS:
-                    tile.tabs = tokeniser.peek();
-                    break;
-                case TAB_TRUNCATE:
-                    tile.tab_truncate = getDclBool(tokeniser.peek());
-                    break;
-                case VALUE:
-                    tile.value = tokeniser.peek();
-                    break;
-                case WIDTH:
-                    tile.width = atof(tokeniser.peek().c_str());
-                    break;
-                default:
-                    break;
+                }
+                case EDIT_LIMIT:            tile.edit_limit = std::atoi(val.c_str()); break;
+                case EDIT_WIDTH:            tile.edit_width = std::atof(val.c_str()); break;
+                case FIXED_HEIGHT:          tile.fixed_height = getDclBool(val); break;
+                case FIXED_WIDTH:           tile.fixed_width = getDclBool(val); break;
+                case FIXED_WIDTH_FONT:      tile.fixed_width_font = getDclBool(val); break;
+                case HEIGHT:                tile.height = std::atof(val.c_str()); break;
+                case INITIAL_FOCUS:         tile.initial_focus = val; break;
+                case IS_BOLD:               tile.is_bold = getDclBool(val); break;
+                case IS_CANCEL:             tile.is_cancel = getDclBool(val); break;
+                case IS_DEFAULT:            tile.is_default = getDclBool(val); break;
+                case IS_ENABLED:            tile.is_enabled = getDclBool(val); break;
+                case IS_TAB_STOP:           tile.is_tab_stop = getDclBool(val); break;
+                case KEY:                   tile.key = val; break;
+                case LABEL:                 tile.label = val; break;
+                case LAYOUT:                tile.layout = getDclPos(val); break;
+                case LIST:                  tile.list = val; break;
+                case MAX_VALUE:             tile.max_value = std::atoi(val.c_str()); break;
+                case MIN_VALUE:             tile.min_value = std::atoi(val.c_str()); break;
+                case MNEMONIC:              tile.mnemonic = val; break;
+                case MULTIPLE_SELECT:       tile.multiple_select = getDclBool(val); break;
+                case PASSWORD_CHAR:         tile.password_char = val; break;
+                case SMALL_INCREMENT:       tile.small_increment = std::atoi(val.c_str()); break;
+                case TABS:                  tile.tabs = val; break;
+                case TAB_TRUNCATE:          tile.tab_truncate = getDclBool(val); break;
+                case VALUE:                 tile.value = val; break;
+                case WIDTH:                 tile.width = std::atof(val.c_str()); break;
+                default:                    break;
             }
-            qDebug() << token.c_str() << " = " << tokeniser.peek().c_str();
-            tokeniser.next();
             continue;
         }
-        else {
-            qDebug() << " no attribute";
-        }
 
-        if (std::regex_match(tokeniser.peek(), dclRegex)) {
-            qDebug() << "[readTile] ("<<tile.name.c_str()<<") ";
-            qDebug() << "[readTile] 'dclRegex' [<- readDclFile(tokeniser, false) token: " << tokeniser.peek().c_str();
+        if (std::regex_match(current, dclRegex)) {
             lclValuePtr result = readDclFile(tokeniser, false, parent);
             if (result) {
                 tile.tiles->push_back(result);
             }
+            continue;
         }
-        qDebug() <<"[readTile] ("<<tile.name.c_str()<<") AT BOTTOM";
+
+        // Sicherheitsnetz: unbekannte Tokens (z.B. ';') überspringen statt Endlosschleife
+        tokeniser.next();
     }
 }
 
 static bool ends_with(const std::string& str, const std::string& suffix)
 {
-    return str.size() >= suffix.size() && str.compare(str.size()-suffix.size(), suffix.size(), suffix) == 0;
+    return str.size() >= suffix.size() && str.compare(str.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
-#if 0
-static bool isdclTile(const String& str) {
-    for (int i =0; i < MAX_DCL_TILES; i++) {
-        if (str == dclTile[i].name) {
-            return true;
-        }
-    }
-    return false;
-}
-#endif
+
 static tile_id_t getDclId(const String& str)
 {
-    tile_id_t id = NONE;
     for (int i = 0; i < MAX_DCL_TILES; i++) {
         if (str == dclTile[i].name) {
             return dclTile[i].id;
         }
     }
-    return id;
+    return NONE;
 }
 
-static bool isdclAttribute(const String& str) {
+static bool isdclAttribute(const String& str)
+{
     for (int i = 0; i < MAX_DCL_ATTR; i++) {
         if (str == dclAttribute[i].name) {
             return true;
@@ -696,182 +601,97 @@ static bool isdclAttribute(const String& str) {
 
 static pos_t getDclPos(const String& str)
 {
-    pos_t pos = NOPOS;
     for (int i = 0; i < MAX_DCL_POS; i++) {
         if (str == dclPosition[i].name) {
             return dclPosition[i].pos;
         }
     }
-    return pos;
+    return NOPOS;
 }
 
 static int getDclColor(const String& str)
 {
-    color_t color = WHITE;
     for (int i = 0; i < MAX_DCL_COLOR; i++) {
         if (str == dclColor[i].name) {
             return dclColor[i].color;
         }
     }
-    return color;
+    return WHITE;
 }
 
 static bool getDclBool(const String& str)
 {
-    bool val = false;
-    if (str == "true") {
-        return true;
-    }
-    if (str == "false") {
-        return false;
-    }
-
-    return val;
+    return str == "true";
 }
 
 static void copyTile(const tile_t &a, tile_t &b)
 {
+    b = a;
     b.tiles = new lclValueVec(a.tiles->size());
     std::copy(a.tiles->begin(), a.tiles->end(), b.tiles->begin());
-    b.action                 = a.action;
-    b.alignment              = a.alignment;
-    b.allow_accept           = a.allow_accept;
-    b.aspect_ratio           = a.aspect_ratio;
-    b.big_increment          = a.big_increment;
-    b.children_alignment     = a.children_alignment;
-    b.children_fixed_height  = a.children_fixed_height;
-    b.children_fixed_width   = a.children_fixed_width;
-    b.color                  = a.color;
-    b.edit_limit             = a.edit_limit;
-    b.edit_width             = a.edit_width;
-    b.fixed_height           = a.fixed_height;
-    b.fixed_width            = a.fixed_width;
-    b.fixed_width_font       = a.fixed_width_font;
-    b.height                 = a.height;
-    b.initial_focus          = a.initial_focus;
-    b.id                     = a.id;
-    b.is_bold                = a.is_bold;
-    b.is_cancel              = a.is_cancel;
-    b.is_default             = a.is_default;
-    b.is_enabled             = a.is_enabled;
-    b.is_tab_stop            = a.is_tab_stop;
-    b.key                    = a.key;
-    b.label                  = a.label;
-    b.layout                 = a.layout;
-    b.list                   = a.list;
-    b.max_value              = a.max_value;
-    b.min_value              = a.min_value;
-    b.mnemonic               = a.mnemonic;
-    b.multiple_select        = a.multiple_select;
-    b.name                   = a.name;
-    b.password_char          = a.password_char;
-    b.small_increment        = a.small_increment;
-    b.tabs                   = a.tabs;
-    b.tab_truncate           = a.tab_truncate;
-    b.value                  = a.value;
-    b.width                  = a.width;
 }
 
 static lclValuePtr addTile(tile_t tile)
 {
-    qDebug() << __func__ << tile.name.c_str();
-
-    switch(tile.id) {
+    switch (tile.id) {
         case BOXED_COLUMN:
-        case BOXED_RADIO_COLUMN:
-            return lcl::boxedcolumn(tile);
+        case BOXED_RADIO_COLUMN:     return lcl::boxedcolumn(tile);
         case BOXED_ROW:
-        case BOXED_RADIO_ROW:
-            return lcl::boxedrow(tile);
-        case BUTTON:
-            return lcl::button(tile);
+        case BOXED_RADIO_ROW:        return lcl::boxedrow(tile);
+        case BUTTON:                 return lcl::button(tile);
         case COLUMN:
         case PARAGRAPH:
-        case RADIO_COLUMN:
-            return lcl::column(tile);
-        case DIALOG:
-            return lcl::dialog(tile);
-        case EDIT_BOX:
-            return lcl::edit(tile);
-        case LIST_BOX:
-            return lcl::listbox(tile);
+        case RADIO_COLUMN:           return lcl::column(tile);
+        case DIALOG:                 return lcl::dialog(tile);
+        case EDIT_BOX:               return lcl::edit(tile);
+        case LIST_BOX:               return lcl::listbox(tile);
         case ERRTILE:
-        {
             tile.key = "\"error\"";
             return lcl::label(tile);
-        }
-        case IMAGE:
-            return lcl::image(tile);
-        case IMAGE_BUTTON:
-            return lcl::imagebutton(tile);
+        case IMAGE:                  return lcl::image(tile);
+        case IMAGE_BUTTON:           return lcl::imagebutton(tile);
         case OK_CANCEL:
-        {
             tile.dialog_Id = dclId;
             return lcl::okcancel(tile);
-        }
         case OK_CANCEL_HELP:
-        {
             tile.dialog_Id = dclId;
             return lcl::okcancelhelp(tile);
-        }
         case OK_CANCEL_HELP_ERRTILE:
-        {
             tile.key = "\"error\"";
             tile.dialog_Id = dclId;
             return lcl::okcancelhelperrtile(tile);
-        }
         case OK_CANCEL_HELP_INFO:
-        {
             tile.dialog_Id = dclId;
             return lcl::okcancelhelpinfo(tile);
-        }
         case OK_ONLY:
-        {
             tile.key = "\"accept\"";
             tile.label = qUtf8Printable(QObject::tr("\"&Ok\""));
             tile.width = 8.0;
             tile.dialog_Id = dclId;
             return lcl::button(tile);
-        }
-        case POPUP_LIST:
-            return lcl::popuplist(tile);
-        case RADIO_BUTTON:
-            return lcl::radiobutton(tile);
+        case POPUP_LIST:             return lcl::popuplist(tile);
+        case RADIO_BUTTON:           return lcl::radiobutton(tile);
         case ROW:
         case RADIO_ROW:
-        case CONCATENATION:
-            return lcl::row(tile);
-        case REGISTER:
-            return lcl::tabwidget(tile);
-        case SCROLL:
-            return lcl::scroll(tile);
-        case DIAL:
-            return lcl::dial(tile);
-        case SLIDER:
-            return lcl::slider(tile);
-        case SPACER:
-            return lcl::spacer(tile);
+        case CONCATENATION:          return lcl::row(tile);
+        case REGISTER:               return lcl::tabwidget(tile);
+        case SCROLL:                 return lcl::scroll(tile);
+        case DIAL:                   return lcl::dial(tile);
+        case SLIDER:                 return lcl::slider(tile);
+        case SPACER:                 return lcl::spacer(tile);
         case SPACER_0:
-        {
             tile.dialog_Id = dclId;
             return lcl::spacer(tile);
-        }
         case SPACER_1:
-        {
             tile.width = 1;
             tile.height = 1;
             tile.dialog_Id = dclId;
             return lcl::spacer(tile);
-        }
-        case TAB:
-            return lcl::widget(tile);
+        case TAB:                    return lcl::widget(tile);
         case TEXT:
-        case TEXT_PART:
-            return lcl::label(tile);
-        case TOGGLE:
-            return lcl::toggle(tile);
-        default:
-            return lcl::dclgui(tile);
+        case TEXT_PART:              return lcl::label(tile);
+        case TOGGLE:                 return lcl::toggle(tile);
+        default:                     return lcl::dclgui(tile);
     }
 }
 

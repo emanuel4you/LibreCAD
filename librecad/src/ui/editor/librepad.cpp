@@ -133,21 +133,17 @@ Librepad::Librepad(QWidget *parent, const QString& name, const QString& fileName
 }
 
 void Librepad::slotTabChanged(int index) {
-    TextEditor *editor = dynamic_cast<TextEditor *>(ui->tabWidget->widget(index));
-    if (editor == nullptr)
-    {
+    TextEditor *ed = qobject_cast<TextEditor *>(ui->tabWidget->widget(index));
+    if (!ed) {
+        setWindowTitle(editorName());
         return;
     }
 
-    connect(editor, &QPlainTextEdit::redoAvailable, ui->actionRedo, &QAction::setEnabled);
-    connect(editor, &QPlainTextEdit::undoAvailable, ui->actionUndo, &QAction::setEnabled);
-    connect(editor, &TextEditor::documentChanged, this, [=]() {
-        ui->tabWidget->tabBar()->setTabText(index, editor->fileName());
-        ui->tabWidget->tabBar()->setTabToolTip(index, editor->path());
-    });
+    ui->actionUndo->setEnabled(ed->document()->isUndoAvailable());
+    ui->actionRedo->setEnabled(ed->document()->isRedoAvailable());
 
-    setWindowTitle(editorName() + " - [ " + editor->fileName() + " ]");
-    ui->tabWidget->tabBar()->setTabText(index, editor->fileName());
+    setWindowTitle(editorName() + " - [ " + ed->fileName() + " ]");
+    ui->tabWidget->tabBar()->setTabText(index, ed->fileName());
 }
 
 void Librepad::closeEvent(QCloseEvent *event)
@@ -177,9 +173,7 @@ void Librepad::closeEvent(QCloseEvent *event)
             if (btn == QMessageBox::Cancel)
             {
                 event->ignore();
-            }
-            if(btn == QMessageBox::Discard) {
-                event->accept();
+                return;
             }
         }
     }
@@ -318,28 +312,32 @@ void Librepad::paste()
 
 void Librepad::slotTabClose(int index)
 {
-    if (editor() != nullptr)
-    {
-        if (editor()->document()->isModified())
-        {
-            QMessageBox::StandardButton btn = QMessageBox::question(this,
-                tr("Save document"),
-                tr("The changes were not saved. Do you still want to close it?"));
+    TextEditor *ed = qobject_cast<TextEditor *>(ui->tabWidget->widget(index));
+    if (!ed) {
+        return;
+    }
 
-            if (btn != QMessageBox::Yes)
-            {
-                ui->tabWidget->setCurrentWidget(editor());
-                editor()->saveAs();
+    if (ed->document()->isModified()) {
+        QMessageBox::StandardButton btn = QMessageBox::question(this,
+            tr("Save document"),
+            tr("Save changes to %1 before closing?").arg(ed->fileName()),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
 
-                connect(editor(), &TextEditor::documentChanged, this, [=]() {
-                    qDebug() << "[Librepad::slotTabClose::documentChanged] - start";
-                    m_fileName = editor()->path();
-                    writeRecentSettings(m_fileName);
-                    qDebug() << "[Librepad::slotTabClose::documentChanged] - end";
-                });
+        if (btn == QMessageBox::Cancel) {
+            return;
+        }
+        if (btn == QMessageBox::Save) {
+            ui->tabWidget->setCurrentWidget(ed);
+            ed->save();
+            if (ed->document()->isModified()) {
+                return;
             }
         }
-        ui->tabWidget->removeTab(index);
+    }
+
+    ui->tabWidget->removeTab(index);
+    ed->deleteLater();
+    if (ui->tabWidget->count() == 0) {
         setWindowTitle(editorName());
     }
 }
@@ -368,10 +366,15 @@ void Librepad::addNewTab(const QString& path)
     ui->tabWidget->tabBar()->setTabToolTip(index, editor->path());
     setWindowTitle(editorName() + " - [ " + editor->fileName() + " ]");
 
-    connect(editor, &TextEditor::documentChanged, this, [=]() {
-        setWindowTitle(editorName() + " - [ " + editor->fileName() + " ]");
-        ui->tabWidget->tabBar()->setTabText(index, editor->fileName());
-        ui->tabWidget->tabBar()->setTabToolTip(index, editor->path());
+    connect(editor, &TextEditor::documentChanged, this, [this, editor]() {
+        int curIdx = ui->tabWidget->indexOf(editor);
+        if (curIdx >= 0) {
+            ui->tabWidget->tabBar()->setTabText(curIdx, editor->fileName());
+            ui->tabWidget->tabBar()->setTabToolTip(curIdx, editor->path());
+        }
+        if (ui->tabWidget->currentWidget() == editor) {
+            setWindowTitle(editorName() + " - [ " + editor->fileName() + " ]");
+        }
     });
 
     ui->actionRedo->setEnabled(false);
@@ -739,12 +742,7 @@ void Librepad::readSettings()
     }
 
     const auto state = settings.value(editorNametolower() + "/windowstate", QByteArray()).toByteArray();
-    if (geometry.isEmpty())
-    {
-        //restoreState(320, 280, 1280, 720);
-    }
-    else
-    {
+    if (!state.isEmpty()) {
         restoreState(state);
     }
 
@@ -820,14 +818,7 @@ void Librepad::readSettings()
 
     if (settings.contains(editorNametolower() + "/editToolBar")) {
         const bool isHidden = settings.value(editorNametolower() + "/editToolBar").toBool();
-        if (!isHidden)
-        {
-            ui->searchToolBar->show();
-        }
-        else
-        {
-            ui->searchToolBar->hide();
-        }
+        ui->editToolBar->setVisible(!isHidden);
     }
 
     if (settings.contains(editorNametolower() + "/scriptToolBar")) {

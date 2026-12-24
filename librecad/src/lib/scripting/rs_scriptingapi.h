@@ -130,6 +130,14 @@ public:
     std::vector<double> gc_52;
     std::vector<double> gc_53;
 
+    QString handle;
+    unsigned long parentId = 0;
+    int exactRgb = -1;
+    double dxfWidth = 1.0;
+
+    std::vector<int> gc_74;
+    std::vector<int> gc_280;
+    std::vector<int> gc_420;
     std::vector<QString> gc_100;
 
     RS_Pen pen;
@@ -213,11 +221,13 @@ public:
     bool actionTile(const char *id, const char *action);
     bool addLayer(const char *name, const RS_Pen &pen, int state);
     bool addList(const char *val, std::string &result);
+    bool clientDataTile(const char *key, const char *data);
     bool colorDialog(int color, bool by, int &res);
     bool dimxTile(const char *key, int &x);
     bool dimyTile(const char *key, int &y);
     bool doneDialog(int res, int &x, int &y);
     bool entdel(unsigned int id);
+    bool entget(unsigned int id, RS_ScriptingApiData &outData) const;
     bool entsel(CommandEdit *cmdline, const QString &prompt, unsigned long &id, RS_Vector &point);
     bool entmake(const RS_ScriptingApiData &apiData);
     bool entmod(RS_Entity *entity, const RS_ScriptingApiData &apiData);
@@ -246,6 +256,10 @@ public:
     bool getKeyword(CommandEdit *cmdline, const char *msg, std::string &res);
     bool ssadd(unsigned int id, unsigned int ss, unsigned int &newss);
     bool ssname(unsigned int ss, unsigned int idx, unsigned int &id);
+    bool ssmemb(unsigned int id, unsigned int ss) const;
+    bool sssetfirst(unsigned int ss);
+    bool ssgetByData(const RS_ScriptingApiData &apiData, unsigned int &id);
+    bool ssgetAll(unsigned int &id);
     bool ssdel(unsigned int id, unsigned int ss);
     bool startImage(const char *key);
     bool startList(const char *key, int operation, int index);

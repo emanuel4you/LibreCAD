@@ -89,8 +89,161 @@ static const Regex intRegex("[+-]?[0-9]+|[+-]?0[xX][0-9A-Fa-f]");
 static const Regex floatRegex("[+-]?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 static const Regex floatPointRegex("[.]{1}\\d+$");
 
-static lclValuePtr entget(lclEname *en);
-static lclValuePtr getvar(const std::string &sysvar);
+static lclValuePtr entget(lclEname *en)
+{
+    RS_ScriptingApiData d;
+    if (!en || !RS_SCRIPTINGAPI->entget(en->value(), d)) {
+        return lcl::nilValue();
+    }
+
+    lclValueVec* entity = new lclValueVec();
+    lclValuePtr entityList = lcl::list(entity);
+
+    auto addDotted = [&](int code, lclValuePtr val) {
+        lclValueVec* pair = new lclValueVec(3);
+        (*pair)[0] = lcl::integer(code);
+        (*pair)[1] = lcl::symbol(".");
+        (*pair)[2] = val;
+        entity->push_back(lcl::list(pair));
+    };
+
+    auto addPoint = [&](int code, const RS_Vector& v, bool is2D = false) {
+        lclValueVec* pt = new lclValueVec(is2D ? 3 : 4);
+        (*pt)[0] = lcl::integer(code);
+        (*pt)[1] = lcl::ldouble(v.x);
+        (*pt)[2] = lcl::ldouble(v.y);
+        if (!is2D) {
+            (*pt)[3] = lcl::ldouble(v.z);
+        }
+        entity->push_back(lcl::list(pt));
+    };
+
+    addDotted(-1, lcl::ename(en->value()));
+    addDotted(0, lcl::string(d.etype.toStdString()));
+    if (d.parentId > 0) {
+        addDotted(330, lcl::ename(d.parentId));
+    }
+    addDotted(5, lcl::string(d.handle.toStdString()));
+
+    if (!d.linetype.isEmpty()) {
+        addDotted(6, lcl::string(d.linetype.toStdString()));
+    }
+    if (!d.gc_lineWidth.empty()) {
+        addDotted(48, lcl::ldouble(d.dxfWidth));
+    }
+    if (!d.gc_62.empty()) {
+        addDotted(62, lcl::integer(d.gc_62.front()));
+        if (d.exactRgb >= 0) {
+            addDotted(420, lcl::integer(d.exactRgb));
+        }
+    }
+
+    if (!d.gc_100.empty()) {
+        addDotted(100, lcl::string(d.gc_100[0].toStdString()));
+    }
+    addDotted(67, lcl::integer(0));
+    addDotted(410, lcl::string("Model"));
+    addDotted(8, lcl::string(d.layer.toStdString()));
+
+    if (d.gc_100.size() > 1) {
+        addDotted(100, lcl::string(d.gc_100[1].toStdString()));
+    }
+
+    if (d.etype == "LWPOLYLINE") {
+        for (size_t i = 0; i < d.gc_10.size(); ++i) {
+            addPoint(10, d.gc_10[i], true);
+            addDotted(40, lcl::ldouble(i < d.gc_40.size() ? d.gc_40[i] : 0.0));
+            addDotted(41, lcl::ldouble(i < d.gc_41.size() ? d.gc_41[i] : 0.0));
+            addDotted(42, lcl::ldouble(i < d.gc_42.size() ? d.gc_42[i] : 0.0));
+        }
+        if (!d.gc_70.empty()) addDotted(70, lcl::integer(d.gc_70.front()));
+    }
+    else if (d.etype == "SPLINE") {
+        if (!d.gc_70.empty()) addDotted(70, lcl::integer(d.gc_70.front()));
+        if (!d.gc_71.empty()) addDotted(71, lcl::integer(d.gc_71.front()));
+        if (!d.gc_72.empty()) addDotted(72, lcl::integer(d.gc_72.front()));
+        if (!d.gc_73.empty()) addDotted(73, lcl::integer(d.gc_73.front()));
+        if (!d.gc_74.empty()) addDotted(74, lcl::integer(d.gc_74.front()));
+        if (!d.gc_42.empty()) addDotted(42, lcl::ldouble(d.gc_42.front()));
+        if (!d.gc_43.empty()) addDotted(43, lcl::ldouble(d.gc_43.front()));
+        if (!d.gc_44.empty()) addDotted(44, lcl::ldouble(d.gc_44.front()));
+        for (const auto& cp : d.gc_10) addPoint(10, cp);
+        for (double k : d.gc_40) addDotted(40, lcl::ldouble(k));
+    }
+    else if (d.etype == "IMAGE") {
+        if (!d.gc_10.empty()) addPoint(10, d.gc_10.front());
+        if (!d.gc_11.empty()) addPoint(11, d.gc_11.front());
+        if (!d.gc_12.empty()) addPoint(12, d.gc_12.front());
+        if (!d.gc_13.empty()) addPoint(13, d.gc_13.front(), true);
+        addDotted(340, lcl::string(d.text.toStdString()));
+        if (!d.gc_70.empty())  addDotted(70, lcl::integer(d.gc_70.front()));
+        if (!d.gc_280.empty()) addDotted(280, lcl::integer(d.gc_280.front()));
+        if (!d.gc_281.empty()) addDotted(281, lcl::integer(d.gc_281.front()));
+        if (!d.gc_282.empty()) addDotted(282, lcl::integer(d.gc_282.front()));
+        if (!d.gc_283.empty()) addDotted(283, lcl::integer(d.gc_283.front()));
+        if (!d.gc_71.empty())  addDotted(71, lcl::integer(d.gc_71.front()));
+        for (const auto& c : d.gc_14) addPoint(14, c);
+    }
+    else {
+        if (!d.block.isEmpty()) addDotted(2, lcl::string(d.block.toStdString()));
+        if (!d.style.isEmpty()) addDotted(d.etype == "DIMENSION" ? 3 : 7, lcl::string(d.style.toStdString()));
+        if (!d.text.isEmpty())  addDotted(1, lcl::string(d.text.toStdString()));
+
+        for (const auto& v : d.gc_10) addPoint(10, v);
+        for (const auto& v : d.gc_11) addPoint(11, v);
+        for (const auto& v : d.gc_12) addPoint(12, v);
+        for (const auto& v : d.gc_13) addPoint(13, v);
+        for (const auto& v : d.gc_14) addPoint(14, v);
+        for (const auto& v : d.gc_15) addPoint(15, v);
+        for (const auto& v : d.gc_16) addPoint(16, v);
+
+        for (double v : d.gc_40) addDotted(40, lcl::ldouble(v));
+        for (double v : d.gc_41) addDotted(41, lcl::ldouble(v));
+        for (double v : d.gc_42) addDotted(42, lcl::ldouble(v));
+        for (double v : d.gc_43) addDotted(43, lcl::ldouble(v));
+        for (double v : d.gc_44) addDotted(44, lcl::ldouble(v));
+        for (double v : d.gc_45) addDotted(45, lcl::ldouble(v));
+
+        for (double v : d.gc_50) addDotted(50, lcl::ldouble(v));
+        for (double v : d.gc_51) addDotted(51, lcl::ldouble(v));
+        for (double v : d.gc_52) addDotted(52, lcl::ldouble(v));
+
+        for (int v : d.gc_70) addDotted(70, lcl::integer(v));
+        for (int v : d.gc_71) addDotted(71, lcl::integer(v));
+        for (int v : d.gc_72) addDotted(72, lcl::integer(v));
+        for (int v : d.gc_73) addDotted(73, lcl::integer(v));
+
+        if (d.gc_100.size() > 2) {
+            addDotted(100, lcl::string(d.gc_100[2].toStdString()));
+        }
+    }
+
+    if (d.etype != "DIMENSION") {
+        addPoint(210, RS_Vector(0.0, 0.0, 1.0));
+    }
+
+    return entityList;
+}
+
+static lclValuePtr getvar(const String& var)
+{
+    int int_result = 0;
+    double v1_result = 0.0;
+    double v2_result = 0.0;
+    double v3_result = 0.0;
+    std::string str_result;
+
+    RS_ScriptingApi::SysVarResult res = RS_SCRIPTINGAPI->getvar(var.c_str(), int_result, v1_result, v2_result, v3_result, str_result);
+    switch (res) {
+        case RS_ScriptingApi::Int:      return lcl::integer(int_result);
+        case RS_ScriptingApi::Double:   return lcl::ldouble(v1_result);
+        case RS_ScriptingApi::String:   return lcl::string(str_result);
+        case RS_ScriptingApi::Vector2D: return lcl::list(lcl::ldouble(v1_result), lcl::ldouble(v2_result));
+        case RS_ScriptingApi::Vector3D: return lcl::list(lcl::ldouble(v1_result), lcl::ldouble(v2_result), lcl::ldouble(v3_result));
+        default:                        return lcl::nilValue();
+    }
+}
+
 bool getApiData(lclValueVec* items, RS_ScriptingApiData &apiData);
 
 #define CHECK_ARGS_IS(expected) \
@@ -659,63 +812,34 @@ BUILTIN("alert")
     return lcl::nilValue();
 }
 
+static bool extractPoint(const lclSequence* ptn, RS_Vector& out, bool allow2D = true)
+{
+    int cnt = ptn->count();
+    if (cnt < 2 || (!allow2D && cnt < 3)) {
+        return false;
+    }
+    auto getCoord = [](lclValuePtr item) -> double {
+        CHECK_IS_NUMBER(item);
+        if (item->type() == LCLTYPE::INT) {
+            return double(VALUE_CAST(lclInteger, item)->value());
+        }
+        return VALUE_CAST(lclDouble, item)->value();
+    };
+    out.x = getCoord(ptn->item(0));
+    out.y = getCoord(ptn->item(1));
+    out.z = (cnt >= 3) ? getCoord(ptn->item(2)) : 0.0;
+    out.valid = true;
+    return true;
+}
+
 BUILTIN("angle")
 {
     CHECK_ARGS_IS(2);
     ARG(lclSequence, pnt1);
     ARG(lclSequence, pnt2);
-    double x1, x2, y1, y2;
-
-    CHECK_IS_NUMBER(pnt1->item(0))
-    CHECK_IS_NUMBER(pnt1->item(1))
-    CHECK_IS_NUMBER(pnt2->item(1))
-    CHECK_IS_NUMBER(pnt2->item(1))
-
-    if (pnt1->item(0)->type() == LCLTYPE::INT)
-    {
-        const lclInteger* intX = VALUE_CAST(lclInteger, pnt1->item(0));
-        x1 = double(intX->value());
-    }
-    else
-    {
-        const lclDouble* floatX = VALUE_CAST(lclDouble, pnt1->item(0));
-        x1 = floatX->value();
-    }
-
-    if (pnt1->item(1)->type() == LCLTYPE::INT)
-    {
-        const lclInteger* intY = VALUE_CAST(lclInteger, pnt1->item(1));
-        y1 = double(intY->value());
-    }
-    else
-    {
-        const lclDouble* floatY = VALUE_CAST(lclDouble, pnt1->item(1));
-        y1 = floatY->value();
-    }
-
-    if (pnt2->item(0)->type() == LCLTYPE::INT)
-    {
-        const lclInteger* intX = VALUE_CAST(lclInteger, pnt2->item(0));
-        x2 = double(intX->value());
-    }
-    else
-    {
-        const lclDouble* floatX = VALUE_CAST(lclDouble, pnt2->item(0));
-        x2 = floatX->value();
-    }
-
-    if (pnt2->item(1)->type() == LCLTYPE::INT)
-    {
-        const lclInteger* intY = VALUE_CAST(lclInteger, pnt2->item(1));
-        y2 = double(intY->value());
-    }
-    else
-    {
-        const lclDouble* floatY = VALUE_CAST(lclDouble, pnt2->item(1));
-        y2 = floatY->value();
-    }
-
-    return lcl::ldouble(std::atan2(y2 - y1, x2 - x1));
+    RS_Vector p1, p2;
+    LCL_CHECK(extractPoint(pnt1, p1) && extractPoint(pnt2, p2), "Invalid point format");
+    return lcl::ldouble(std::atan2(p2.y - p1.y, p2.x - p1.x));
 }
 
 BUILTIN("apply")
@@ -758,42 +882,28 @@ BUILTIN("ascii")
 BUILTIN("assoc")
 {
     CHECK_ARGS_AT_LEAST(1);
-    //both LISPs
-    if (!(argsBegin->ptr()->type() == LCLTYPE::MAP)) {
+    if (argsBegin->ptr()->type() != LCLTYPE::MAP) {
+        CHECK_ARGS_IS(2);
         lclValuePtr op = *argsBegin++;
+        if (*argsBegin == lcl::nilValue()) {
+            return lcl::nilValue();
+        }
         ARG(lclSequence, seq);
 
-        const int length = seq->count();
-        lclValueVec* items = new lclValueVec(length);
-        std::copy(seq->begin(), seq->end(), items->begin());
-
-        for (int i = 0; i < length; i++) {
-            if (items->at(i)->type() == LCLTYPE::LIST) {
-                lclList* list = VALUE_CAST(lclList, items->at(i));
-                if (list->count() == 2) {
-                    lclValueVec* duo = new lclValueVec(2);
-                    std::copy(list->begin(), list->end(), duo->begin());
-                    if (duo->begin()->ptr()->print(true) == op->print(true)) {
-                        return list;
-                    }
-                }
-                if (list->count() == 3) {
-                    lclValueVec* dotted = new lclValueVec(3);
-                    std::copy(list->begin(), list->end(), dotted->begin());
-                    if (dotted->begin()->ptr()->print(true) == op->print(true)
-                        && (dotted->at(1)->print(true) == ".")
-                    ) {
-                        return list;
-                    }
+        String targetKey = op->print(true);
+        for (int i = 0; i < seq->count(); i++) {
+            if (const lclSequence* itemSeq = DYNAMIC_CAST(lclSequence, seq->item(i))) {
+                if (!itemSeq->isEmpty() && itemSeq->item(0)->print(true) == targetKey) {
+                    return seq->item(i);
                 }
             }
         }
         return lcl::nilValue();
     }
     ARG(lclHash, hash);
-
     return hash->assoc(argsBegin, argsEnd);
 }
+
 
 BUILTIN("atan")
 {
@@ -2364,122 +2474,42 @@ BUILTIN("grtext")
 BUILTIN("grvecs")
 {
     int args = CHECK_ARGS_BETWEEN(1, 2);
-
     ARG(lclSequence, vlist);
-    if (args == 2)
-    {
-       ARG(lclSequence, trans);
-       Q_UNUSED(trans)
+    if (args == 2) {
+        ARG(lclSequence, trans);
+        Q_UNUSED(trans)
     }
 
-    if(vlist->count() < 2)
-    {
-        lcl::nilValue();
+    int count = vlist->count();
+    if (count < 2) {
+        return lcl::nilValue();
     }
 
-    std::vector<grdraw_line_t> lines(0);
+    std::vector<grdraw_line_t> lines;
+    int currentColor = 7;
 
-    for (int i = 0; i < vlist->count(); i++)
-    {
-        grdraw_line_t line;
-        if (vlist->item(i)->type() == LCLTYPE::INT)
-        {
-            const lclInteger *c = VALUE_CAST(lclInteger, vlist->item(i));
-            line.color = c->value();
+    for (int i = 0; i < count; ) {
+        if (vlist->item(i)->type() == LCLTYPE::INT) {
+            currentColor = VALUE_CAST(lclInteger, vlist->item(i))->value();
             i++;
         }
+        if (i + 1 >= count) {
+            break;
+        }
+        const lclSequence* start = VALUE_CAST(lclSequence, vlist->item(i++));
+        const lclSequence* end   = VALUE_CAST(lclSequence, vlist->item(i++));
 
-        const lclList *start = VALUE_CAST(lclList, vlist->item(i++));
-        const lclList *end = VALUE_CAST(lclList, vlist->item(i));
-
-        if (start->count() < 2)
-        {
+        grdraw_line_t line;
+        line.color = currentColor;
+        if (!extractPoint(start, line.start) || !extractPoint(end, line.end)) {
             return lcl::nilValue();
         }
-
-        if (start->item(0)->type() == LCLTYPE::REAL)
-        {
-            const lclDouble *X = VALUE_CAST(lclDouble, start->item(0));
-            line.start.x = X->value();
-        }
-        if (start->item(0)->type() == LCLTYPE::INT)
-        {
-            const lclInteger *X = VALUE_CAST(lclInteger, start->item(0));
-            line.start.x = double(X->value());
-        }
-        if (start->item(1)->type() == LCLTYPE::REAL)
-        {
-            const lclDouble *Y = VALUE_CAST(lclDouble, start->item(1));
-            line.start.y = Y->value();
-        }
-        if (start->item(1)->type() == LCLTYPE::INT)
-        {
-            const lclInteger *Y = VALUE_CAST(lclInteger, start->item(1));
-            line.start.y = double(Y->value());
-        }
-
-        if (start->count() == 3)
-        {
-            if (start->item(2)->type() == LCLTYPE::REAL)
-            {
-                const lclDouble *Z = VALUE_CAST(lclDouble, start->item(2));
-                line.start.z = Z->value();
-            }
-            if (start->item(2)->type() == LCLTYPE::INT)
-            {
-                const lclInteger *Z = VALUE_CAST(lclInteger, start->item(2));
-                line.start.z = double(Z->value());
-            }
-        }
-
-        if (end->count() < 2)
-        {
-            return lcl::nilValue();
-        }
-
-        if (end->item(0)->type() == LCLTYPE::REAL)
-        {
-            const lclDouble *X = VALUE_CAST(lclDouble, end->item(0));
-            line.end.x = X->value();
-        }
-        if (end->item(0)->type() == LCLTYPE::INT)
-        {
-            const lclInteger *X = VALUE_CAST(lclInteger, end->item(0));
-            line.end.x = double(X->value());
-        }
-        if (end->item(1)->type() == LCLTYPE::REAL)
-        {
-            const lclDouble *Y = VALUE_CAST(lclDouble, end->item(1));
-            line.end.y = Y->value();
-        }
-        if (end->item(1)->type() == LCLTYPE::INT)
-        {
-            const lclInteger *Y = VALUE_CAST(lclInteger, end->item(1));
-            line.end.y = double(Y->value());
-        }
-
-        if (end->count() == 3)
-        {
-            if (end->item(2)->type() == LCLTYPE::REAL)
-            {
-                const lclDouble *Z = VALUE_CAST(lclDouble, end->item(2));
-                line.end.z = Z->value();
-            }
-            if (end->item(2)->type() == LCLTYPE::INT)
-            {
-                const lclInteger *Z = VALUE_CAST(lclInteger, end->item(2));
-                line.end.z = double(Z->value());
-            }
-        }
-
         lines.push_back(line);
     }
 
-    if (lines.size())
-    {
+    if (!lines.empty()) {
         RS_SCRIPTINGAPI->grvecs(lines);
     }
-
     return lcl::nilValue();
 }
 
@@ -2677,58 +2707,37 @@ BUILTIN("map")
 BUILTIN("mapcar")
 {
     int argCount = CHECK_ARGS_AT_LEAST(2);
-    int i = 0, count = 0, offset = 0;
-    int listCount = argCount-1;
+    lclValuePtr op = *argsBegin++;
+    if (op->type() == LCLTYPE::SYM || op->type() == LCLTYPE::LIST) {
+        op = EVAL(op, nullptr);
+    }
 
-    std::vector<int> listCounts(static_cast<int>(listCount));
-    const lclValuePtr op = EVAL(argsBegin++->ptr(), NULL);
+    std::vector<const lclSequence*> seqs;
+    seqs.reserve(argCount - 1);
+    int minLen = INT_MAX;
 
-    for (auto it = argsBegin++; it != argsEnd; it++) {
+    for (auto it = argsBegin; it != argsEnd; ++it) {
+        if (*it == lcl::nilValue()) {
+            return lcl::nilValue();
+        }
         const lclSequence* seq = VALUE_CAST(lclSequence, *it);
-        const int length = seq->count();
-        listCounts[i++] = length;
-        offset += length;
-        if (count < length) {
-            count = length;
+        seqs.push_back(seq);
+        minLen = std::min(minLen, seq->count());
+    }
+
+    if (minLen == 0 || minLen == INT_MAX) {
+        return lcl::nilValue();
+    }
+
+    lclValueVec* result = new lclValueVec();
+    result->reserve(minLen);
+    lclValueVec callArgs(seqs.size());
+
+    for (int i = 0; i < minLen; ++i) {
+        for (size_t s = 0; s < seqs.size(); ++s) {
+            callArgs[s] = seqs[s]->item(i);
         }
-    }
-
-    std::vector<int> newListCounts(count);
-    std::vector<lclValueVec *> valItems(count);
-    lclValueVec* items = new lclValueVec(offset);
-    lclValueVec* result = new lclValueVec(count);
-
-    offset = 0;
-    for (auto it = --argsBegin; it != argsEnd; ++it) {
-        const lclSequence* seq = STATIC_CAST(lclSequence, *it);
-        const int length = seq->count();
-        std::copy(seq->begin(), seq->end(), items->begin() + offset);
-        offset += length;
-    }
-
-    for (auto l = 0; l < count; l++) {
-        newListCounts[l] = 0;
-        valItems[l] = { new lclValueVec(listCount+1) };
-        valItems[l]->at(0) = op;
-    }
-
-    offset = 0;
-    for (auto n = 0; n < listCount; n++) {
-        for (auto l = 0; l < count; l++) {
-            if (listCounts[n] > l) {
-                valItems[l]->at(n + 1) = items->at(offset + l);
-                newListCounts[l] += 1;
-            }
-        }
-        offset += listCounts[n];
-    }
-
-    for (auto l = 0; l < count; l++) {
-        for (auto v = listCount - newListCounts[l]; v > 0; v--) {
-            valItems[l]->erase(std::next(valItems[l]->begin()));
-        }
-        lclList* List = new lclList(valItems[l]);
-        result->at(l) = EVAL(List, NULL);
+        result->push_back(APPLY(op, callArgs.begin(), callArgs.end()));
     }
     return lcl::list(result);
 }
@@ -2808,14 +2817,14 @@ BUILTIN("member?")
 {
     CHECK_ARGS_IS(2);
     lclValuePtr op = *argsBegin++;
+    if (*argsBegin == lcl::nilValue()) {
+        return lcl::nilValue();
+    }
     ARG(lclSequence, seq);
 
-    const int length = seq->count();
-    lclValueVec* items = new lclValueVec(length);
-    std::copy(seq->begin(), seq->end(), items->begin());
-
-    for (int i = 0; i < length; i++) {
-        if (items->at(i)->print(true) == op->print(true)) {
+    String target = op->print(true);
+    for (int i = 0; i < seq->count(); i++) {
+        if (seq->item(i)->print(true) == target) {
             return lcl::trueValue();
         }
     }
@@ -4347,19 +4356,23 @@ BUILTIN("subst")
     CHECK_ARGS_IS(3);
     lclValuePtr newSym = *argsBegin++;
     lclValuePtr oldSym = *argsBegin++;
+    if (*argsBegin == lcl::nilValue()) {
+        return lcl::nilValue();
+    }
     ARG(lclSequence, seq);
 
     const int length = seq->count();
+    String target = oldSym->print(true);
     lclValueVec* items = new lclValueVec(length);
-    std::copy(seq->begin(), seq->end(), items->begin());
 
     for (int i = 0; i < length; i++) {
-        if (items->at(i)->print(true) == oldSym->print(true)) {
-            items->at(i) = newSym;
-            return lcl::list(items);
+        if (seq->item(i)->print(true) == target) {
+            (*items)[i] = newSym;
+        } else {
+            (*items)[i] = seq->item(i);
         }
     }
-    return lcl::nilValue();
+    return lcl::list(items);
 }
 
 BUILTIN("swap!")
@@ -5072,2190 +5085,840 @@ BUILTIN("zerop")
     return lcl::nilValue();
 }
 
-static lclValuePtr entget(lclEname *en)
+BUILTIN("itoa")
 {
-    //RS_EntityContainer* entityContainer = RS_SCRIPTINGAPI->getContainer();
+    CHECK_ARGS_IS(1);
+    ARG(lclInteger, num);
+    return lcl::string(std::to_string(num->value()));
+}
 
-    RS_Graphic *graphic = RS_SCRIPTINGAPI->getGraphic();
+BUILTIN("atoi")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, str);
+    try {
+        return lcl::integer(std::stoi(str->value()));
+    } catch (...) {
+        return lcl::integer(0);
+    }
+}
 
-    if(!graphic)
-    {
+BUILTIN("atof")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, str);
+    try {
+        return lcl::ldouble(std::stod(str->value()));
+    } catch (...) {
+        return lcl::ldouble(0.0);
+    }
+}
+
+BUILTIN("rtos")
+{
+    int args = CHECK_ARGS_BETWEEN(1, 3);
+    double val = 0.0;
+    if (argsBegin->ptr()->type() == LCLTYPE::INT) {
+        val = double(VALUE_CAST(lclInteger, *argsBegin++)->value());
+    } else {
+        ARG(lclDouble, d);
+        val = d->value();
+    }
+
+    int mode = 2; // 2 = Dezimal (Standard)
+    int prec = 4; // Nachkommastellen
+    if (args >= 2) {
+        ARG(lclInteger, m);
+        mode = m->value();
+    }
+    if (args == 3) {
+        ARG(lclInteger, p);
+        prec = std::clamp(p->value(), 0, 15);
+    }
+
+    char fmt = (mode == 1) ? 'E' : 'f';
+    return lcl::string(QString::number(val, fmt, prec).toStdString());
+}
+
+BUILTIN("strcase")
+{
+    int args = CHECK_ARGS_BETWEEN(1, 2);
+    ARG(lclString, str);
+    bool toLower = false;
+    if (args == 2 && !NIL_PTR && !FALSE_PTR) {
+        toLower = true;
+    }
+    QString qstr = QString::fromStdString(str->value());
+    return lcl::string((toLower ? qstr.toLower() : qstr.toUpper()).toStdString());
+}
+
+BUILTIN("substr")
+{
+    int args = CHECK_ARGS_BETWEEN(2, 3);
+    ARG(lclString, str);
+    ARG(lclInteger, start);
+
+    // AutoLISP substr ist 1-basiert!
+    int pos = std::max(0, start->value() - 1);
+    const String& s = str->value();
+    if (pos >= static_cast<int>(s.size())) {
+        return lcl::string("");
+    }
+
+    if (args == 3) {
+        ARG(lclInteger, len);
+        if (len->value() <= 0) {
+            return lcl::string("");
+        }
+        return lcl::string(s.substr(pos, len->value()));
+    }
+    return lcl::string(s.substr(pos));
+}
+
+BUILTIN("wcmatch")
+{
+    CHECK_ARGS_IS(2);
+    ARG(lclString, str);
+    ARG(lclString, pattern);
+
+    // AutoLISP Wildcards (*, ?, # für Ziffer, @ für Buchstabe) in Regex übersetzen
+    QString rxStr = "^";
+    for (char c : pattern->value()) {
+        switch (c) {
+            case '*': rxStr += ".*"; break;
+            case '?': rxStr += "."; break;
+            case '#': rxStr += "[0-9]"; break;
+            case '@': rxStr += "[A-Za-z]"; break;
+            case '.': case '+': case '(': case ')': case '[': case ']':
+            case '{': case '}': case '^': case '$': case '|': case '\\':
+                rxStr += '\\';
+                rxStr += c;
+                break;
+            default:
+                rxStr += c;
+                break;
+        }
+    }
+    rxStr += "$";
+
+    QRegularExpression rx(rxStr);
+    return rx.match(QString::fromStdString(str->value())).hasMatch()
+        ? lcl::trueValue() : lcl::nilValue();
+}
+
+BUILTIN("vl-princ-to-string")
+{
+    CHECK_ARGS_IS(1);
+    return lcl::string((*argsBegin)->print(false));
+}
+
+BUILTIN("vl-prin1-to-string")
+{
+    CHECK_ARGS_IS(1);
+    return lcl::string((*argsBegin)->print(true));
+}
+
+BUILTIN("vl-string-trim")
+{
+    CHECK_ARGS_IS(2);
+    ARG(lclString, charSet);
+    ARG(lclString, str);
+    const String& s = str->value();
+    const String& chars = charSet->value();
+    size_t first = s.find_first_not_of(chars);
+    if (first == String::npos) return lcl::string("");
+    size_t last = s.find_last_not_of(chars);
+    return lcl::string(s.substr(first, last - first + 1));
+}
+
+BUILTIN("vl-string-left-trim")
+{
+    CHECK_ARGS_IS(2);
+    ARG(lclString, charSet);
+    ARG(lclString, str);
+    size_t first = str->value().find_first_not_of(charSet->value());
+    return (first == String::npos) ? lcl::string("") : lcl::string(str->value().substr(first));
+}
+
+BUILTIN("vl-string-right-trim")
+{
+    CHECK_ARGS_IS(2);
+    ARG(lclString, charSet);
+    ARG(lclString, str);
+    size_t last = str->value().find_last_not_of(charSet->value());
+    return (last == String::npos) ? lcl::string("") : lcl::string(str->value().substr(0, last + 1));
+}
+
+BUILTIN("vl-string-search")
+{
+    int args = CHECK_ARGS_BETWEEN(2, 3);
+    ARG(lclString, pattern);
+    ARG(lclString, str);
+    size_t startPos = 0;
+    if (args == 3 && !NIL_PTR) {
+        ARG(lclInteger, pos);
+        startPos = std::max(0, pos->value());
+    }
+    size_t found = str->value().find(pattern->value(), startPos);
+    return (found != String::npos) ? lcl::integer(static_cast<int>(found)) : lcl::nilValue();
+}
+
+BUILTIN("vl-string-subst")
+{
+    int args = CHECK_ARGS_BETWEEN(3, 4);
+    ARG(lclString, newStr);
+    ARG(lclString, pattern);
+    ARG(lclString, str);
+    size_t startPos = 0;
+    if (args == 4 && !NIL_PTR) {
+        ARG(lclInteger, pos);
+        startPos = std::max(0, pos->value());
+    }
+    String res = str->value();
+    size_t found = res.find(pattern->value(), startPos);
+    if (found != String::npos) {
+        res.replace(found, pattern->value().length(), newStr->value());
+    }
+    return lcl::string(res);
+}
+//Paket 2: Dateien, Pfade & System (findfile, getenv, vl-directory-files, vl-filename-*)
+BUILTIN("getenv")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, var);
+    const char* val = std::getenv(var->value().c_str());
+    return val ? lcl::string(val) : lcl::nilValue();
+}
+
+BUILTIN("findfile")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, filename);
+    std::error_code ec;
+    std::filesystem::path p(filename->value());
+    if (std::filesystem::exists(p, ec) && !std::filesystem::is_directory(p, ec)) {
+        return lcl::string(std::filesystem::canonical(p, ec).string());
+    }
+    // Auch im Verzeichnis der aktuellen Zeichnung suchen
+    if (RS_Graphic* g = RS_SCRIPTINGAPI->getGraphic()) {
+        QString docFile = g->getFilename();
+        if (!docFile.isEmpty()) {
+            std::filesystem::path docDir = std::filesystem::path(docFile.toStdString()).parent_path();
+            std::filesystem::path candidate = docDir / p;
+            if (std::filesystem::exists(candidate, ec) && !std::filesystem::is_directory(candidate, ec)) {
+                return lcl::string(std::filesystem::canonical(candidate, ec).string());
+            }
+        }
+    }
+    return lcl::nilValue();
+}
+
+BUILTIN("vl-filename-base")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, path);
+    return lcl::string(std::filesystem::path(path->value()).stem().string());
+}
+
+BUILTIN("vl-filename-directory")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, path);
+    return lcl::string(std::filesystem::path(path->value()).parent_path().string());
+}
+
+BUILTIN("vl-filename-extension")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, path);
+    return lcl::string(std::filesystem::path(path->value()).extension().string());
+}
+
+BUILTIN("vl-directory-files")
+{
+    int args = CHECK_ARGS_BETWEEN(0, 3);
+    std::filesystem::path dir = std::filesystem::current_path();
+    QString pattern = "*";
+    int directories = 0; // 0 = Dateien & Ordner, -1 = nur Ordner, 1 = nur Dateien
+
+    if (args >= 1 && !NIL_PTR) {
+        ARG(lclString, d);
+        if (!d->value().empty()) {
+            dir = d->value();
+        }
+    }
+    if (args >= 2 && !NIL_PTR) {
+        ARG(lclString, pat);
+        if (!pat->value().empty()) {
+            pattern = QString::fromStdString(pat->value());
+        }
+    }
+    if (args == 3 && !NIL_PTR) {
+        ARG(lclInteger, dirFlag);
+        directories = dirFlag->value();
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
         return lcl::nilValue();
     }
 
-#if 0
-    if(entityContainer->count())
-    {
-#endif
-        for (RS_Entity *e = graphic->firstEntity(RS2::ResolveNone);
-            e; e = graphic->nextEntity(RS2::ResolveNone)) {
-            if ( e->isAlive() && e->getId() == en->value())
-            {
-                RS_Pen pen = e->getPen(false);
-
-                lclValueVec *entity = new lclValueVec;
-
-                lclValueVec *ename = new lclValueVec(3);
-                ename->at(0) = lcl::integer(-1);
-                ename->at(1) = lcl::symbol(".");
-                ename->at(2) = lcl::ename(en->value());
-
-                lclValueVec *ebname = new lclValueVec(3);
-                ebname->at(0) = lcl::integer(330);
-                ebname->at(1) = lcl::symbol(".");
-                ebname->at(2) = lcl::ename(e->getParent()->getId());
-                entity->push_back(lcl::list(ebname));
-
-                lclValueVec *handle = new lclValueVec(3);
-                handle->at(0) = lcl::integer(5);
-                handle->at(1) = lcl::symbol(".");
-                handle->at(2) = lcl::string(en->valueStr());
-                entity->push_back(lcl::list(handle));
-
-                enum RS2::LineType lineType = pen.getLineType();
-                if(lineType != RS2::LineByLayer)
-                {
-                    lclValueVec *lType = new lclValueVec(3);
-                    lType->at(0) = lcl::integer(6);
-                    lType->at(1) = lcl::symbol(".");
-                    lType->at(2) = lcl::string(LC_LineTypeNames::lineTypeToName(pen.getLineType()).toStdString());
-                    entity->push_back(lcl::list(lType));
-                }
-
-                enum RS2::LineWidth lineWidth = pen.getWidth();
-                if(lineWidth != RS2::WidthByLayer)
-                {
-                    lclValueVec *lWidth = new lclValueVec(3);
-                    lWidth->at(0) = lcl::integer(48);
-                    lWidth->at(1) = lcl::symbol(".");
-
-                    int width = static_cast<int>(lineWidth);
-                    if (width < 0)
-                    {
-                        lWidth->at(2) = lcl::ldouble(1.0);
-                    }
-                    else
-                    {
-                        lWidth->at(2) = lcl::ldouble(double(width) / 100.0);
-                    }
-                    entity->push_back(lcl::list(lWidth));
-
-                }
-
-                RS_Color color = pen.getColor();
-                if(!color.isByLayer())
-                {
-                    int exact_rgb;
-                    lclValueVec *col = new lclValueVec(3);
-                    col->at(0) = lcl::integer(62);
-                    col->at(1) = lcl::symbol(".");
-                    col->at(2) = lcl::integer(LC_ColorNumbers::colorToNumber(color, &exact_rgb));
-                    entity->push_back(lcl::list(col));
-
-                    if (exact_rgb >= 0)
-                    {
-                        lclValueVec *col = new lclValueVec(3);
-                        col->at(0) = lcl::integer(420);
-                        col->at(1) = lcl::symbol(".");
-                        col->at(2) = lcl::integer(exact_rgb);
-                        entity->push_back(lcl::list(col));
-                    }
-                }
-
-                lclValueVec *acdb = new lclValueVec(3);
-                acdb->at(0) = lcl::integer(100);
-                acdb->at(1) = lcl::symbol(".");
-                acdb->at(2) = lcl::string("AcDbEntity");
-
-                lclValueVec *mspace = new lclValueVec(3);
-                mspace->at(0) = lcl::integer(67);
-                mspace->at(1) = lcl::symbol(".");
-                mspace->at(2) = lcl::integer(0);
-
-                lclValueVec *layoutTabName = new lclValueVec(3);
-                layoutTabName->at(0) = lcl::integer(410);
-                layoutTabName->at(1) = lcl::symbol(".");
-                layoutTabName->at(2) = lcl::string("Model");
-
-                lclValueVec *layer = new lclValueVec(3);
-                layer->at(0) = lcl::integer(8);
-                layer->at(1) = lcl::symbol(".");
-                layer->at(2) = lcl::string(e->getLayer()->getName().toStdString());
-
-                lclValueVec *extrDir = new lclValueVec(4);
-                extrDir->at(0) = lcl::integer(210);
-                extrDir->at(1) = lcl::ldouble(0.0);
-                extrDir->at(2) = lcl::ldouble(0.0);
-                extrDir->at(3) = lcl::ldouble(1.0);
-
-                entity->push_back(lcl::list(acdb));
-                entity->push_back(lcl::list(mspace));
-                entity->push_back(lcl::list(layoutTabName));
-                entity->push_back(lcl::list(layer));
-
-                switch (e->rtti())
-                {
-                    case RS2::EntityPoint:
-                    {
-                        RS_Point* p = (RS_Point*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("POINT");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbPoint");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *pnt = new lclValueVec(4);
-                        pnt->at(0) = lcl::integer(10);
-                        pnt->at(1) = lcl::ldouble(p->getPos().x);
-                        pnt->at(2) = lcl::ldouble(p->getPos().y);
-                        pnt->at(3) = lcl::ldouble(p->getPos().z);
-                        entity->push_back(lcl::list(pnt));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityLine:
-                    {
-                        RS_Line* l = (RS_Line*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("LINE");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbLine");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *startpnt = new lclValueVec(4);
-                        startpnt->at(0) = lcl::integer(10);
-                        startpnt->at(1) = lcl::ldouble(l->getStartpoint().x);
-                        startpnt->at(2) = lcl::ldouble(l->getStartpoint().y);
-                        startpnt->at(3) = lcl::ldouble(l->getStartpoint().z);
-                        entity->push_back(lcl::list(startpnt));
-
-                        lclValueVec *endpnt = new lclValueVec(4);
-                        endpnt->at(0) = lcl::integer(11);
-                        endpnt->at(1) = lcl::ldouble(l->getEndpoint().x);
-                        endpnt->at(2) = lcl::ldouble(l->getEndpoint().y);
-                        endpnt->at(3) = lcl::ldouble(l->getEndpoint().z);
-                        entity->push_back(lcl::list(endpnt));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityCircle:
-                    {
-                        RS_Circle* c = (RS_Circle*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("CIRCLE");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbCircle");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *center = new lclValueVec(4);
-                        center->at(0) = lcl::integer(10);
-                        center->at(1) = lcl::ldouble(c->getCenter().x);
-                        center->at(2) = lcl::ldouble(c->getCenter().y);
-                        center->at(3) = lcl::ldouble(c->getCenter().z);
-                        entity->push_back(lcl::list(center));
-
-                        lclValueVec *radius = new lclValueVec(3);
-                        radius->at(0) = lcl::integer(40);
-                        radius->at(1) = lcl::symbol(".");
-                        radius->at(2) = lcl::ldouble(c->getRadius());
-                        entity->push_back(lcl::list(radius));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityArc:
-                    {
-                        RS_Arc* a = (RS_Arc*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("ARC");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbArc");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *center = new lclValueVec(4);
-                        center->at(0) = lcl::integer(10);
-                        center->at(1) = lcl::ldouble(a->getCenter().x);
-                        center->at(2) = lcl::ldouble(a->getCenter().y);
-                        center->at(3) = lcl::ldouble(a->getCenter().z);
-                        entity->push_back(lcl::list(center));
-
-                        lclValueVec *radius = new lclValueVec(3);
-                        radius->at(0) = lcl::integer(40);
-                        radius->at(1) = lcl::symbol(".");
-                        radius->at(2) = lcl::ldouble(a->getRadius());
-                        entity->push_back(lcl::list(radius));
-
-                        lclValueVec *startAngle = new lclValueVec(3);
-                        startAngle->at(0) = lcl::integer(50);
-                        startAngle->at(1) = lcl::symbol(".");
-                        startAngle->at(2) = lcl::ldouble(a->isReversed() ? a->getAngle2() : a->getAngle1());
-                        entity->push_back(lcl::list(startAngle));
-
-                        lclValueVec *endAngle = new lclValueVec(3);
-                        endAngle->at(0) = lcl::integer(51);
-                        endAngle->at(1) = lcl::symbol(".");
-                        endAngle->at(2) = lcl::ldouble(a->isReversed() ? a->getAngle1() : a->getAngle2());
-                        entity->push_back(lcl::list(endAngle));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntitySolid:
-                    {
-                        RS_Solid* sol = (RS_Solid*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("SOLID");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbTrace");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *cor = new lclValueVec(4);
-                        cor->at(0) = lcl::integer(10);
-                        cor->at(1) = lcl::ldouble(sol->getCorner(0).x);
-                        cor->at(2) = lcl::ldouble(sol->getCorner(0).y);
-                        cor->at(3) = lcl::ldouble(sol->getCorner(0).z);
-                        entity->push_back(lcl::list(cor));
-
-                        lclValueVec *cor1 = new lclValueVec(4);
-                        cor1->at(0) = lcl::integer(11);
-                        cor1->at(1) = lcl::ldouble(sol->getCorner(1).x);
-                        cor1->at(2) = lcl::ldouble(sol->getCorner(1).y);
-                        cor1->at(3) = lcl::ldouble(sol->getCorner(1).z);
-                        entity->push_back(lcl::list(cor1));
-
-                        lclValueVec *cor2 = new lclValueVec(4);
-                        cor2->at(0) = lcl::integer(12);
-                        cor2->at(1) = lcl::ldouble(sol->getCorner(2).x);
-                        cor2->at(2) = lcl::ldouble(sol->getCorner(2).y);
-                        cor2->at(3) = lcl::ldouble(sol->getCorner(2).z);
-                        entity->push_back(lcl::list(cor2));
-
-                        if (!sol->isTriangle())
-                        {
-                            lclValueVec *cor3 = new lclValueVec(4);
-                            cor3->at(0) = lcl::integer(13);
-                            cor3->at(1) = lcl::ldouble(sol->getCorner(3).x);
-                            cor3->at(2) = lcl::ldouble(sol->getCorner(3).y);
-                            cor3->at(3) = lcl::ldouble(sol->getCorner(3).z);
-                            entity->push_back(lcl::list(cor3));
-                        }
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityEllipse:
-                    {
-                        RS_Ellipse* ellipse=static_cast<RS_Ellipse*>(e);
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("ELLIPSE");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbEllipse");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *center = new lclValueVec(4);
-                        center->at(0) = lcl::integer(10);
-                        center->at(1) = lcl::ldouble(ellipse->getCenter().x);
-                        center->at(2) = lcl::ldouble(ellipse->getCenter().y);
-                        center->at(3) = lcl::ldouble(ellipse->getCenter().z);
-                        entity->push_back(lcl::list(center));
-
-                        lclValueVec *majorpnt = new lclValueVec(4);
-                        majorpnt->at(0) = lcl::integer(11);
-                        majorpnt->at(1) = lcl::ldouble(ellipse->getMajorP().x);
-                        majorpnt->at(2) = lcl::ldouble(ellipse->getMajorP().y);
-                        majorpnt->at(3) = lcl::ldouble(ellipse->getMajorP().z);
-                        entity->push_back(lcl::list(majorpnt));
-
-                        entity->push_back(lcl::list(extrDir));
-
-                        lclValueVec *ratio = new lclValueVec(3);
-                        ratio->at(0) = lcl::integer(40);
-                        ratio->at(1) = lcl::symbol(".");
-                        ratio->at(2) = lcl::ldouble(ellipse->getRatio());
-                        entity->push_back(lcl::list(ratio));
-
-                        lclValueVec *angle1 = new lclValueVec(3);
-                        angle1->at(0) = lcl::integer(41);
-                        angle1->at(1) = lcl::symbol(".");
-
-                        if (ellipse->isReversed()) {
-                            angle1->at(2) = lcl::ldouble(ellipse->getData().angle2);
-                        } else {
-                            angle1->at(2) = lcl::ldouble(ellipse->getData().angle1);
-                        }
-
-                        entity->push_back(lcl::list(angle1));
-
-                        lclValueVec *angle2 = new lclValueVec(3);
-                        angle2->at(0) = lcl::integer(42);
-                        angle2->at(1) = lcl::symbol(".");
-
-                        if (ellipse->isReversed()) {
-                            angle2->at(2) = lcl::ldouble(ellipse->getData().angle1);
-                        } else {
-                            angle2->at(2) = lcl::ldouble(ellipse->getData().angle2);
-                        }
-                        entity->push_back(lcl::list(angle2));
-                        break;
-                    }
-
-                    case RS2::EntityPolyline:
-                    {
-                        RS_Polyline* pl = (RS_Polyline*)e;
-                        bool is3d = false;
-
-                        for (auto &v : pl->getRefPoints())
-                        {
-                            if(v.z != 0.0)
-                            {
-                                is3d = true;
-                                break;
-                            }
-                        }
-
-                        if (is3d)
-                        {
-                            lclValueVec *name = new lclValueVec(3);
-                            name->at(0) = lcl::integer(0);
-                            name->at(1) = lcl::symbol(".");
-                            name->at(2) = lcl::string("POLYLINE");
-                            entity->insert(entity->begin(), lcl::list(name));
-                            entity->insert(entity->begin(), lcl::list(ename));
-
-                            lclValueVec *acdbL = new lclValueVec(3);
-                            acdbL->at(0) = lcl::integer(100);
-                            acdbL->at(1) = lcl::symbol(".");
-                            acdbL->at(2) = lcl::string("AcDb3dPolyline");
-                            entity->push_back(lcl::list(acdbL));
-
-                            lclValueVec *flag = new lclValueVec(3);
-                            flag->at(0) = lcl::integer(70);
-                            flag->at(1) = lcl::symbol(".");
-                            int fl = 0;
-                            fl |= 8;
-                            if (pl->isClosed())
-                            {
-                                fl |= 1;
-                            }
-                            flag->at(2) = lcl::integer(fl);
-                            entity->push_back(lcl::list(flag));
-
-                            entity->push_back(lcl::list(extrDir));
-                        }
-                        else
-                        {
-                            lclValueVec *name = new lclValueVec(3);
-                            name->at(0) = lcl::integer(0);
-                            name->at(1) = lcl::symbol(".");
-                            name->at(2) = lcl::string("LWPOLYLINE");
-                            entity->insert(entity->begin(), lcl::list(name));
-                            entity->insert(entity->begin(), lcl::list(ename));
-
-                            lclValueVec *acdbL = new lclValueVec(3);
-                            acdbL->at(0) = lcl::integer(100);
-                            acdbL->at(1) = lcl::symbol(".");
-                            acdbL->at(2) = lcl::string("AcDbPolyline");
-                            entity->push_back(lcl::list(acdbL));
-
-                            for (auto &v : pl->getRefPoints())
-                            {
-                                lclValueVec *pnt = new lclValueVec(3);
-                                pnt->at(0) = lcl::integer(10);
-                                pnt->at(1) = lcl::ldouble(v.x);
-                                pnt->at(2) = lcl::ldouble(v.y);
-                                entity->push_back(lcl::list(pnt));
-
-                                lclValueVec *startWidth = new lclValueVec(3);
-                                startWidth->at(0) = lcl::integer(40);
-                                startWidth->at(1) = lcl::symbol(".");
-                                startWidth->at(2) = lcl::ldouble(0.0);
-                                entity->push_back(lcl::list(startWidth));
-
-                                lclValueVec *endWidth = new lclValueVec(3);
-                                endWidth->at(0) = lcl::integer(41);
-                                endWidth->at(1) = lcl::symbol(".");
-                                endWidth->at(2) = lcl::ldouble(0.0);
-                                entity->push_back(lcl::list(endWidth));
-
-                                lclValueVec *bulgeWidth = new lclValueVec(3);
-                                bulgeWidth->at(0) = lcl::integer(42);
-                                bulgeWidth->at(1) = lcl::symbol(".");
-                                bulgeWidth->at(2) = lcl::ldouble(0.0);
-                                entity->push_back(lcl::list(bulgeWidth));
-                            }
-
-                            if (pl->isClosed())
-                            {
-                                lclValueVec *flag = new lclValueVec(3);
-                                flag->at(0) = lcl::integer(70);
-                                flag->at(1) = lcl::symbol(".");
-                                flag->at(2) = lcl::integer(1);
-                                entity->push_back(lcl::list(flag));
-                            }
-
-                            entity->push_back(lcl::list(extrDir));
-                        }
-                        break;
-                    }
-
-                    case RS2::EntitySpline:
-                    {
-                        RS_Spline* spl = (RS_Spline*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("SPLINE");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbSpline");
-                        entity->push_back(lcl::list(acdbL));
-
-                        entity->push_back(lcl::list(extrDir));
-
-                        lclValueVec *flag = new lclValueVec(3);
-                        flag->at(0) = lcl::integer(70);
-                        flag->at(1) = lcl::symbol(".");
-                        flag->at(2) = lcl::integer(spl->isClosed() ? 1 : 8);
-                        entity->push_back(lcl::list(flag));
-
-                        lclValueVec *degree = new lclValueVec(3);
-                        degree->at(0) = lcl::integer(71);
-                        degree->at(1) = lcl::symbol(".");
-                        degree->at(2) = lcl::integer(spl->getDegree());
-                        entity->push_back(lcl::list(degree));
-
-                        lclValueVec *numKnots = new lclValueVec(3);
-                        numKnots->at(0) = lcl::integer(72);
-                        numKnots->at(1) = lcl::symbol(".");
-                        numKnots->at(2) = lcl::integer(spl->getNumberOfKnots());
-                        entity->push_back(lcl::list(numKnots));
-
-                        lclValueVec *numCtrlPnts = new lclValueVec(3);
-                        numCtrlPnts->at(0) = lcl::integer(73);
-                        numCtrlPnts->at(1) = lcl::symbol(".");
-                        numCtrlPnts->at(2) = lcl::integer(static_cast<int>(spl->getNumberOfControlPoints()));
-                        entity->push_back(lcl::list(numCtrlPnts));
-
-                        // value missing ad dummy
-                        lclValueVec *numFitPnts = new lclValueVec(3);
-                        numFitPnts->at(0) = lcl::integer(74);
-                        numFitPnts->at(1) = lcl::symbol(".");
-                        numFitPnts->at(2) = lcl::integer(0);
-                        entity->push_back(lcl::list(numFitPnts));
-
-                        // value from dxf file result
-                        lclValueVec *knotTolerance = new lclValueVec(3);
-                        knotTolerance->at(0) = lcl::integer(42);
-                        knotTolerance->at(1) = lcl::symbol(".");
-                        knotTolerance->at(2) = lcl::ldouble(1e-07);
-                        entity->push_back(lcl::list(knotTolerance));
-
-                        lclValueVec *ControlpointTolerance = new lclValueVec(3);
-                        ControlpointTolerance->at(0) = lcl::integer(43);
-                        ControlpointTolerance->at(1) = lcl::symbol(".");
-                        ControlpointTolerance->at(2) = lcl::ldouble(1e-07);
-                        entity->push_back(lcl::list(ControlpointTolerance));
-
-                        lclValueVec *fitTolerance = new lclValueVec(3);
-                        fitTolerance->at(0) = lcl::integer(44);
-                        fitTolerance->at(1) = lcl::symbol(".");
-                        fitTolerance->at(2) = lcl::ldouble(1e-07);
-                        entity->push_back(lcl::list(fitTolerance));
-
-                        for (auto &v : spl->getRefPoints())
-                        {
-                            lclValueVec *pnt = new lclValueVec(4);
-                            pnt->at(0) = lcl::integer(10);
-                            pnt->at(1) = lcl::ldouble(v.x);
-                            pnt->at(2) = lcl::ldouble(v.y);
-                            pnt->at(3) = lcl::ldouble(v.z);
-                            entity->push_back(lcl::list(pnt));
-                        }
-
-                        qDebug() << "knotslist.size() >>>>>>>>" << spl->getData().knotslist.size();
-
-                        for (auto &k : spl->getData().knotslist)
-                        {
-                            lclValueVec *knot = new lclValueVec(3);
-                            knot->at(0) = lcl::integer(40);
-                            knot->at(1) = lcl::symbol(".");
-                            knot->at(2) = lcl::ldouble(k);
-                            entity->push_back(lcl::list(knot));
-                        }
-                        break;
-                    }
-                    case RS2::EntitySplinePoints:
-                    case RS2::EntityParabola:
-                        // not implemented yet
-                        delete ename;
-                        delete handle;
-                        delete acdb;
-                        delete mspace;
-                        delete layoutTabName;
-                        delete layer;
-                        delete extrDir;
-
-                        return lcl::nilValue();
-                        break;
-                        break;
-
-                    case RS2::EntityInsert:
-                    {
-                        RS_Insert* i = (RS_Insert*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("INSERT");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbBlockReference");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *blockName = new lclValueVec(3);
-                        blockName->at(0) = lcl::integer(2);
-                        blockName->at(1) = lcl::symbol(".");
-                        blockName->at(2) = lcl::string(i->getName().toStdString());
-                        entity->push_back(lcl::list(blockName));
-
-                        lclValueVec *pnt = new lclValueVec(4);
-                        pnt->at(0) = lcl::integer(10);
-                        pnt->at(1) = lcl::ldouble(i->getInsertionPoint().x);
-                        pnt->at(2) = lcl::ldouble(i->getInsertionPoint().y);
-                        pnt->at(3) = lcl::ldouble(i->getInsertionPoint().z);
-                        entity->push_back(lcl::list(pnt));
-
-                        lclValueVec *scaleX = new lclValueVec(3);
-                        scaleX->at(0) = lcl::integer(41);
-                        scaleX->at(1) = lcl::symbol(".");
-                        scaleX->at(2) = lcl::ldouble(i->getScale().x);
-                        entity->push_back(lcl::list(scaleX));
-
-                        lclValueVec *scaleY = new lclValueVec(3);
-                        scaleY->at(0) = lcl::integer(42);
-                        scaleY->at(1) = lcl::symbol(".");
-                        scaleY->at(2) = lcl::ldouble(i->getScale().y);
-                        entity->push_back(lcl::list(scaleY));
-
-                        lclValueVec *radius = new lclValueVec(3);
-                        radius->at(0) = lcl::integer(50);
-                        radius->at(1) = lcl::symbol(".");
-                        radius->at(2) = lcl::ldouble(i->getRadius());
-                        entity->push_back(lcl::list(radius));
-
-                        lclValueVec *columnCount = new lclValueVec(3);
-                        columnCount->at(0) = lcl::integer(70);
-                        columnCount->at(1) = lcl::symbol(".");
-                        columnCount->at(2) = lcl::ldouble(i->getCols());
-                        entity->push_back(lcl::list(columnCount));
-
-                        lclValueVec *rowCount = new lclValueVec(3);
-                        rowCount->at(0) = lcl::integer(71);
-                        rowCount->at(1) = lcl::symbol(".");
-                        rowCount->at(2) = lcl::ldouble(i->getRows());
-                        entity->push_back(lcl::list(rowCount));
-
-                        lclValueVec *columnSpacing = new lclValueVec(3);
-                        columnSpacing->at(0) = lcl::integer(44);
-                        columnSpacing->at(1) = lcl::symbol(".");
-                        columnSpacing->at(2) = lcl::ldouble(i->getSpacing().y);
-                        entity->push_back(lcl::list(columnSpacing));
-
-                        lclValueVec *rowSpacing = new lclValueVec(3);
-                        rowSpacing->at(0) = lcl::integer(45);
-                        rowSpacing->at(1) = lcl::symbol(".");
-                        rowSpacing->at(2) = lcl::ldouble(i->getSpacing().x);
-                        entity->push_back(lcl::list(rowSpacing));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityMText:
-                    {
-                        RS_MText* t = (RS_MText*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("MTEXT");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbMText");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *pnt = new lclValueVec(4);
-                        pnt->at(0) = lcl::integer(10);
-                        pnt->at(1) = lcl::ldouble(t->getInsertionPoint().x);
-                        pnt->at(2) = lcl::ldouble(t->getInsertionPoint().y);
-                        pnt->at(3) = lcl::ldouble(t->getInsertionPoint().z);
-                        entity->push_back(lcl::list(pnt));
-
-                        lclValueVec *textHeight = new lclValueVec(3);
-                        textHeight->at(0) = lcl::integer(40);
-                        textHeight->at(1) = lcl::symbol(".");
-                        textHeight->at(2) = lcl::ldouble(t->getUsedTextHeight());
-                        entity->push_back(lcl::list(textHeight));
-
-                        lclValueVec *width = new lclValueVec(3);
-                        width->at(0) = lcl::integer(41);
-                        width->at(1) = lcl::symbol(".");
-                        width->at(2) = lcl::ldouble(t->getWidth());
-                        entity->push_back(lcl::list(width));
-
-                        lclValueVec *alignment = new lclValueVec(3);
-                        alignment->at(0) = lcl::integer(71);
-                        alignment->at(1) = lcl::symbol(".");
-                        alignment->at(2) = lcl::integer(t->getAlignment());
-                        entity->push_back(lcl::list(alignment));
-
-                        lclValueVec *drawingDirection = new lclValueVec(3);
-                        drawingDirection->at(0) = lcl::integer(72);
-                        drawingDirection->at(1) = lcl::symbol(".");
-
-                        RS_MTextData::MTextDrawingDirection dir = t->getDrawingDirection();
-                        unsigned int dxfDir = 5;
-
-                        switch(dir)
-                        {
-                            case RS_MTextData::MTextDrawingDirection::LeftToRight:
-                                dxfDir = 1;
-                                break;
-                            case RS_MTextData::MTextDrawingDirection::RightToLeft:
-                                dxfDir = 2;
-                                break;
-                            case RS_MTextData::MTextDrawingDirection::TopToBottom:
-                                dxfDir = 3;
-                                break;
-                            default:
-                                dxfDir = 5;
-                        }
-
-                        drawingDirection->at(2) = lcl::integer(dxfDir);
-                        entity->push_back(lcl::list(drawingDirection));
-
-                        lclValueVec *text = new lclValueVec(3);
-                        text->at(0) = lcl::integer(1);
-                        text->at(1) = lcl::symbol(".");
-                        text->at(2) = lcl::string(t->getText().toStdString());
-                        entity->push_back(lcl::list(text));
-
-                        lclValueVec *style = new lclValueVec(3);
-                        style->at(0) = lcl::integer(7);
-                        style->at(1) = lcl::symbol(".");
-                        style->at(2) = lcl::string(t->getStyle().toStdString());
-                        entity->push_back(lcl::list(style));
-
-                        lclValueVec *height = new lclValueVec(3);
-                        height->at(0) = lcl::integer(43);
-                        height->at(1) = lcl::symbol(".");
-                        height->at(2) = lcl::ldouble(t->getHeight());
-                        entity->push_back(lcl::list(height));
-
-                        lclValueVec *angle = new lclValueVec(3);
-                        angle->at(0) = lcl::integer(50);
-                        angle->at(1) = lcl::symbol(".");
-                        angle->at(2) = lcl::ldouble(t->getAngle()*180/M_PI);
-                        entity->push_back(lcl::list(angle));
-
-                        lclValueVec *lineSpacingStyle = new lclValueVec(3);
-                        lineSpacingStyle->at(0) = lcl::integer(73);
-                        lineSpacingStyle->at(1) = lcl::symbol(".");
-                        lineSpacingStyle->at(2) = lcl::integer(t->getLineSpacingStyle() == RS_MTextData::MTextLineSpacingStyle::AtLeast ? 1 : 2);
-                        entity->push_back(lcl::list(lineSpacingStyle));
-
-                        lclValueVec *textSpace = new lclValueVec(3);
-                        textSpace->at(0) = lcl::integer(44);
-                        textSpace->at(1) = lcl::symbol(".");
-                        textSpace->at(2) = lcl::ldouble(t->getLineSpacingFactor());
-                        entity->push_back(lcl::list(textSpace));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityText:
-                    {
-                        RS_Text* t = (RS_Text*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("TEXT");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbText");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *pnt = new lclValueVec(4);
-                        pnt->at(0) = lcl::integer(10);
-                        pnt->at(1) = lcl::ldouble(t->getInsertionPoint().x);
-                        pnt->at(2) = lcl::ldouble(t->getInsertionPoint().y);
-                        pnt->at(3) = lcl::ldouble(t->getInsertionPoint().z);
-                        entity->push_back(lcl::list(pnt));
-
-                        lclValueVec *height = new lclValueVec(3);
-                        height->at(0) = lcl::integer(40);
-                        height->at(1) = lcl::symbol(".");
-                        height->at(2) = lcl::ldouble(t->getHeight());
-                        entity->push_back(lcl::list(height));
-
-                        lclValueVec *text = new lclValueVec(3);
-                        text->at(0) = lcl::integer(1);
-                        text->at(1) = lcl::symbol(".");
-                        text->at(2) = lcl::string(t->getText().toStdString());
-                        entity->push_back(lcl::list(text));
-
-                        lclValueVec *angle = new lclValueVec(3);
-                        angle->at(0) = lcl::integer(50);
-                        angle->at(1) = lcl::symbol(".");
-                        angle->at(2) = lcl::ldouble(t->getAngle()*180/M_PI);
-                        entity->push_back(lcl::list(angle));
-
-                        lclValueVec *scaleFactor = new lclValueVec(3);
-                        scaleFactor->at(0) = lcl::integer(41);
-                        scaleFactor->at(1) = lcl::symbol(".");
-                        scaleFactor->at(2) = lcl::ldouble(t->getWidthRel());
-                        entity->push_back(lcl::list(scaleFactor));
-
-                        lclValueVec *style = new lclValueVec(3);
-                        style->at(0) = lcl::integer(7);
-                        style->at(1) = lcl::symbol(".");
-                        style->at(2) = lcl::string(t->getStyle().toStdString());
-                        entity->push_back(lcl::list(style));
-
-                        lclValueVec *textGen = new lclValueVec(3);
-                        textGen->at(0) = lcl::integer(71);
-                        textGen->at(1) = lcl::symbol(".");
-                        textGen->at(2) = lcl::integer(static_cast<int>(t->getTextGeneration()));
-                        entity->push_back(lcl::list(textGen));
-
-                        lclValueVec *hTextJust = new lclValueVec(3);
-                        hTextJust->at(0) = lcl::integer(72);
-                        hTextJust->at(1) = lcl::symbol(".");
-                        hTextJust->at(2) = lcl::integer(static_cast<int>(t->getHAlign()));
-                        entity->push_back(lcl::list(hTextJust));
-
-                        lclValueVec *pnt2 = new lclValueVec(4);
-                        pnt2->at(0) = lcl::integer(11);
-
-                        if (t->getVAlign() != RS_TextData::VABaseline || t->getHAlign() != RS_TextData::HALeft)
-                        {
-                            if (t->getHAlign() == RS_TextData::HAAligned || t->getHAlign() == RS_TextData::HAFit)
-                            {
-                                pnt2->at(1) = lcl::ldouble(t->getInsertionPoint().x);
-                                pnt2->at(2) = lcl::ldouble(t->getInsertionPoint().y);
-                                pnt2->at(3) = lcl::ldouble(t->getInsertionPoint().z);
-                            }
-                            else
-                            {
-                                pnt2->at(1) = lcl::ldouble(t->getInsertionPoint().x);
-                                pnt2->at(2) = lcl::ldouble(t->getInsertionPoint().y);
-                                pnt2->at(3) = lcl::ldouble(t->getInsertionPoint().z);
-                            }
-                        }
-                        else
-                        {
-                            pnt2->at(1) = lcl::ldouble(0.0);
-                            pnt2->at(2) = lcl::ldouble(0.0);
-                            pnt2->at(3) = lcl::ldouble(0.0);
-                        }
-
-                        entity->push_back(lcl::list(pnt2));
-
-                        lclValueVec *vTextJust = new lclValueVec(3);
-                        vTextJust->at(0) = lcl::integer(73);
-                        vTextJust->at(1) = lcl::symbol(".");
-                        vTextJust->at(2) = lcl::integer(static_cast<int>(t->getVAlign()));
-                        entity->push_back(lcl::list(vTextJust));
-
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    case RS2::EntityDimLinear:
-                    case RS2::EntityDimAligned:
-                    case RS2::EntityDimAngular:
-                    case RS2::EntityDimRadial:
-                    case RS2::EntityDimDiametric:
-                    {
-                        RS_Dimension* dim = (RS_DimDiametric*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("DIMENSION");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbDimension");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *defPnt = new lclValueVec(4);
-                        defPnt->at(0) = lcl::integer(10);
-                        defPnt->at(1) = lcl::ldouble(dim->getDefinitionPoint().x);
-                        defPnt->at(2) = lcl::ldouble(dim->getDefinitionPoint().y);
-                        defPnt->at(3) = lcl::ldouble(dim->getDefinitionPoint().z);
-                        entity->push_back(lcl::list(defPnt));
-
-                        lclValueVec *midPnt = new lclValueVec(4);
-                        midPnt->at(0) = lcl::integer(11);
-                        midPnt->at(1) = lcl::ldouble(dim->getMiddleOfText().x);
-                        midPnt->at(2) = lcl::ldouble(dim->getMiddleOfText().y);
-                        midPnt->at(3) = lcl::ldouble(dim->getMiddleOfText().z);
-                        entity->push_back(lcl::list(midPnt));
-
-                        lclValueVec *text = new lclValueVec(3);
-                        text->at(0) = lcl::integer(1);
-                        text->at(1) = lcl::symbol(".");
-                        text->at(2) = lcl::string(dim->getText().toStdString());
-                        entity->push_back(lcl::list(text));
-
-                        int attachmentPoint=1;
-                        if (dim->getHAlign()==RS_MTextData::HALeft) {
-                            attachmentPoint=1;
-                        } else if (dim->getHAlign()==RS_MTextData::HACenter) {
-                            attachmentPoint=2;
-                        } else if (dim->getHAlign()==RS_MTextData::HARight) {
-                            attachmentPoint=3;
-                        }
-                        if (dim->getVAlign()==RS_MTextData::VATop) {
-                            attachmentPoint+=0;
-                        } else if (dim->getVAlign()==RS_MTextData::VAMiddle) {
-                            attachmentPoint+=3;
-                        } else if (dim->getVAlign()==RS_MTextData::VABottom) {
-                            attachmentPoint+=6;
-                        }
-
-                        lclValueVec *attachPnt = new lclValueVec(3);
-                        attachPnt->at(0) = lcl::integer(71);
-                        attachPnt->at(1) = lcl::symbol(".");
-                        attachPnt->at(2) = lcl::integer(attachmentPoint);
-                        entity->push_back(lcl::list(attachPnt));
-
-                        lclValueVec *lineSpacingStyle = new lclValueVec(3);
-                        lineSpacingStyle->at(0) = lcl::integer(72);
-                        lineSpacingStyle->at(1) = lcl::symbol(".");
-                        lineSpacingStyle->at(2) = lcl::integer(dim->getLineSpacingStyle() == RS_MTextData::MTextLineSpacingStyle::AtLeast ? 1 : 2);
-                        entity->push_back(lcl::list(lineSpacingStyle));
-
-                        lclValueVec *linespace = new lclValueVec(3);
-                        linespace->at(0) = lcl::integer(41);
-                        linespace->at(1) = lcl::symbol(".");
-                        linespace->at(2) = lcl::ldouble(dim->getLineSpacingFactor());
-                        entity->push_back(lcl::list(linespace));
-
-                        lclValueVec *FixedLength = new lclValueVec(3);
-                        FixedLength->at(0) = lcl::integer(42);
-                        FixedLength->at(1) = lcl::symbol(".");
-                        FixedLength->at(2) = lcl::ldouble(dim->getFixedLength());
-                        entity->push_back(lcl::list(FixedLength));
-
-                        lclValueVec *style = new lclValueVec(3);
-                        style->at(0) = lcl::integer(3);
-                        style->at(1) = lcl::symbol(".");
-                        style->at(2) = lcl::string(dim->getStyle().toStdString());
-                        entity->push_back(lcl::list(style));
-
-                        lclValueVec *dimType = new lclValueVec(3);
-                        dimType->at(0) = lcl::integer(70);
-                        dimType->at(1) = lcl::symbol(".");
-
-                        switch (e->rtti())
-                        {
-                        case RS2::EntityDimAligned:
-                        {
-                            RS_DimAligned* da = (RS_DimAligned*)e;
-                            dimType->at(2) = lcl::integer(1+32);
-                            entity->insert(entity->end()-6, lcl::list(dimType));
-
-                            lclValueVec *extPnt1 = new lclValueVec(4);
-                            extPnt1->at(0) = lcl::integer(13);
-                            extPnt1->at(1) = lcl::ldouble(da->getExtensionPoint1().x);
-                            extPnt1->at(2) = lcl::ldouble(da->getExtensionPoint1().y);
-                            extPnt1->at(3) = lcl::ldouble(da->getExtensionPoint1().z);
-                            entity->push_back(lcl::list(extPnt1));
-
-                            lclValueVec *extPnt2 = new lclValueVec(4);
-                            extPnt2->at(0) = lcl::integer(14);
-                            extPnt2->at(1) = lcl::ldouble(da->getExtensionPoint2().x);
-                            extPnt2->at(2) = lcl::ldouble(da->getExtensionPoint2().y);
-                            extPnt2->at(3) = lcl::ldouble(da->getExtensionPoint2().z);
-                            entity->push_back(lcl::list(extPnt2));
-
-                            lclValueVec *acdbL2 = new lclValueVec(3);
-                            acdbL2->at(0) = lcl::integer(100);
-                            acdbL2->at(1) = lcl::symbol(".");
-                            acdbL2->at(2) = lcl::string("AcDbAlignedDimension");
-                            entity->push_back(lcl::list(acdbL2));
-                            break;
-                        }
-                        case RS2::EntityDimDiametric:
-                        {
-                            RS_DimDiametric* dr = (RS_DimDiametric*)e;
-                            dimType->at(2) = lcl::integer(3+32);
-                            entity->insert(entity->end()-6, lcl::list(dimType));
-
-                            lclValueVec *leader = new lclValueVec(3);
-                            leader->at(0) = lcl::integer(40);
-                            leader->at(1) = lcl::symbol(".");
-                            leader->at(2) = lcl::ldouble(dr->getLeader());
-                            entity->push_back(lcl::list(leader));
-
-                            lclValueVec *defPnt = new lclValueVec(4);
-                            defPnt->at(0) = lcl::integer(15);
-                            defPnt->at(1) = lcl::ldouble(dim->getDefinitionPoint().x);
-                            defPnt->at(2) = lcl::ldouble(dim->getDefinitionPoint().y);
-                            defPnt->at(3) = lcl::ldouble(dim->getDefinitionPoint().z);
-                            entity->push_back(lcl::list(defPnt));
-
-                            lclValueVec *acdbL2 = new lclValueVec(3);
-                            acdbL2->at(0) = lcl::integer(100);
-                            acdbL2->at(1) = lcl::symbol(".");
-                            acdbL2->at(2) = lcl::string("AcDbDiametricDimension");
-                            entity->push_back(lcl::list(acdbL2));
-                            break;
-                        }
-                        case RS2::EntityDimRadial:
-                        {
-                            RS_DimRadial* dr = (RS_DimRadial*)e;
-                            dimType->at(2) = lcl::integer(4+32);
-                            entity->insert(entity->end()-6, lcl::list(dimType));
-
-                            lclValueVec *defPnt = new lclValueVec(4);
-                            defPnt->at(0) = lcl::integer(15);
-                            defPnt->at(1) = lcl::ldouble(dim->getDefinitionPoint().x);
-                            defPnt->at(2) = lcl::ldouble(dim->getDefinitionPoint().y);
-                            defPnt->at(3) = lcl::ldouble(dim->getDefinitionPoint().z);
-                            entity->push_back(lcl::list(defPnt));
-
-                            lclValueVec *leader = new lclValueVec(3);
-                            leader->at(0) = lcl::integer(40);
-                            leader->at(1) = lcl::symbol(".");
-                            leader->at(2) = lcl::ldouble(dr->getLeader());
-                            entity->push_back(lcl::list(leader));
-
-                            lclValueVec *acdbL2 = new lclValueVec(3);
-                            acdbL2->at(0) = lcl::integer(100);
-                            acdbL2->at(1) = lcl::symbol(".");
-                            acdbL2->at(2) = lcl::string("AcDbRadialDimension");
-                            entity->push_back(lcl::list(acdbL2));
-                            break;
-                        }
-                        case RS2::EntityDimAngular:
-                        {
-                            RS_DimAngular* da = static_cast<RS_DimAngular*>(e);
-                            if (da->getDefinitionPoint3() == da->getDefinitionPoint()) {
-                                //DimAngular3p
-                                dimType->at(2) = lcl::integer(5+32);
-                                entity->insert(entity->end()-6, lcl::list(dimType));
-
-                                lclValueVec *defPnt1 = new lclValueVec(4);
-                                defPnt1->at(0) = lcl::integer(13);
-                                defPnt1->at(1) = lcl::ldouble(da->getDefinitionPoint().x);
-                                defPnt1->at(2) = lcl::ldouble(da->getDefinitionPoint().y);
-                                defPnt1->at(3) = lcl::ldouble(da->getDefinitionPoint().z);
-                                entity->push_back(lcl::list(defPnt1));
-
-                                lclValueVec *defPnt2 = new lclValueVec(4);
-                                defPnt2->at(0) = lcl::integer(14);
-                                defPnt2->at(1) = lcl::ldouble(da->getDefinitionPoint().x);
-                                defPnt2->at(2) = lcl::ldouble(da->getDefinitionPoint().y);
-                                defPnt2->at(3) = lcl::ldouble(da->getDefinitionPoint().z);
-                                entity->push_back(lcl::list(defPnt2));
-
-                                lclValueVec *defPnt3 = new lclValueVec(4);
-                                defPnt3->at(0) = lcl::integer(15);
-                                defPnt3->at(1) = lcl::ldouble(da->getDefinitionPoint().x);
-                                defPnt3->at(2) = lcl::ldouble(da->getDefinitionPoint().y);
-                                defPnt3->at(3) = lcl::ldouble(da->getDefinitionPoint().z);
-                                entity->push_back(lcl::list(defPnt3));
-
-                            }
-                            else
-                            {
-                                //DimAngular
-                                dimType->at(2) = lcl::integer(2+32);
-                                entity->insert(entity->end()-6, lcl::list(dimType));
-
-                                lclValueVec *defPnt1 = new lclValueVec(4);
-                                defPnt1->at(0) = lcl::integer(13);
-                                defPnt1->at(1) = lcl::ldouble(da->getDefinitionPoint1().x);
-                                defPnt1->at(2) = lcl::ldouble(da->getDefinitionPoint1().y);
-                                defPnt1->at(3) = lcl::ldouble(da->getDefinitionPoint1().z);
-                                entity->push_back(lcl::list(defPnt1));
-
-                                lclValueVec *defPnt2 = new lclValueVec(4);
-                                defPnt2->at(0) = lcl::integer(14);
-                                defPnt2->at(1) = lcl::ldouble(da->getDefinitionPoint2().x);
-                                defPnt2->at(2) = lcl::ldouble(da->getDefinitionPoint2().y);
-                                defPnt2->at(3) = lcl::ldouble(da->getDefinitionPoint2().z);
-                                entity->push_back(lcl::list(defPnt2));
-
-                                lclValueVec *defPnt3 = new lclValueVec(4);
-                                defPnt3->at(0) = lcl::integer(15);
-                                defPnt3->at(1) = lcl::ldouble(da->getDefinitionPoint3().x);
-                                defPnt3->at(2) = lcl::ldouble(da->getDefinitionPoint3().y);
-                                defPnt3->at(3) = lcl::ldouble(da->getDefinitionPoint3().z);
-                                entity->push_back(lcl::list(defPnt3));
-
-                                lclValueVec *defPnt4 = new lclValueVec(4);
-                                defPnt4->at(0) = lcl::integer(16);
-                                defPnt4->at(1) = lcl::ldouble(da->getDefinitionPoint4().x);
-                                defPnt4->at(2) = lcl::ldouble(da->getDefinitionPoint4().y);
-                                defPnt4->at(3) = lcl::ldouble(da->getDefinitionPoint4().z);
-                                entity->push_back(lcl::list(defPnt4));
-                            }
-
-                            lclValueVec *acdbL2 = new lclValueVec(3);
-                            acdbL2->at(0) = lcl::integer(100);
-                            acdbL2->at(1) = lcl::symbol(".");
-                            acdbL2->at(2) = lcl::string("AcDb3PointAngularDimension");
-                            entity->push_back(lcl::list(acdbL2));
-                            break;
-                        }
-                        default:
-                        { //default to DimLinear
-                            RS_DimLinear* dl = (RS_DimLinear*)e;
-                            dimType->at(2) = lcl::integer(0+32);
-                            entity->insert(entity->end()-6, lcl::list(dimType));
-
-                            lclValueVec *acdbL2 = new lclValueVec(3);
-                            acdbL2->at(0) = lcl::integer(100);
-                            acdbL2->at(1) = lcl::symbol(".");
-                            acdbL2->at(2) = lcl::string("AcDbAlignedDimension");
-                            entity->push_back(lcl::list(acdbL2));
-
-                            lclValueVec *extPnt1 = new lclValueVec(4);
-                            extPnt1->at(0) = lcl::integer(13);
-                            extPnt1->at(1) = lcl::ldouble(dl->getExtensionPoint1().x);
-                            extPnt1->at(2) = lcl::ldouble(dl->getExtensionPoint1().y);
-                            extPnt1->at(3) = lcl::ldouble(dl->getExtensionPoint1().z);
-                            entity->push_back(lcl::list(extPnt1));
-
-                            lclValueVec *extPnt2 = new lclValueVec(4);
-                            extPnt2->at(0) = lcl::integer(14);
-                            extPnt2->at(1) = lcl::ldouble(dl->getExtensionPoint2().x);
-                            extPnt2->at(2) = lcl::ldouble(dl->getExtensionPoint2().y);
-                            extPnt2->at(3) = lcl::ldouble(dl->getExtensionPoint2().z);
-                            entity->push_back(lcl::list(extPnt2));
-
-                            lclValueVec *angle = new lclValueVec(3);
-                            angle->at(0) = lcl::integer(50);
-                            angle->at(1) = lcl::symbol(".");
-                            angle->at(2) = lcl::ldouble(dl->getAngle()*180/M_PI);
-                            entity->push_back(lcl::list(angle));
-
-                            lclValueVec *oblique = new lclValueVec(3);
-                            oblique->at(0) = lcl::integer(52);
-                            oblique->at(1) = lcl::symbol(".");
-                            oblique->at(2) = lcl::ldouble(dl->getOblique());
-                            entity->push_back(lcl::list(oblique));
-
-                            lclValueVec *acdbL3 = new lclValueVec(3);
-                            acdbL3->at(0) = lcl::integer(100);
-                            acdbL3->at(1) = lcl::symbol(".");
-                            acdbL3->at(2) = lcl::string("AcDbRotatedDimension");
-                            entity->push_back(lcl::list(acdbL3));
-                            break;
-                        }
-                        }
-                        break;
-                    }
-                    case RS2::EntityDimLeader:
-                    // not implemented yet
-                        delete ename;
-                        delete handle;
-                        delete acdb;
-                        delete mspace;
-                        delete layoutTabName;
-                        delete layer;
-                        delete extrDir;
-
-                        return lcl::nilValue();
-                        break;
-
-                    case RS2::EntityHatch:
-                    {
-                        RS_Hatch* h = (RS_Hatch*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("HATCH");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbHatch");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *pnt = new lclValueVec(4);
-                        pnt->at(0) = lcl::integer(10);
-                        pnt->at(1) = lcl::ldouble(0.0);
-                        pnt->at(2) = lcl::ldouble(0.0);
-                        pnt->at(3) = lcl::ldouble(0.0);
-                        entity->push_back(lcl::list(pnt));
-
-                        entity->push_back(lcl::list(extrDir));
-
-                        lclValueVec *pattern = new lclValueVec(3);
-                        pattern->at(0) = lcl::integer(2);
-                        pattern->at(1) = lcl::symbol(".");
-                        pattern->at(2) = lcl::string(qUtf8Printable(h->getPattern()));
-                        entity->push_back(lcl::list(pattern));
-
-                        if(!h->isSolid())
-                        {
-                            lclValueVec *angle = new lclValueVec(3);
-                            angle->at(0) = lcl::integer(52);
-                            angle->at(1) = lcl::symbol(".");
-                            angle->at(2) = lcl::ldouble(h->getAngle());
-                            entity->push_back(lcl::list(angle));
-
-                            lclValueVec *scale = new lclValueVec(3);
-                            scale->at(0) = lcl::integer(41);
-                            scale->at(1) = lcl::symbol(".");
-                            scale->at(2) = lcl::ldouble(h->getScale());
-                            entity->push_back(lcl::list(scale));
-                        }
-
-                        lclValueVec *solidFill = new lclValueVec(3);
-                        solidFill->at(0) = lcl::integer(70);
-                        solidFill->at(1) = lcl::symbol(".");
-                        solidFill->at(2) = lcl::integer(static_cast<int>(h->isSolid()));
-                        entity->push_back(lcl::list(solidFill));
-                        break;
-                    }
-
-                    case RS2::EntityImage:
-                    {
-                        RS_Image* img = (RS_Image*)e;
-
-                        lclValueVec *name = new lclValueVec(3);
-                        name->at(0) = lcl::integer(0);
-                        name->at(1) = lcl::symbol(".");
-                        name->at(2) = lcl::string("IMAGE");
-                        entity->insert(entity->begin(), lcl::list(name));
-                        entity->insert(entity->begin(), lcl::list(ename));
-
-                        lclValueVec *acdbL = new lclValueVec(3);
-                        acdbL->at(0) = lcl::integer(100);
-                        acdbL->at(1) = lcl::symbol(".");
-                        acdbL->at(2) = lcl::string("AcDbRasterImage");
-                        entity->push_back(lcl::list(acdbL));
-
-                        lclValueVec *pnt = new lclValueVec(4);
-                        pnt->at(0) = lcl::integer(10);
-                        pnt->at(1) = lcl::ldouble(img->getInsertionPoint().x);
-                        pnt->at(2) = lcl::ldouble(img->getInsertionPoint().y);
-                        pnt->at(3) = lcl::ldouble(img->getInsertionPoint().z);
-                        entity->push_back(lcl::list(pnt));
-
-                        lclValueVec *uVector = new lclValueVec(4);
-                        uVector->at(0) = lcl::integer(11);
-                        uVector->at(1) = lcl::ldouble(img->getUVector().x);
-                        uVector->at(2) = lcl::ldouble(img->getUVector().y);
-                        uVector->at(3) = lcl::ldouble(img->getUVector().z);
-                        entity->push_back(lcl::list(uVector));
-
-                        lclValueVec *vVector = new lclValueVec(4);
-                        vVector->at(0) = lcl::integer(12);
-                        vVector->at(1) = lcl::ldouble(img->getVVector().x);
-                        vVector->at(2) = lcl::ldouble(img->getVVector().y);
-                        vVector->at(3) = lcl::ldouble(img->getVVector().z);
-                        entity->push_back(lcl::list(vVector));
-
-                        lclValueVec *size = new lclValueVec(3);
-                        size->at(0) = lcl::integer(13);
-                        size->at(1) = lcl::ldouble(double(img->getWidth()));
-                        size->at(2) = lcl::ldouble(double(img->getHeight()));
-                        entity->push_back(lcl::list(size));
-
-                        lclValueVec *file = new lclValueVec(3);
-                        file->at(0) = lcl::integer(340);
-                        file->at(1) = lcl::symbol(".");
-                        file->at(2) = lcl::string(qUtf8Printable(img->getFile()));
-                        entity->push_back(lcl::list(file));
-
-                        // missing value Image display properties ad dummy
-                        lclValueVec *prop = new lclValueVec(3);
-                        prop->at(0) = lcl::integer(70);
-                        prop->at(1) = lcl::symbol(".");
-                        prop->at(2) = lcl::integer(1);
-                        entity->push_back(lcl::list(prop));
-
-                        // missing value Clipping state ad dummy
-                        lclValueVec *clippingState = new lclValueVec(3);
-                        clippingState->at(0) = lcl::integer(280);
-                        clippingState->at(1) = lcl::symbol(".");
-                        clippingState->at(2) = lcl::integer(0);
-                        entity->push_back(lcl::list(clippingState));
-
-                        lclValueVec *brightness = new lclValueVec(3);
-                        brightness->at(0) = lcl::integer(281);
-                        brightness->at(1) = lcl::symbol(".");
-                        brightness->at(2) = lcl::integer(img->getBrightness());
-                        entity->push_back(lcl::list(brightness));
-
-                        lclValueVec *contrast = new lclValueVec(3);
-                        contrast->at(0) = lcl::integer(282);
-                        contrast->at(1) = lcl::symbol(".");
-                        contrast->at(2) = lcl::integer(img->getContrast());
-                        entity->push_back(lcl::list(contrast));
-
-                        lclValueVec *fade = new lclValueVec(3);
-                        fade->at(0) = lcl::integer(283);
-                        fade->at(1) = lcl::symbol(".");
-                        fade->at(2) = lcl::integer(img->getFade());
-                        entity->push_back(lcl::list(fade));
-
-                        // we got only rect boundary
-                        lclValueVec *boundary = new lclValueVec(3);
-                        boundary->at(0) = lcl::integer(71);
-                        boundary->at(1) = lcl::symbol(".");
-                        boundary->at(2) = lcl::integer(1);
-                        entity->push_back(lcl::list(boundary));
-
-                        for (auto &v : img->getCorners())
-                        {
-                            lclValueVec *cor = new lclValueVec(4);
-                            cor->at(0) = lcl::integer(14);
-                            cor->at(1) = lcl::ldouble(v.x);
-                            cor->at(2) = lcl::ldouble(v.y);
-                            cor->at(3) = lcl::ldouble(v.z);
-                            entity->push_back(lcl::list(cor));
-                        }
-                        entity->push_back(lcl::list(extrDir));
-                        break;
-                    }
-
-                    default:
-                    {
-                        delete ename;
-                        delete handle;
-                        delete acdb;
-                        delete mspace;
-                        delete layoutTabName;
-                        delete layer;
-                        delete extrDir;
-
-                        return lcl::nilValue();
-                        break;
-                    }
-                }
-                return lcl::list(entity);
-            }
-#if 0
+    QRegularExpression rx(QRegularExpression::wildcardToRegularExpression(pattern));
+    lclValueVec* items = new lclValueVec();
+
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        bool isDir = entry.is_directory(ec);
+        if (directories == -1 && !isDir) continue;
+        if (directories == 1 && isDir) continue;
+
+        String fname = entry.path().filename().string();
+        if (rx.match(QString::fromStdString(fname)).hasMatch()) {
+            items->push_back(lcl::string(fname));
         }
-#endif
     }
-    return lcl::nilValue();
-}
 
-static lclValuePtr getvar(const std::string &sysvar)
+    if (items->empty()) {
+        delete items;
+        return lcl::nilValue();
+    }
+    return lcl::list(items);
+}
+//Paket 3: Geometrie & Listen (distance, inters, last, vl-remove, vl-remove-if, vl-remove-if-not, vl-position, vl-sort)
+BUILTIN("distance")
 {
-    int int_result;
-    double v1_result;
-    double v2_result;
-    double v3_result;
-    std::string str_result;
+    CHECK_ARGS_IS(2);
+    ARG(lclSequence, pnt1);
+    ARG(lclSequence, pnt2);
+    RS_Vector p1, p2;
+    LCL_CHECK(extractPoint(pnt1, p1) && extractPoint(pnt2, p2), "Invalid point format");
+    return lcl::ldouble(p1.distanceTo(p2));
+}
 
-    RS_ScriptingApi::SysVarResult val = RS_SCRIPTINGAPI->getvar(sysvar.c_str(), int_result, v1_result, v2_result, v3_result, str_result);
+BUILTIN("inters")
+{
+    int args = CHECK_ARGS_BETWEEN(4, 5);
+    ARG(lclSequence, pnt1);
+    ARG(lclSequence, pnt2);
+    ARG(lclSequence, pnt3);
+    ARG(lclSequence, pnt4);
 
-    switch (val) {
-    case RS_ScriptingApi::Int:
-        return lcl::integer(int_result);
-    case RS_ScriptingApi::Double:
-        return lcl::ldouble(v1_result);
-    case RS_ScriptingApi::Vector2D:
-    {
-        lclValueVec* result = new lclValueVec(2);
-        result->at(0) = lcl::ldouble(v1_result);
-        result->at(1) = lcl::ldouble(v2_result);
-        return lcl::list(result);
+    RS_Vector p1, p2, p3, p4;
+    LCL_CHECK(extractPoint(pnt1, p1) && extractPoint(pnt2, p2) &&
+              extractPoint(pnt3, p3) && extractPoint(pnt4, p4), "Invalid point format");
+
+    bool onSeg = true;
+    if (args == 5 && (NIL_PTR || FALSE_PTR)) {
+        onSeg = false; // nil => unendliche Geraden schneiden
     }
-    case RS_ScriptingApi::Vector3D:
-    {
-        lclValueVec* result = new lclValueVec(3);
-        result->at(0) = lcl::ldouble(v1_result);
-        result->at(1) = lcl::ldouble(v2_result);
-        result->at(2) = lcl::ldouble(v3_result);
-        return lcl::list(result);
+
+    double denom = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
+    if (std::abs(denom) < 1e-12) {
+        return lcl::nilValue(); // Parallel oder kollinear
     }
-    case RS_ScriptingApi::String:
-        return lcl::string(str_result);
-    default:
-        break;
+
+    double t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / denom;
+    double u = -((p1.x - p2.x) * (p1.y - p3.y) - (p1.y - p2.y) * (p1.x - p3.x)) / denom;
+
+    if (onSeg && (t < -1e-9 || t > 1.0 + 1e-9 || u < -1e-9 || u > 1.0 + 1e-9)) {
+        return lcl::nilValue(); // Schnittpunkt liegt außerhalb der Strecken
+    }
+
+    double ix = p1.x + t * (p2.x - p1.x);
+    double iy = p1.y + t * (p2.y - p1.y);
+    double iz = p1.z + t * (p2.z - p1.z);
+
+    if (pnt1->count() == 2 && pnt2->count() == 2 && pnt3->count() == 2 && pnt4->count() == 2) {
+        return lcl::list(lcl::ldouble(ix), lcl::ldouble(iy));
+    }
+    return lcl::list(lcl::ldouble(ix), lcl::ldouble(iy), lcl::ldouble(iz));
+}
+
+BUILTIN("last")
+{
+    CHECK_ARGS_IS(1);
+    if (NIL_PTR) return lcl::nilValue();
+    ARG(lclSequence, seq);
+    return seq->isEmpty() ? lcl::nilValue() : seq->item(seq->count() - 1);
+}
+
+BUILTIN("vl-position")
+{
+    CHECK_ARGS_IS(2);
+    lclValuePtr target = *argsBegin++;
+    if (NIL_PTR) return lcl::nilValue();
+    ARG(lclSequence, seq);
+
+    for (int i = 0; i < seq->count(); ++i) {
+        if (seq->item(i)->isEqualTo(target.ptr())) {
+            return lcl::integer(i);
+        }
+    }
+    return lcl::nilValue();
+}
+
+BUILTIN("vl-remove")
+{
+    CHECK_ARGS_IS(2);
+    lclValuePtr target = *argsBegin++;
+    if (NIL_PTR) return lcl::nilValue();
+    ARG(lclSequence, seq);
+
+    lclValueVec* items = new lclValueVec();
+    for (int i = 0; i < seq->count(); ++i) {
+        if (!seq->item(i)->isEqualTo(target.ptr())) {
+            items->push_back(seq->item(i));
+        }
+    }
+    if (items->empty()) {
+        delete items;
+        return lcl::nilValue();
+    }
+    return lcl::list(items);
+}
+
+BUILTIN("vl-remove-if")
+{
+    CHECK_ARGS_IS(2);
+    lclValuePtr pred = *argsBegin++;
+    if (pred->type() == LCLTYPE::SYM || pred->type() == LCLTYPE::LIST) {
+        pred = EVAL(pred, nullptr);
+    }
+    if (NIL_PTR) return lcl::nilValue();
+    ARG(lclSequence, seq);
+
+    lclValueVec* items = new lclValueVec();
+    lclValueVec callArg(1);
+    for (int i = 0; i < seq->count(); ++i) {
+        callArg[0] = seq->item(i);
+        if (!APPLY(pred, callArg.begin(), callArg.end())->isTrue()) {
+            items->push_back(seq->item(i));
+        }
+    }
+    if (items->empty()) {
+        delete items;
+        return lcl::nilValue();
+    }
+    return lcl::list(items);
+}
+
+BUILTIN("vl-remove-if-not")
+{
+    CHECK_ARGS_IS(2);
+    lclValuePtr pred = *argsBegin++;
+    if (pred->type() == LCLTYPE::SYM || pred->type() == LCLTYPE::LIST) {
+        pred = EVAL(pred, nullptr);
+    }
+    if (NIL_PTR) return lcl::nilValue();
+    ARG(lclSequence, seq);
+
+    lclValueVec* items = new lclValueVec();
+    lclValueVec callArg(1);
+    for (int i = 0; i < seq->count(); ++i) {
+        callArg[0] = seq->item(i);
+        if (APPLY(pred, callArg.begin(), callArg.end())->isTrue()) {
+            items->push_back(seq->item(i));
+        }
+    }
+    if (items->empty()) {
+        delete items;
+        return lcl::nilValue();
+    }
+    return lcl::list(items);
+}
+
+BUILTIN("vl-sort")
+{
+    CHECK_ARGS_IS(2);
+    if (NIL_PTR) {
+        argsBegin++;
+        return lcl::nilValue();
+    }
+    ARG(lclSequence, seq);
+    lclValuePtr comp = *argsBegin++;
+    if (comp->type() == LCLTYPE::SYM || comp->type() == LCLTYPE::LIST) {
+        comp = EVAL(comp, nullptr);
+    }
+
+    lclValueVec* items = new lclValueVec(seq->begin(), seq->end());
+    std::stable_sort(items->begin(), items->end(), [&comp](const lclValuePtr& a, const lclValuePtr& b) {
+        lclValueVec callArgs = { a, b };
+        return APPLY(comp, callArgs.begin(), callArgs.end())->isTrue();
+    });
+    return lcl::list(items);
+}
+//2. Lisp-Builtins in rs_lisp_core.cpp (ssmemb, sssetfirst, tblsearch, tblnext, snvalid)
+BUILTIN("ssmemb")
+{
+    CHECK_ARGS_IS(2);
+    ARG(lclEname, ename);
+    ARG(lclSelectionSet, ss);
+    return RS_SCRIPTINGAPI->ssmemb(ename->value(), ss->value())
+        ? lcl::ename(ename->value()) : lcl::nilValue();
+}
+
+BUILTIN("sssetfirst")
+{
+    CHECK_ARGS_IS(2);
+    // Erstes Argument ist in AutoLISP immer nil (Grips-Set)
+    argsBegin++;
+    if (NIL_PTR) {
+        RS_SCRIPTINGAPI->sssetfirst(0);
+        return lcl::nilValue();
+    }
+    ARG(lclSelectionSet, ss);
+    if (RS_SCRIPTINGAPI->sssetfirst(ss->value())) {
+        return lcl::list(lcl::nilValue(), lcl::selectionset(ss->value()));
+    }
+    return lcl::nilValue();
+}
+
+BUILTIN("snvalid")
+{
+    int args = CHECK_ARGS_BETWEEN(1, 2);
+    ARG(lclString, symName);
+    bool allowPipe = (args == 2 && !NIL_PTR && !FALSE_PTR);
+
+    const String& s = symName->value();
+    if (s.empty() || s.size() > 255) {
+        return lcl::nilValue();
+    }
+    for (char c : s) {
+        switch (c) {
+            case '<': case '>': case '/': case '\\': case '"':
+            case ':': case ';': case '?': case '*': case ',':
+            case '=': case '`':
+                return lcl::nilValue();
+            case '|':
+                if (!allowPipe) return lcl::nilValue();
+                break;
+            default:
+                break;
+        }
+    }
+    return lcl::trueValue();
+}
+
+static lclValuePtr makeDottedInt(int code, int val)
+{
+    lclValueVec* p = new lclValueVec(3);
+    (*p)[0] = lcl::integer(code);
+    (*p)[1] = lcl::symbol(".");
+    (*p)[2] = lcl::integer(val);
+    return lcl::list(p);
+}
+
+static lclValuePtr makeDottedStr(int code, const String& val)
+{
+    lclValueVec* p = new lclValueVec(3);
+    (*p)[0] = lcl::integer(code);
+    (*p)[1] = lcl::symbol(".");
+    (*p)[2] = lcl::string(val);
+    return lcl::list(p);
+}
+
+static lclValuePtr buildLayerRecord(RS_Layer* layer)
+{
+    int flags = 0;
+    if (layer->isFrozen()) flags |= 1;
+    if (layer->isLocked()) flags |= 4;
+
+    int exact_rgb = -1;
+    RS_Pen pen = layer->getPen();
+    int col = LC_ColorNumbers::colorToNumber(pen.getColor(), &exact_rgb);
+
+    lclValueVec* rec = new lclValueVec();
+    rec->push_back(makeDottedStr(0, "LAYER"));
+    rec->push_back(makeDottedStr(2, layer->getName().toStdString()));
+    rec->push_back(makeDottedInt(70, flags));
+    rec->push_back(makeDottedInt(62, col));
+    rec->push_back(makeDottedStr(6, LC_LineTypeNames::lineTypeToName(pen.getLineType()).toStdString()));
+    return lcl::list(rec);
+}
+
+static lclValuePtr buildBlockRecord(RS_Block* blk)
+{
+    lclValueVec* rec = new lclValueVec();
+    rec->push_back(makeDottedStr(0, "BLOCK"));
+    rec->push_back(makeDottedStr(2, blk->getName().toStdString()));
+    rec->push_back(makeDottedInt(70, 0));
+
+    lclValueVec* pt = new lclValueVec(4);
+    (*pt)[0] = lcl::integer(10);
+    (*pt)[1] = lcl::ldouble(blk->getBasePoint().x);
+    (*pt)[2] = lcl::ldouble(blk->getBasePoint().y);
+    (*pt)[3] = lcl::ldouble(blk->getBasePoint().z);
+    rec->push_back(lcl::list(pt));
+
+    if (RS_Entity* first = blk->firstEntity(RS2::ResolveNone)) {
+        rec->push_back(makeDottedStr(-2, RS_SCRIPTINGAPI->getEntityName(first->getId())));
+    }
+    return lcl::list(rec);
+}
+
+BUILTIN("tblsearch")
+{
+    int args = CHECK_ARGS_BETWEEN(2, 3);
+    ARG(lclString, tableName);
+    ARG(lclString, symbolName);
+    bool setNext = (args == 3 && !NIL_PTR && !FALSE_PTR);
+
+    RS_Graphic* graphic = RS_SCRIPTINGAPI->getGraphic();
+    if (!graphic) {
+        return lcl::nilValue();
+    }
+
+    QString tbl = QString::fromStdString(tableName->value()).toUpper();
+    QString sym = QString::fromStdString(symbolName->value());
+
+    if (tbl == "LAYER") {
+        RS_LayerList* ll = graphic->getLayerList();
+        if (!ll) return lcl::nilValue();
+        for (unsigned int i = 0; i < ll->count(); ++i) {
+            RS_Layer* l = ll->at(i);
+            if (l && l->getName().compare(sym, Qt::CaseInsensitive) == 0) {
+                if (setNext) {
+                    shadowEnv->set("_tblnext_LAYER", lcl::integer(static_cast<int>(i) + 1));
+                }
+                return buildLayerRecord(l);
+            }
+        }
+    }
+    else if (tbl == "BLOCK") {
+        RS_BlockList* bl = graphic->getBlockList();
+        if (!bl) return lcl::nilValue();
+        for (unsigned int i = 0; i < bl->count(); ++i) {
+            RS_Block* b = bl->at(i);
+            if (b && b->getName().compare(sym, Qt::CaseInsensitive) == 0) {
+                if (setNext) {
+                    shadowEnv->set("_tblnext_BLOCK", lcl::integer(static_cast<int>(i) + 1));
+                }
+                return buildBlockRecord(b);
+            }
+        }
+    }
+    return lcl::nilValue();
+}
+
+BUILTIN("tblnext")
+{
+    int args = CHECK_ARGS_BETWEEN(1, 2);
+    ARG(lclString, tableName);
+    bool rewind = (args == 2 && !NIL_PTR && !FALSE_PTR);
+
+    RS_Graphic* graphic = RS_SCRIPTINGAPI->getGraphic();
+    if (!graphic) {
+        return lcl::nilValue();
+    }
+
+    QString tbl = QString::fromStdString(tableName->value()).toUpper();
+    String stateKey = "_tblnext_" + tbl.toStdString();
+
+    int idx = 0;
+    if (!rewind) {
+        if (lclEnvPtr found = shadowEnv->find(stateKey)) {
+            if (const lclInteger* cur = DYNAMIC_CAST(lclInteger, found->get(stateKey))) {
+                idx = cur->value();
+            }
+        }
+    }
+
+    if (tbl == "LAYER") {
+        RS_LayerList* ll = graphic->getLayerList();
+        if (!ll || idx < 0 || idx >= static_cast<int>(ll->count())) {
+            shadowEnv->set(stateKey, lcl::integer(0));
+            return lcl::nilValue();
+        }
+        shadowEnv->set(stateKey, lcl::integer(idx + 1));
+        return buildLayerRecord(ll->at(idx));
+    }
+    else if (tbl == "BLOCK") {
+        RS_BlockList* bl = graphic->getBlockList();
+        if (!bl || idx < 0 || idx >= static_cast<int>(bl->count())) {
+            shadowEnv->set(stateKey, lcl::integer(0));
+            return lcl::nilValue();
+        }
+        shadowEnv->set(stateKey, lcl::integer(idx + 1));
+        return buildBlockRecord(bl->at(idx));
     }
 
     return lcl::nilValue();
 }
 
-void installCore(lclEnvPtr env) {
-    for (auto it = handlers.begin(), end = handlers.end(); it != end; ++it) {
-        lclBuiltIn* handler = *it;
-        env->set(handler->name(), handler);
-    }
+BUILTIN("client_data_tile")
+{
+    CHECK_ARGS_IS(2);
+    ARG(lclString, key);
+    ARG(lclString, data);
+    return RS_SCRIPTINGAPI->clientDataTile(key->value().c_str(), data->value().c_str())
+        ? lcl::string(data->value()) : lcl::nilValue();
 }
+
+
+
 
 static String printValues(lclValueIter begin, lclValueIter end,
                           const String& sep, bool readably)
 {
     String out;
-
     if (begin != end) {
         out += (*begin)->print(readably);
         ++begin;
     }
-
-    for ( ; begin != end; ++begin) {
+    for (; begin != end; ++begin) {
         out += sep;
         out += (*begin)->print(readably);
     }
-
     return out;
 }
 
 static int countValues(lclValueIter begin, lclValueIter end)
 {
-    int result = 0;
-
-    if (begin != end) {
-        result += (*begin)->print(true).length() -2;
-        ++begin;
+    int count = 0;
+    for (; begin != end; ++begin) {
+        if (const lclSequence* seq = DYNAMIC_CAST(lclSequence, *begin)) {
+            count += seq->count();
+        } else {
+            count += 1;
+        }
     }
+    return count;
+}
 
-    for ( ; begin != end; ++begin) {
-        result += (*begin)->print(true).length() -2;
+static bool parseLispDxfPoint(const lclSequence* list, std::vector<RS_Vector>& target)
+{
+    if (list->count() < 3) {
+        return false;
     }
+    auto toDouble = [](lclValuePtr v) -> double {
+        if (v->type() == LCLTYPE::INT) {
+            return double(VALUE_CAST(lclInteger, v)->value());
+        }
+        return VALUE_CAST(lclDouble, v)->value();
+    };
 
-    return result;
+    RS_Vector pnt;
+    pnt.x = toDouble(list->item(1));
+    pnt.y = toDouble(list->item(2));
+    if (list->count() > 3) {
+        pnt.z = toDouble(list->item(3));
+    }
+    target.push_back(pnt);
+    return true;
 }
 
 bool getApiData(lclValueVec* items, RS_ScriptingApiData &apiData)
 {
-    const int length = items->size();
+    if (!items) {
+        return false;
+    }
 
-    for (int i = 0; i < length; i++) {
-        if (items->at(i)->type() == LCLTYPE::LIST ||
-                items->at(i)->type() == LCLTYPE::VEC)
-        {
-            const lclSequence* list = VALUE_CAST(lclSequence, items->at(i));
-            const lclInteger* gc = VALUE_CAST(lclInteger, list->item(0));
+    for (const auto& item : *items) {
+        const lclList* list = DYNAMIC_CAST(lclList, item);
+        if (!list || list->count() < 2) {
+            continue;
+        }
 
-            switch (gc->value())
-            {
-            case -1:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
+        const lclInteger* gc = DYNAMIC_CAST(lclInteger, list->item(0));
+        if (!gc) {
+            continue;
+        }
+
+        // Dotted Pair (gc . val) hat count() == 3 und item(1) == "."
+        int valIdx = list->isDotted() ? 2 : 1;
+        if (list->count() <= valIdx) {
+            continue;
+        }
+        lclValuePtr val = list->item(valIdx);
+
+        auto getDouble = [&]() -> double {
+            if (val->type() == LCLTYPE::INT) return double(VALUE_CAST(lclInteger, val)->value());
+            return VALUE_CAST(lclDouble, val)->value();
+        };
+        auto getInt = [&]() -> int {
+            if (val->type() == LCLTYPE::REAL) return static_cast<int>(VALUE_CAST(lclDouble, val)->value());
+            return VALUE_CAST(lclInteger, val)->value();
+        };
+        auto getStr = [&]() -> QString {
+            return QString::fromStdString(VALUE_CAST(lclString, val)->value());
+        };
+
+        switch (gc->value()) {
+            case -1: {
+                if (const lclEname* en = DYNAMIC_CAST(lclEname, val)) {
+                    apiData.id.push_back(en->value());
+                } else if (const lclString* st = DYNAMIC_CAST(lclString, val)) {
+                    apiData.id.push_back(RS_SCRIPTINGAPI->getEntityId(st->value()));
                 }
-                const lclEname *en = VALUE_CAST(lclEname, list->item(2));
-                apiData.id.push_back({ en->value() });
-            }
                 break;
-            case 0:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-                const lclString *n = VALUE_CAST(lclString, list->item(2));
-                apiData.etype = n->value().c_str();
             }
+            case 0:  apiData.etype = getStr().toUpper(); break;
+            case 1:  apiData.text  = getStr(); break;
+            case 2:  apiData.block = getStr(); break;
+            case 6: {
+                apiData.linetype = getStr();
+                apiData.pen.setLineType(LC_LineTypeNames::nameToLineType(apiData.linetype));
                 break;
-            case 1:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclString *t = VALUE_CAST(lclString, list->item(2));
-                apiData.text = t->value().c_str();
             }
-                break;
-            case 2:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
+            case 7:  apiData.style = getStr(); break;
+            case 8:  apiData.layer = getStr(); break;
 
-                const lclString *l = VALUE_CAST(lclString, list->item(2));
-                apiData.block = l->value().c_str();
+            case 10: if (!parseLispDxfPoint(list, apiData.gc_10)) return false; break;
+            case 11: if (!parseLispDxfPoint(list, apiData.gc_11)) return false; break;
+            case 12: if (!parseLispDxfPoint(list, apiData.gc_12)) return false; break;
+            case 13: if (!parseLispDxfPoint(list, apiData.gc_13)) return false; break;
+            case 14: if (!parseLispDxfPoint(list, apiData.gc_14)) return false; break;
+            case 15: if (!parseLispDxfPoint(list, apiData.gc_15)) return false; break;
+            case 16: if (!parseLispDxfPoint(list, apiData.gc_16)) return false; break;
+
+            case 40: apiData.gc_40.push_back(getDouble()); break;
+            case 41: apiData.gc_41.push_back(getDouble()); break;
+            case 42: apiData.gc_42.push_back(getDouble()); break;
+            case 43: apiData.gc_43.push_back(getDouble()); break;
+            case 44: apiData.gc_44.push_back(getDouble()); break;
+            case 45: apiData.gc_45.push_back(getDouble()); break;
+
+            case 48: {
+                int w = static_cast<int>(getDouble());
+                if (w >= 0) w *= 100;
+                apiData.gc_lineWidth.push_back(w);
+                apiData.pen.setWidth(RS2::intToLineWidth(w));
+                break;
             }
-                break;
-            case 6:
-            {
-                if (!list->isDotted())
-                {
-                    return lcl::nilValue();
-                }
 
-                const lclString *ltype = VALUE_CAST(lclString, list->item(2));
-                apiData.linetype = ltype->value().c_str();
-                apiData.pen.setLineType(LC_LineTypeNames::nameToLineType(ltype->value().c_str()));
+            case 50: apiData.gc_50.push_back(getDouble()); break;
+            case 51: apiData.gc_51.push_back(getDouble()); break;
+            case 52: apiData.gc_52.push_back(getDouble()); break;
+            case 53: apiData.gc_53.push_back(getDouble()); break;
+
+            case 62: {
+                int c = getInt();
+                apiData.gc_62.push_back(c);
+                apiData.pen.setColor(LC_ColorNumbers::numberToColor(c));
+                break;
             }
-                break;
-            case 7:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
+            case 70: apiData.gc_70.push_back(getInt()); break;
+            case 71: apiData.gc_71.push_back(getInt()); break;
+            case 72: apiData.gc_72.push_back(getInt()); break;
+            case 73: apiData.gc_73.push_back(getInt()); break;
 
-                const lclString *s = VALUE_CAST(lclString, list->item(2));
-                apiData.style = s->value().c_str();
-            }
-                break;
-            case 8:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclString *l = VALUE_CAST(lclString, list->item(2));
-                apiData.layer = l->value().c_str();
-            }
-                break;
-            case 10:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_10.push_back({ pnt });
-            }
-                break;
-            case 11:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_11.push_back({ pnt });
-            }
-                break;
-            case 12:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_12.push_back({ pnt });
-            }
-                break;
-            case 13:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_13.push_back({ pnt });
-            }
-                break;
-            case 14:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_14.push_back({ pnt });
-            }
-                break;
-            case 15:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_15.push_back({ pnt });
-            }
-                break;
-            case 16:
-            {
-                if (list->count() < 3)
-                {
-                    return false;
-                }
-
-                RS_Vector pnt;
-
-                if (list->item(1)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *x = VALUE_CAST(lclInteger, list->item(1));
-                    pnt.x = double(x->value());
-                }
-                else
-                {
-                    const lclDouble *x = VALUE_CAST(lclDouble, list->item(1));
-                    pnt.x = x->value();
-                }
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *y = VALUE_CAST(lclInteger, list->item(2));
-                    pnt.y = double(y->value());
-                }
-                else
-                {
-                    const lclDouble *y = VALUE_CAST(lclDouble, list->item(2));
-                    pnt.y = y->value();
-                }
-
-                if (list->count() > 3)
-                {
-                    if (list->item(2)->type() == LCLTYPE::INT)
-                    {
-                        const lclInteger *z = VALUE_CAST(lclInteger, list->item(3));
-                        pnt.z = double(z->value());
-                    }
-                    else
-                    {
-                        const lclDouble *z = VALUE_CAST(lclDouble, list->item(3));
-                        pnt.z = z->value();
-                    }
-                }
-
-                apiData.gc_16.push_back({ pnt });
-            }
-                break;
-            case 40:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *r1 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_40.push_back({ double(r1->value()) });
-                }
-                else
-                {
-                    const lclDouble *r1 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_40.push_back({ r1->value() });
-                }
-            }
-                break;
-            case 41:
-            {
-                if (!list->isDotted())
-                {
-                   return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *r2 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_41.push_back({ double(r2->value()) });
-                }
-                else
-                {
-                    const lclDouble *r2 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_41.push_back({ r2->value() });
-                }
-            }
-                break;
-            case 42:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *r3 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_42.push_back({ double(r3->value()) });
-                }
-                else
-                {
-                    const lclDouble *r3 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_42.push_back({ r3->value() });
-                }
-            }
-                break;
-            case 43:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *r3 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_43.push_back({ double(r3->value()) });
-                }
-                else
-                {
-                    const lclDouble *r3 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_43.push_back({ r3->value() });
-                }
-            }
-                break;
-            case 44:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclDouble *sc1 = VALUE_CAST(lclDouble, list->item(2));
-                apiData.gc_44.push_back({ sc1->value() });
-            }
-                break;
-            case 45:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclDouble *sc2 = VALUE_CAST(lclDouble, list->item(2));
-                apiData.gc_45.push_back({ sc2->value() });
-            }
-                break;
-            case 48:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                int width = 0;
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *lwidth = VALUE_CAST(lclInteger, list->item(2));
-                    if (lwidth->value() >= 0)
-                    {
-                        width = lwidth->value() * 100;
-                    }
-                    else
-                    {
-                        width = lwidth->value();
-                    }
-                }
-                else
-                {
-                    const lclDouble *lwidth = VALUE_CAST(lclDouble, list->item(2));
-                    if (lwidth->value() >= 0)
-                    {
-                        width = static_cast<int>(lwidth->value()) * 100;
-                    }
-                    else
-                    {
-                        width = static_cast<int>(lwidth->value());
-                    }
-                }
-
-                apiData.gc_lineWidth.push_back(width);
-                apiData.pen.setWidth(RS2::intToLineWidth(width));
-            }
-                break;
-            case 50:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *a1 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_50.push_back({ double(a1->value()) });
-                }
-                else
-                {
-                    const lclDouble *a1 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_50.push_back({ a1->value() });
-                }
-            }
-                break;
-            case 51:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *a2 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_51.push_back({ double(a2->value()) });
-                }
-                else
-                {
-                    const lclDouble *a2 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_51.push_back({ a2->value() });
-                }
-            }
-                break;
-            case 52:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *a2 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_52.push_back({ double(a2->value()) });
-                }
-                else
-                {
-                    const lclDouble *a2 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_52.push_back({ a2->value() });
-                }
-            }
-                break;
-            case 53:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                if (list->item(2)->type() == LCLTYPE::INT)
-                {
-                    const lclInteger *a2 = VALUE_CAST(lclInteger, list->item(2));
-                    apiData.gc_53.push_back({ double(a2->value()) });
-                }
-                else
-                {
-                    const lclDouble *a2 = VALUE_CAST(lclDouble, list->item(2));
-                    apiData.gc_53.push_back({ a2->value() });
-                }
-            }
-                break;
-            case 62:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *color = VALUE_CAST(lclInteger, list->item(2));
-                apiData.pen.setColor(LC_ColorNumbers::numberToColor(color->value()));
-                apiData.gc_62.push_back({ color->value() });
-            }
-                break;
-            case 70:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f0 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_70.push_back({f0->value() });
-            }
-                break;
-            case 71:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f1 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_71.push_back({f1->value() });
-            }
-                break;
-            case 72:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f2 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_72.push_back({f2->value() });
-            }
-                break;
-            case 73:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f3 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_73.push_back({f3->value() });
-            }
-                break;
-            case 100:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclString *n = VALUE_CAST(lclString, list->item(2));
-                apiData.gc_100.push_back({ n->value().c_str() });
-            }
-                break;
-            case 281:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f3 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_281.push_back({f3->value() });
-            }
-                break;
-            case 282:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f3 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_282.push_back({f3->value() });
-            }
-                break;
-            case 283:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *f3 = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_283.push_back({f3->value() });
-            }
-                break;
-            case 402:
-            {
-                if (!list->isDotted())
-                {
-                    return false;
-                }
-
-                const lclInteger *c = VALUE_CAST(lclInteger, list->item(2));
-                apiData.gc_402.push_back({c->value() });
-            }
-                break;
+            case 100: apiData.gc_100.push_back(getStr()); break;
+            case 281: apiData.gc_281.push_back(getInt()); break;
+            case 282: apiData.gc_282.push_back(getInt()); break;
+            case 283: apiData.gc_283.push_back(getInt()); break;
+            case 402: apiData.gc_402.push_back(getInt()); break;
             default:
                 break;
-            }
         }
     }
     return true;
+}
+
+void installCore(lclEnvPtr env)
+{
+    for (auto it = handlers.begin(), end = handlers.end(); it != end; ++it) {
+        lclBuiltIn* handler = *it;
+        env->set(handler->name(), handler);
+    }
 }
 
 #endif // DEVELOPER
