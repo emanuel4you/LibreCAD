@@ -128,3 +128,6 @@ node_modules
 
 *.kate-swp
 librecad/src/python_wrap.cxx
+
+*.kate-swp
+librecad/src/python_wrap.cxx
