@@ -100,13 +100,72 @@ RS_Graphic* RS_PythonCore::getGraphic() const
     return RS_SCRIPTINGAPI->getGraphic();
 }
 
-void RS_PythonCore::command(const char *cmd)
+static void dispatchPyCommandToken(PyObject *tok)
 {
-    QString scmd = QString(cmd).simplified();
-    const QStringList coms = scmd.split(" ", Qt::SkipEmptyParts);
-    for (const auto& s : coms) {
-        RS_SCRIPTINGAPI->command(s);
+    if (!tok || tok == Py_None) {
+        RS_SCRIPTINGAPI->command("");
+        return;
     }
+    if (PyUnicode_Check(tok)) {
+        QString s = QString::fromUtf8(PyUnicode_AsUTF8(tok));
+        if (s.isEmpty()) {
+            RS_SCRIPTINGAPI->command("");
+        } else if (s.contains(' ') && !s.startsWith('"')) {
+            const QStringList parts = s.split(' ', Qt::SkipEmptyParts);
+            for (const auto& p : parts) {
+                RS_SCRIPTINGAPI->command(p);
+            }
+            if (s.endsWith(' ')) {
+                RS_SCRIPTINGAPI->command("");
+            }
+        } else {
+            RS_SCRIPTINGAPI->command(s);
+        }
+        return;
+    }
+    if (PyFloat_Check(tok)) {
+        RS_SCRIPTINGAPI->command(QString::number(PyFloat_AsDouble(tok), 'g', 12));
+        return;
+    }
+    if (PyLong_Check(tok)) {
+        RS_SCRIPTINGAPI->command(QString::number(PyLong_AsLongLong(tok)));
+        return;
+    }
+    if (PySequence_Check(tok)) {
+        Py_ssize_t n = PySequence_Size(tok);
+        if (n == 0) {
+            RS_SCRIPTINGAPI->command("");
+            return;
+        }
+        // Punkt-Tupel/-Liste (x, y[, z]) -> "x,y"
+        if (n >= 2 && n <= 3) {
+            PyObject* p0 = PySequence_GetItem(tok, 0);
+            PyObject* p1 = PySequence_GetItem(tok, 1);
+            bool isPoint = (p0 && (PyFloat_Check(p0) || PyLong_Check(p0))) &&
+                           (p1 && (PyFloat_Check(p1) || PyLong_Check(p1)));
+            if (isPoint) {
+                double x = PyFloat_Check(p0) ? PyFloat_AsDouble(p0) : double(PyLong_AsLongLong(p0));
+                double y = PyFloat_Check(p1) ? PyFloat_AsDouble(p1) : double(PyLong_AsLongLong(p1));
+                Py_XDECREF(p0);
+                Py_XDECREF(p1);
+                RS_SCRIPTINGAPI->command(QString("%1,%2").arg(x, 0, 'g', 12).arg(y, 0, 'g', 12));
+                return;
+            }
+            Py_XDECREF(p0);
+            Py_XDECREF(p1);
+        }
+        // Sequenz von Befehls-Argumenten: ["_.LINE", (0, 0), (100, 50), ""]
+        for (Py_ssize_t i = 0; i < n; ++i) {
+            PyObject* item = PySequence_GetItem(tok, i);
+            dispatchPyCommandToken(item);
+            Py_XDECREF(item);
+        }
+    }
+}
+
+void RS_PythonCore::command(PyObject *args)
+{
+    dispatchPyCommandToken(args);
 }
 
 int RS_PythonCore::sslength(const char *ss)
@@ -341,6 +400,11 @@ PyObject *RS_PythonCore::entsel(const char* prompt) const
                              result.x, result.y, result.z);
     }
     Py_RETURN_NONE;
+}
+
+bool RS_PythonCore::runScript(const char *path) const
+{
+    return path && RS_SCRIPTINGAPI->runScript(QString::fromUtf8(path));
 }
 
 PyObject *RS_PythonCore::getPatternNames() const

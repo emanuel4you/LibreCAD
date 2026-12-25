@@ -68,6 +68,7 @@
 #include <QFileInfo>
 #include "lc_plot_settings.h"
 #include "rs_patternlist.h"
+#include "rs_script.h"
 #include "lc_wipeout.h"
 #include "lc_parabola.h"
 #include "lc_hyperbola.h"
@@ -145,14 +146,157 @@ RS_ScriptingApi* RS_ScriptingApi::instance() {
     return unique;
 }
 
-void RS_ScriptingApi::command(const QString &cmd)
+QString RS_ScriptingApi::translateAcadCommand(const QString &raw)
 {
-    QG_ActionHandler* actionHandler = NULL;
-    actionHandler = QC_ApplicationWindow::getAppWindow()->getActionHandler();
+    QString cmd = raw.trimmed();
+    if (cmd.isEmpty()) {
+        return cmd;
+    }
 
-    if (actionHandler)
-    {
-        actionHandler->command(cmd.simplified());
+    while (cmd.startsWith('_') || cmd.startsWith('.')) {
+        cmd.remove(0, 1);
+    }
+
+    static const QRegularExpression pt3dRegex(QStringLiteral("^(@?[+-]?[0-9]*\\.?[0-9]+,[+-]?[0-9]*\\.?[0-9]+),[+-]?[0-9]*\\.?[0-9]+$"));
+    auto m3d = pt3dRegex.match(cmd);
+    if (m3d.hasMatch()) {
+        return m3d.captured(1);
+    }
+
+    static const std::map<QString, QString> acadToLc = {
+        {"A", "arc"},
+        {"AA", "aa"},
+        {"AR", "ar"},
+        {"ARC", "arc"},
+        {"AREA", "aa"},
+        {"ARRAY", "ar"},
+        {"BHATCH", "ha"},
+        {"C", "circle"},
+        {"CHA", "chamfer"},
+        {"CHAMFER", "chamfer"},
+        {"CIRCLE", "circle"},
+        {"DAL", "da"},
+        {"DAN", "dan"},
+        {"DI", "di"},
+        {"DIMALIGNED", "da"},
+        {"DIMANGULAR", "dan"},
+        {"DIMLINEAR", "dr"},
+        {"DIST", "di"},
+        {"DLI", "dr"},
+        {"DT", "text"},
+        {"DTEXT", "text"},
+        {"EXPLODE", "xp"},
+        {"F", "fillet"},
+        {"FILLET", "fillet"},
+        {"H", "ha"},
+        {"HATCH", "ha"},
+        {"L", "line"},
+        {"LE", "ld"},
+        {"LEADER", "ld"},
+        {"LINE", "line"},
+        {"MI", "mirror"},
+        {"MIRROR", "mirror"},
+        {"MT", "mtext"},
+        {"MTEXT", "mtext"},
+        {"O", "offset"},
+        {"OFFSET", "offset"},
+        {"P", "zp"},
+        {"PAN", "zp"},
+        {"PLINE", "polyline"},
+        {"PO", "point"},
+        {"POINT", "point"},
+        {"POLYLINE", "polyline"},
+        {"RE", "rg"},
+        {"REC", "rect"},
+        {"RECTANG", "rect"},
+        {"RECTANGLE", "rect"},
+        {"REDO", "r"},
+        {"REDRAW", "rg"},
+        {"REGEN", "rg"},
+        {"RO", "rotate"},
+        {"ROTATE", "rotate"},
+        {"SC", "scale"},
+        {"SCALE", "scale"},
+        {"SPL", "spline"},
+        {"SPLINE", "spline"},
+        {"T", "text"},
+        {"TEXT", "text"},
+        {"TR", "trim"},
+        {"TRIM", "trim"},
+        {"U", "u"},
+        {"UNDO", "u"},
+        {"X", "xp"},
+        {"Z", "za"},
+        {"ZOOM", "za"}
+    };
+
+    const QString upper = cmd.toUpper();
+    auto it = acadToLc.find(upper);
+    if (it != acadToLc.end()) {
+        return it->second;
+    }
+
+    return cmd;
+}
+
+void RS_ScriptingApi::command(const QString &rawCmd)
+{
+    auto& appWin = QC_ApplicationWindow::getAppWindow();
+    if (!appWin) {
+        return;
+    }
+    QG_ActionHandler* actionHandler = appWin->getActionHandler();
+    RS_GraphicView* gv = getGraphicView();
+    if (!actionHandler) {
+        return;
+    }
+
+    if (rawCmd.isEmpty()) {
+        if (gv && gv->hasAction()) {
+            if (auto* act = gv->getCurrentAction()) {
+                act->trigger();
+            }
+            gv->killAllActions();
+            gv->redraw(RS2::RedrawDrawing);
+        }
+        return;
+    }
+
+    if (rawCmd == "\\") {
+        if (gv && gv->hasAction()) {
+            auto* pausedAct = gv->getCurrentAction();
+            QEventLoop ev;
+            while (gv->hasAction() && gv->getCurrentAction() == pausedAct) {
+                ev.processEvents(QEventLoop::AllEvents, 20);
+            }
+        }
+        return;
+    }
+
+    const QString translated = translateAcadCommand(rawCmd);
+
+    if (translated.compare("SCRIPT", Qt::CaseInsensitive) == 0) {
+        std::string filePath;
+        if (getFiled("Select Script File", "", "scr", 2, filePath) && !filePath.empty()) {
+            runScript(QString::fromStdString(filePath));
+        }
+        return;
+    }
+    if (translated.startsWith("SCRIPT ", Qt::CaseInsensitive)) {
+        QString path = translated.mid(7).trimmed();
+        if (path.startsWith('"') && path.endsWith('"') && path.size() >= 2) {
+            path = path.mid(1, path.size() - 2);
+        }
+        runScript(path);
+        return;
+    }
+
+    actionHandler->command(translated);
+
+    QEventLoop ev;
+    ev.processEvents();
+    if (gv) {
+        gv->redraw(RS2::RedrawDrawing);
     }
 }
 
@@ -4982,6 +5126,13 @@ std::vector<std::string> RS_ScriptingApi::getPatternNames() const
     }
     std::sort(names.begin(), names.end());
     return names;
+}
+
+
+bool RS_ScriptingApi::runScript(const QString &path)
+{
+    RS_Script script(QString(), path);
+    return script.run();
 }
 
 #endif // DEVELOPER

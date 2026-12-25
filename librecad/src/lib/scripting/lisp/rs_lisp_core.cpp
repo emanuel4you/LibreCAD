@@ -1172,57 +1172,59 @@ BUILTIN("close")
 BUILTIN("command")
 {
     CHECK_ARGS_AT_LEAST(1);
-    QString cmd = "";
 
     for (auto it = argsBegin; it != argsEnd; ++it)
     {
-        switch(it->ptr()->type())
+        switch (it->ptr()->type())
         {
             case LCLTYPE::STR:
             {
-                const lclString* s = DYNAMIC_CAST(lclString,*it);
-                cmd = s->value().c_str();
-                RS_SCRIPTINGAPI->command(cmd);
-                cmd = "";
-            }
+                const lclString* s = DYNAMIC_CAST(lclString, *it);
+                RS_SCRIPTINGAPI->command(QString::fromStdString(s->value()));
                 break;
+            }
             case LCLTYPE::LIST:
             {
-                const lclList* l = DYNAMIC_CAST(lclList, *it);
-                const int length = l->count();
-
-                for (int i = 0; i < length; i++)
-                {
-                    cmd += l->item(i)->print(true).c_str();
-                    if (i < length -1)
-                    {
-                        cmd += ",";
+                const lclSequence* l = DYNAMIC_CAST(lclSequence, *it);
+                if (!l || l->isEmpty()) {
+                    // nil / () entspricht Enter ""
+                    RS_SCRIPTINGAPI->command("");
+                    break;
+                }
+                // Punkt-Liste (x y [z]) -> "x,y" (nur X und Y an LibreCAD-Kommandozeile)
+                int coordCount = std::min(l->count(), 2);
+                QString ptCmd;
+                for (int i = 0; i < coordCount; ++i) {
+                    ptCmd += QString::fromStdString(l->item(i)->print(true));
+                    if (i < coordCount - 1) {
+                        ptCmd += ",";
                     }
                 }
-
-                RS_SCRIPTINGAPI->command(cmd);
-                cmd = "";
-            }
+                RS_SCRIPTINGAPI->command(ptCmd);
                 break;
-
+            }
             case LCLTYPE::INT:
             case LCLTYPE::REAL:
             {
-                cmd += it->ptr()->print(true).c_str();
-                RS_SCRIPTINGAPI->command(cmd);
-                cmd = "";
-            }
+                RS_SCRIPTINGAPI->command(QString::fromStdString(it->ptr()->print(true)));
                 break;
-            default:
-            {
-                cmd = "";
-                RS_SCRIPTINGAPI->command(cmd);
             }
+            case LCLTYPE::SYM:
+            {
+                const String sym = it->ptr()->print(true);
+                if (sym == "nil" || sym == "NIL") {
+                    RS_SCRIPTINGAPI->command("");
+                } else if (sym == "PAUSE" || sym == "pause") {
+                    RS_SCRIPTINGAPI->command("\\");
+                } else {
+                    RS_SCRIPTINGAPI->command(QString::fromStdString(sym));
+                }
+                break;
+            }
+            default:
                 break;
         }
-        //std::cout << "parameter: " << it->ptr()->print(true) << " type: " << (int)it->ptr()->type() << std::endl;
     }
-
     return lcl::nilValue();
 }
 
@@ -1482,6 +1484,22 @@ BUILTIN("entget")
         }
     }
     return entget(en, apps);
+}
+
+BUILTIN("run-script")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, path);
+    return RS_SCRIPTINGAPI->runScript(QString::fromStdString(path->value()))
+        ? lcl::trueValue() : lcl::nilValue();
+}
+
+BUILTIN("script")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, path);
+    return RS_SCRIPTINGAPI->runScript(QString::fromStdString(path->value()))
+        ? lcl::trueValue() : lcl::nilValue();
 }
 
 BUILTIN("get-patterns")
@@ -5993,6 +6011,7 @@ bool getApiData(lclValueVec* items, RS_ScriptingApiData &apiData)
 
 void installCore(lclEnvPtr env)
 {
+    env->set("PAUSE", lcl::string("\\"));
     for (auto it = handlers.begin(), end = handlers.end(); it != end; ++it) {
         lclBuiltIn* handler = *it;
         env->set(handler->name(), handler);

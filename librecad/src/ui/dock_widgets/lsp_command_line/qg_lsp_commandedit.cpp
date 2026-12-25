@@ -23,6 +23,7 @@
 #ifdef DEVELOPER
 
 #include "rs_lisp.h"
+#include "rs_scriptingapi.h"
 #include "qg_lsp_commandedit.h"
 
 #include <QRegularExpression>
@@ -87,7 +88,7 @@ void QG_Lsp_CommandEdit::processInput(QString input)
             emit message(buffer_out);
         }
     } else {
-        input.replace("pline", "polyline");
+        input = RS_ScriptingApi::translateAcadCommand(input);
 
         static const QRegularExpression regex(R"~(([-\w\.\\]+)\.\.)~");
         input.replace(regex, "@\\1,");

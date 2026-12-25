@@ -35,7 +35,7 @@ public:
     RS_PythonCore() {}
     ~RS_PythonCore() {}
 
-    void command(const char *cmd);
+    void command(PyObject *args);
     bool snvalid(const char *symName, bool allowPipe = false) const;
     int sslength(const char *ss);
     double angle(PyObject *pnt1, PyObject *pnt2) const;
@@ -50,6 +50,7 @@ public:
     PyObject *entget(const char *ename, PyObject *apps = Py_None) const;
     bool regapp(const char *appName) const;
     PyObject *getPatternNames() const;
+    bool runScript(const char *path) const;
     PyObject *entmake(PyObject *args) const;
     PyObject *entmod(PyObject *args) const;
     PyObject *entnext(const char *ename) const;

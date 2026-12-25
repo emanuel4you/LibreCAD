@@ -165,6 +165,7 @@ public:
     static RS_ScriptingApi* instance();
     ~RS_ScriptingApi() {}
 
+    static QString translateAcadCommand(const QString &raw);
     void command(const QString &com);
     void endList();
     void endImage();
@@ -235,6 +236,7 @@ public:
     bool entget(unsigned int id, RS_ScriptingApiData &outData, const std::vector<QString>& appFilter = {}) const;
     bool regapp(const QString &appName);
     std::vector<std::string> getPatternNames() const;
+    bool runScript(const QString &path);
     bool tblsearch(const QString &tableName, const QString &symbolName, bool setNext, RS_ScriptingApiData &outData);
     bool tblnext(const QString &tableName, bool rewind, RS_ScriptingApiData &outData);
     bool entsel(CommandEdit *cmdline, const QString &prompt, unsigned long &id, RS_Vector &point);
