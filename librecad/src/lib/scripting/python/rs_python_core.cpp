@@ -402,6 +402,7 @@ PyObject *RS_PythonCore::entget(const char *ename) const
         if (!d.gc_43.empty()) addDbl(43, d.gc_43.front());
         if (!d.gc_44.empty()) addDbl(44, d.gc_44.front());
         for (const auto& cp : d.gc_10) addPt(10, cp);
+        for (const auto& fp : d.gc_11) addPt(11, fp);
         for (double k : d.gc_40) addDbl(40, k);
     }
     else if (d.etype == "IMAGE") {
@@ -446,6 +447,9 @@ PyObject *RS_PythonCore::entget(const char *ename) const
         for (int v : d.gc_71) addInt(71, v);
         for (int v : d.gc_72) addInt(72, v);
         for (int v : d.gc_73) addInt(73, v);
+        for (int v : d.gc_91) addInt(91, v);
+        for (int v : d.gc_92) addInt(92, v);
+        for (int v : d.gc_93) addInt(93, v);
 
         if (d.gc_100.size() > 2) addStr(100, d.gc_100[2]);
     }

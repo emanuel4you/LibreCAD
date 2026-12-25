@@ -47,6 +47,15 @@
 #include "rs_ellipse.h"
 #include "rs_point.h"
 #include "rs_spline.h"
+#include "rs_constructionline.h"
+#include "rs_leader.h"
+#include "lc_dimarc.h"
+#include "lc_dimordinate.h"
+#include "lc_splinepoints.h"
+#include "lc_wipeout.h"
+#include "lc_parabola.h"
+#include "lc_hyperbola.h"
+#include "rs_hatch.h"
 #include "rs_polyline.h"
 #include "rs_text.h"
 #include "rs_mtext.h"
@@ -2258,6 +2267,68 @@ bool RS_ScriptingApi::entmake(const RS_ScriptingApiData &apiData)
             addSolid(data, apiData.pen);
         }
     }
+    else if (apiData.etype == "XLINE" && !apiData.gc_10.empty() && !apiData.gc_11.empty()) {
+        RS_Vector p1 = apiData.gc_10.front();
+        RS_Vector dir = apiData.gc_11.front();
+        RS_Vector p2 = (dir.magnitude() > 1e-12) ? (p1 + dir) : (p1 + RS_Vector(1.0, 0.0));
+        RS_EntityContainer* container = getContainer();
+        auto* xline = new RS_ConstructionLine(container, RS_ConstructionLineData(p1, p2));
+        xline->setPen(apiData.pen);
+        container->addEntity(xline);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(xline);
+    }
+    else if (apiData.etype == "LEADER" && apiData.gc_10.size() >= 2) {
+        RS_EntityContainer* container = getContainer();
+        bool arrow = apiData.gc_71.empty() ? true : (apiData.gc_71.front() != 0);
+        RS_LeaderData ld(arrow, apiData.style.isEmpty() ? QStringLiteral("Standard") : apiData.style);
+        ld.isStraignt = apiData.gc_72.empty() ? true : (apiData.gc_72.front() == 0);
+        auto* leader = new RS_Leader(container, ld);
+        for (const auto& pt : apiData.gc_10) {
+            leader->addVertex(pt);
+        }
+        leader->setPen(apiData.pen);
+        container->addEntity(leader);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(leader);
+    }
+    else if (apiData.etype == "ARC_DIMENSION" && !apiData.gc_10.empty() && !apiData.gc_13.empty() && !apiData.gc_14.empty() && !apiData.gc_15.empty()) {
+        RS_EntityContainer* container = getContainer();
+        RS_Vector middleOfText = apiData.gc_11.empty() ? RS_Vector() : apiData.gc_11.front();
+        double angle = apiData.gc_53.empty() ? 0.0 : apiData.gc_53.front();
+        QString style = !apiData.block.isEmpty() ? apiData.block : (apiData.style.isEmpty() ? QStringLiteral("Standard") : apiData.style);
+        auto* dimStyle = new LC_DimStyle();
+        RS_DimensionData data(apiData.gc_10.front(), middleOfText,
+                              RS_MTextData::VAMiddle, RS_MTextData::HACenter,
+                              RS_MTextData::AtLeast, 1.0,
+                              apiData.text, style, angle, 0.0, true, dimStyle, false, false);
+        RS_Vector center = apiData.gc_15.front();
+        double rad = center.distanceTo(apiData.gc_13.front());
+        double a1 = center.angleTo(apiData.gc_13.front());
+        double a2 = center.angleTo(apiData.gc_14.front());
+        double arcLen = rad * std::abs(a2 - a1);
+        LC_DimArcData arcData(rad, arcLen, center, apiData.gc_14.front(), apiData.gc_13.front());
+        if (!apiData.gc_70.empty()) arcData.arcSymbol = apiData.gc_70.front();
+        if (!apiData.gc_71.empty()) arcData.isPartial = (apiData.gc_71.front() != 0);
+        auto* dim = new LC_DimArc(container, data, arcData);
+        dim->updateDim(true);
+        dim->setPen(apiData.pen);
+        container->addEntity(dim);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(dim);
+    }
+    else if (apiData.etype == "SPLINE" && apiData.gc_10.empty() && apiData.gc_11.size() >= 2) {
+        RS_EntityContainer* container = getContainer();
+        bool closed = !apiData.gc_70.empty() && (apiData.gc_70.front() & 1);
+        LC_SplinePointsData spData(closed, false);
+        spData.splinePoints = apiData.gc_11;
+        auto* sp = new LC_SplinePoints(container, spData);
+        sp->update();
+        sp->setPen(apiData.pen);
+        container->addEntity(sp);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(sp);
+    }
     else if (apiData.etype == "SPLINE" && !apiData.gc_10.empty()) {
         bool closed = !apiData.gc_70.empty() && (apiData.gc_70.front() & 1);
         int splineDegree = apiData.gc_71.empty() ? 0 : apiData.gc_71.front();
@@ -2317,10 +2388,81 @@ bool RS_ScriptingApi::entmake(const RS_ScriptingApiData &apiData)
             if (apiData.gc_40.empty() || apiData.gc_15.empty()) { delete dimStyle; return false; }
             addDimDiametric(data, RS_DimDiametricData(apiData.gc_15.front(), apiData.gc_40.front()), apiData.pen);
         }
+        else if (subType == "ACDBORDINATEDIMENSION") {
+            if (apiData.gc_13.empty() || apiData.gc_14.empty()) { delete dimStyle; return false; }
+            bool isX = !apiData.gc_70.empty() && ((apiData.gc_70.front() & 64) != 0);
+            RS_EntityContainer* container = getContainer();
+            auto* dim = new LC_DimOrdinate(container, data, LC_DimOrdinateData(apiData.gc_13.front(), apiData.gc_14.front(), isX));
+            dim->updateDim(true);
+            dim->setPen(apiData.pen);
+            container->addEntity(dim);
+            LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+            undo.addUndoable(dim);
+        }
         else {
             delete dimStyle;
             return false;
         }
+    }
+    else if (apiData.etype == "WIPEOUT" && (apiData.gc_14.size() >= 3 || apiData.gc_10.size() >= 3)) {
+        RS_EntityContainer* container = getContainer();
+        const auto& verts = !apiData.gc_14.empty() ? apiData.gc_14 : apiData.gc_10;
+        auto* wipeout = new LC_Wipeout(container, LC_WipeoutData(verts));
+        wipeout->setPen(apiData.pen);
+        container->addEntity(wipeout);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(wipeout);
+    }
+    else if (apiData.etype == "PARABOLA" && apiData.gc_10.size() >= 3) {
+        RS_EntityContainer* container = getContainer();
+        LC_ParabolaData pData({apiData.gc_10[0], apiData.gc_10[1], apiData.gc_10[2]});
+        if (!pData.isValid()) {
+            return false;
+        }
+        auto* parabola = new LC_Parabola(container, pData);
+        parabola->setPen(apiData.pen);
+        container->addEntity(parabola);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(parabola);
+    }
+    else if (apiData.etype == "HYPERBOLA" && !apiData.gc_10.empty() && !apiData.gc_11.empty() && !apiData.gc_40.empty()) {
+        RS_EntityContainer* container = getContainer();
+        double a1 = apiData.gc_41.empty() ? -1.0 : apiData.gc_41.front();
+        double a2 = apiData.gc_42.empty() ?  1.0 : apiData.gc_42.front();
+        LC_HyperbolaData hData(apiData.gc_10.front(), apiData.gc_11.front(), apiData.gc_40.front(), a1, a2, false);
+        if (!hData.isValid()) {
+            return false;
+        }
+        auto* hyperbola = new LC_Hyperbola(container, hData);
+        hyperbola->setPen(apiData.pen);
+        container->addEntity(hyperbola);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(hyperbola);
+    }
+    else if (apiData.etype == "HATCH" && apiData.gc_10.size() >= 3) {
+        RS_EntityContainer* container = getContainer();
+        bool solid = apiData.gc_70.empty() ? true : ((apiData.gc_70.front() & 1) != 0);
+        double scale = apiData.gc_41.empty() ? 1.0 : apiData.gc_41.front();
+        double angle = apiData.gc_52.empty() ? 0.0 : apiData.gc_52.front();
+        QString pattern = apiData.block.isEmpty() ? QStringLiteral("SOLID") : apiData.block;
+
+        auto* hatch = new RS_Hatch(container, RS_HatchData(solid, scale, angle, pattern));
+        hatch->setPen(apiData.pen);
+
+        auto* loop = new RS_EntityContainer(hatch);
+        loop->setPen(RS_Pen(RS2::FlagInvalid));
+        const auto& pts = apiData.gc_10;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const RS_Vector& p1 = pts[i];
+            const RS_Vector& p2 = pts[(i + 1) % pts.size()];
+            loop->addEntity(new RS_Line(loop, p1, p2));
+        }
+        hatch->addEntity(loop);
+        hatch->update();
+
+        container->addEntity(hatch);
+        LC_UndoSection undo(getDocument(), getGraphicView()->getViewPort());
+        undo.addUndoable(hatch);
     }
     else if (apiData.etype == "INSERT" && !apiData.gc_10.empty() && !apiData.block.isEmpty()) {
         RS_Vector scaleFactor(
@@ -2367,6 +2509,12 @@ bool RS_ScriptingApi::entmod(RS_Entity *entity, const RS_ScriptingApiData &apiDa
             auto* l = static_cast<RS_Line*>(entity);
             if (!apiData.gc_10.empty()) l->setStartpoint(apiData.gc_10.front());
             if (!apiData.gc_11.empty()) l->setEndpoint(apiData.gc_11.front());
+            break;
+        }
+        case RS2::EntityConstructionLine: {
+            auto* xl = static_cast<RS_ConstructionLine*>(entity);
+            RS_Vector p1 = apiData.gc_10.empty() ? xl->getPoint1() : apiData.gc_10.front();
+            xl->move(p1 - xl->getPoint1());
             break;
         }
         case RS2::EntityArc: {
@@ -4066,6 +4214,103 @@ bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out) const
             }
             break;
         }
+        case RS2::EntityConstructionLine: {
+            auto* xl = static_cast<RS_ConstructionLine*>(e);
+            out.etype = QStringLiteral("XLINE");
+            out.gc_100.push_back(QStringLiteral("AcDbXline"));
+            RS_Vector p1 = xl->getPoint1();
+            RS_Vector dir = xl->getPoint2() - p1;
+            if (dir.magnitude() > 1e-12) {
+                dir.normalize();
+            }
+            out.gc_10.push_back(p1);
+            out.gc_11.push_back(dir);
+            break;
+        }
+        case RS2::EntityDimLeader: {
+            auto* ld = static_cast<RS_Leader*>(e);
+            const auto& data = ld->getData();
+            out.etype = QStringLiteral("LEADER");
+            out.style = data.styleName;
+            out.gc_100.push_back(QStringLiteral("AcDbLeader"));
+            out.gc_71.push_back(data.arrowHead ? 1 : 0);
+            out.gc_72.push_back(data.isStraignt ? 0 : 1);
+            out.gc_73.push_back(data.flag);
+            out.gc_74.push_back(data.hookline);
+            out.gc_40.push_back(data.textheight);
+            out.gc_41.push_back(data.textwidthX);
+            if (!data.vertexes.isEmpty()) {
+                for (const auto& v : data.vertexes) {
+                    out.gc_10.push_back(v);
+                }
+            } else {
+                RS_Entity* lastSeg = nullptr;
+                for (RS_Entity* seg = ld->firstEntity(RS2::ResolveNone);
+                     seg; seg = ld->nextEntity(RS2::ResolveNone))
+                {
+                    lastSeg = seg;
+                    out.gc_10.push_back(seg->getStartpoint());
+                }
+                if (lastSeg) {
+                    out.gc_10.push_back(lastSeg->getEndpoint());
+                }
+            }
+            break;
+        }
+        case RS2::EntitySplinePoints: {
+            auto* sp = static_cast<LC_SplinePoints*>(e);
+            const auto& data = sp->getData();
+            out.etype = QStringLiteral("SPLINE");
+            out.gc_100.push_back(QStringLiteral("AcDbSpline"));
+            out.gc_70.push_back(data.closed ? 1 : 8);
+            out.gc_71.push_back(2);
+            out.gc_72.push_back(0);
+            out.gc_73.push_back(static_cast<int>(data.controlPoints.size()));
+            out.gc_74.push_back(static_cast<int>(data.splinePoints.size()));
+            out.gc_42.push_back(data.fitTolerance);
+            out.gc_43.push_back(1e-07);
+            out.gc_44.push_back(data.fitTolerance);
+            for (const auto& cp : data.controlPoints) {
+                out.gc_10.push_back(cp);
+            }
+            for (const auto& fp : data.splinePoints) {
+                out.gc_11.push_back(fp);
+            }
+            break;
+        }
+        case RS2::EntityDimArc: {
+            auto* da = static_cast<LC_DimArc*>(e);
+            const auto& ad = da->getData();
+            out.etype = QStringLiteral("ARC_DIMENSION");
+            out.text = da->getText();
+            out.style = da->getStyle();
+            out.gc_100.push_back(QStringLiteral("AcDbDimension"));
+            out.gc_10.push_back(da->getDefinitionPoint());
+            out.gc_11.push_back(da->getMiddleOfText());
+            out.gc_70.push_back(ad.arcSymbol);
+            out.gc_71.push_back(ad.isPartial ? 1 : 0);
+            out.gc_13.push_back(ad.startAngle);
+            out.gc_14.push_back(ad.endAngle);
+            out.gc_15.push_back(ad.centre);
+            out.gc_16.push_back(ad.leaderPt1);
+            out.gc_100.push_back(QStringLiteral("AcDbArcDimension"));
+            break;
+        }
+        case RS2::EntityDimOrdinate: {
+            auto* dord = static_cast<LC_DimOrdinate*>(e);
+            out.etype = QStringLiteral("DIMENSION");
+            out.text = dord->getText();
+            out.style = dord->getStyle();
+            out.gc_100.push_back(QStringLiteral("AcDbDimension"));
+            out.gc_10.push_back(dord->getDefinitionPoint());
+            out.gc_11.push_back(dord->getMiddleOfText());
+            out.gc_70.push_back(6 + 32 + (dord->isForXDirection() ? 64 : 0));
+            out.gc_71.push_back(5);
+            out.gc_13.push_back(dord->getFeaturePoint());
+            out.gc_14.push_back(dord->getLeaderEndPoint());
+            out.gc_100.push_back(QStringLiteral("AcDbOrdinateDimension"));
+            break;
+        }
         case RS2::EntitySpline: {
             auto* spl = static_cast<RS_Spline*>(e);
             out.etype = QStringLiteral("SPLINE");
@@ -4225,17 +4470,74 @@ bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out) const
             }
             break;
         }
+        case RS2::EntityWipeout: {
+            auto* w = static_cast<LC_Wipeout*>(e);
+            out.etype = QStringLiteral("WIPEOUT");
+            out.gc_100.push_back(QStringLiteral("AcDbWipeout"));
+            out.gc_70.push_back(1);
+            out.gc_71.push_back(2);
+            for (const auto& v : w->getVertices()) {
+                out.gc_14.push_back(v);
+            }
+            break;
+        }
+        case RS2::EntityParabola: {
+            auto* p = static_cast<LC_Parabola*>(e);
+            const auto& pd = p->getData();
+            out.etype = QStringLiteral("PARABOLA");
+            out.gc_100.push_back(QStringLiteral("AcDbSpline"));
+            out.gc_70.push_back(8);
+            out.gc_71.push_back(2);
+            out.gc_73.push_back(3);
+            for (const auto& cp : pd.m_controlPoints) {
+                out.gc_10.push_back(cp);
+            }
+            out.gc_11.push_back(pd.m_vertex);
+            out.gc_12.push_back(pd.m_focus);
+            break;
+        }
+        case RS2::EntityHyperbola: {
+            auto* hb = static_cast<LC_Hyperbola*>(e);
+            const auto& hd = hb->getData();
+            out.etype = QStringLiteral("HYPERBOLA");
+            out.gc_100.push_back(QStringLiteral("AcDbSpline"));
+            out.gc_10.push_back(hd.center);
+            out.gc_11.push_back(hd.majorP);
+            out.gc_40.push_back(hd.ratio);
+            out.gc_41.push_back(hd.angle1);
+            out.gc_42.push_back(hd.angle2);
+            break;
+        }
         case RS2::EntityHatch: {
             auto* h = static_cast<RS_Hatch*>(e);
             out.etype = QStringLiteral("HATCH");
             out.block = h->getPattern();
             out.gc_100.push_back(QStringLiteral("AcDbHatch"));
-            out.gc_10.push_back(RS_Vector(0.0, 0.0, 0.0));
             if (!h->isSolid()) {
                 out.gc_52.push_back(h->getAngle());
                 out.gc_41.push_back(h->getScale());
             }
             out.gc_70.push_back(h->isSolid() ? 1 : 0);
+
+            int loopCount = 0;
+            for (RS_Entity* sub = h->firstEntity(RS2::ResolveNone);
+                 sub; sub = h->nextEntity(RS2::ResolveNone))
+            {
+                if (sub->isContainer()) {
+                    ++loopCount;
+                    auto* loop = static_cast<RS_EntityContainer*>(sub);
+                    int edgeCount = 0;
+                    for (RS_Entity* edge = loop->firstEntity(RS2::ResolveNone);
+                         edge; edge = loop->nextEntity(RS2::ResolveNone))
+                    {
+                        ++edgeCount;
+                        out.gc_10.push_back(edge->getStartpoint());
+                    }
+                    out.gc_92.push_back(1);
+                    out.gc_93.push_back(edgeCount);
+                }
+            }
+            out.gc_91.push_back(loopCount);
             break;
         }
         case RS2::EntityImage: {

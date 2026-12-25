@@ -136,6 +136,9 @@ public:
     double dxfWidth = 1.0;
 
     std::vector<int> gc_74;
+    std::vector<int> gc_91;
+    std::vector<int> gc_92;
+    std::vector<int> gc_93;
     std::vector<int> gc_280;
     std::vector<int> gc_420;
     std::vector<QString> gc_100;

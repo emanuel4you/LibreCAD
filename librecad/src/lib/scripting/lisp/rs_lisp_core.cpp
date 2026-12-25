@@ -168,6 +168,7 @@ static lclValuePtr entget(lclEname *en)
         if (!d.gc_43.empty()) addDotted(43, lcl::ldouble(d.gc_43.front()));
         if (!d.gc_44.empty()) addDotted(44, lcl::ldouble(d.gc_44.front()));
         for (const auto& cp : d.gc_10) addPoint(10, cp);
+        for (const auto& fp : d.gc_11) addPoint(11, fp);
         for (double k : d.gc_40) addDotted(40, lcl::ldouble(k));
     }
     else if (d.etype == "IMAGE") {
@@ -212,6 +213,9 @@ static lclValuePtr entget(lclEname *en)
         for (int v : d.gc_71) addDotted(71, lcl::integer(v));
         for (int v : d.gc_72) addDotted(72, lcl::integer(v));
         for (int v : d.gc_73) addDotted(73, lcl::integer(v));
+        for (int v : d.gc_91) addDotted(91, lcl::integer(v));
+        for (int v : d.gc_92) addDotted(92, lcl::integer(v));
+        for (int v : d.gc_93) addDotted(93, lcl::integer(v));
 
         if (d.gc_100.size() > 2) {
             addDotted(100, lcl::string(d.gc_100[2].toStdString()));
