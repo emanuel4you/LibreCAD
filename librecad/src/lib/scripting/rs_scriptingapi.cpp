@@ -35,6 +35,7 @@
 #include "rs_scripting_inputhandle.h"
 #include "rs_entity.h"
 #include "rs_insert.h"
+#include "rs_block.h"
 #include "rs_entitycontainer.h"
 #include "rs_eventhandler.h"
 #include "rs_dialogs.h"
@@ -52,6 +53,17 @@
 #include "lc_dimarc.h"
 #include "lc_dimordinate.h"
 #include "lc_splinepoints.h"
+#include <map>
+#include "lc_linetype.h"
+#include "lc_linetypelist.h"
+#include "lc_textstyle.h"
+#include "lc_textstylelist.h"
+#include "lc_dimstyle.h"
+#include "lc_dimstyleslist.h"
+#include "lc_ucs.h"
+#include "lc_ucslist.h"
+#include "lc_view.h"
+#include "lc_viewslist.h"
 #include "lc_wipeout.h"
 #include "lc_parabola.h"
 #include "lc_hyperbola.h"
@@ -4564,6 +4576,169 @@ bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out) const
             return false;
     }
 
+    return true;
+}
+
+
+static std::map<QString, int>& tblNextState()
+{
+    static thread_local std::map<QString, int> state;
+    return state;
+}
+
+static bool fillSymbolRecord(RS_Graphic *graphic, const QString &tbl, int idx, RS_ScriptingApiData &out)
+{
+    out = RS_ScriptingApiData();
+    out.etype = tbl;
+
+    if (tbl == "LAYER") {
+        RS_LayerList* ll = graphic->getLayerList();
+        if (!ll || idx < 0 || idx >= static_cast<int>(ll->count())) return false;
+        RS_Layer* l = ll->at(idx);
+        if (!l) return false;
+        int flags = 0;
+        if (l->isFrozen()) flags |= 1;
+        if (l->isLocked()) flags |= 4;
+        int exact_rgb = -1;
+        RS_Pen pen = l->getPen();
+        out.layer = l->getName();
+        out.linetype = LC_LineTypeNames::lineTypeToName(pen.getLineType());
+        out.gc_70.push_back(flags);
+        out.gc_62.push_back(LC_ColorNumbers::colorToNumber(pen.getColor(), &exact_rgb));
+        return true;
+    }
+    else if (tbl == "BLOCK") {
+        RS_BlockList* bl = graphic->getBlockList();
+        if (!bl || idx < 0 || idx >= static_cast<int>(bl->count())) return false;
+        RS_Block* b = bl->at(idx);
+        if (!b) return false;
+        out.block = b->getName();
+        out.gc_70.push_back(0);
+        out.gc_10.push_back(b->getBasePoint());
+        if (RS_Entity* first = b->firstEntity(RS2::ResolveNone)) {
+            out.handle = QString::fromStdString(RS_SCRIPTINGAPI->getEntityName(first->getId()));
+        }
+        return true;
+    }
+    else if (tbl == "LTYPE") {
+        if (idx < 0 || idx >= static_cast<int>(graphic->countLineTypes())) return false;
+        LC_LineType* lt = graphic->lineTypeAt(static_cast<unsigned int>(idx));
+        if (!lt) return false;
+        out.block = lt->name;
+        out.text = lt->description;
+        out.gc_70.push_back(0);
+        out.gc_72.push_back(65);
+        out.gc_73.push_back(static_cast<int>(lt->pattern.size()));
+        double totalLen = 0.0;
+        for (double dash : lt->pattern) {
+            totalLen += std::abs(dash);
+            out.gc_40.push_back(dash);
+        }
+        out.gc_41.push_back(totalLen);
+        return true;
+    }
+    else if (tbl == "STYLE") {
+        LC_TextStyleList* tsl = graphic->getTextStyleList();
+        if (!tsl || idx < 0 || idx >= static_cast<int>(tsl->count())) return false;
+        LC_TextStyle* ts = tsl->at(static_cast<unsigned int>(idx));
+        if (!ts) return false;
+        out.block = ts->getName();
+        out.style = ts->getFontName();
+        out.gc_70.push_back(static_cast<int>(ts->getFlags()));
+        out.gc_40.push_back(ts->getFixedTextHeight());
+        out.gc_41.push_back(ts->getWidthFactor());
+        out.gc_50.push_back(ts->getObliqueAngle());
+        out.gc_71.push_back(ts->getGenFlag());
+        out.gc_42.push_back(ts->getLastHeight());
+        return true;
+    }
+    else if (tbl == "DIMSTYLE") {
+        LC_DimStylesList* dsl = graphic->getDimStyleList();
+        const auto* styles = dsl ? dsl->getStylesList() : nullptr;
+        if (!styles || idx < 0 || idx >= styles->size()) return false;
+        LC_DimStyle* ds = styles->at(idx);
+        if (!ds) return false;
+        out.block = ds->getName();
+        out.gc_70.push_back(0);
+        out.gc_40.push_back(ds->scaling()->scale());
+        out.gc_41.push_back(ds->arrowhead()->size());
+        out.gc_42.push_back(ds->extensionLine()->distanceFromOriginPoint());
+        out.gc_44.push_back(ds->extensionLine()->distanceBeyondDimLine());
+        return true;
+    }
+    else if (tbl == "UCS") {
+        LC_UCSList* ul = graphic->getUCSList();
+        if (!ul || idx < 0 || idx >= static_cast<int>(ul->count())) return false;
+        LC_UCS* u = ul->at(static_cast<unsigned int>(idx));
+        if (!u) return false;
+        out.block = u->getName();
+        out.gc_70.push_back(0);
+        out.gc_10.push_back(u->getOrigin());
+        out.gc_11.push_back(u->getXAxis());
+        out.gc_12.push_back(u->getYAxis());
+        out.gc_71.push_back(u->getOrthoType());
+        return true;
+    }
+    else if (tbl == "VIEW") {
+        LC_ViewList* vl = graphic->getViewList();
+        if (!vl || idx < 0 || idx >= static_cast<int>(vl->count())) return false;
+        LC_View* v = vl->at(static_cast<unsigned int>(idx));
+        if (!v) return false;
+        out.block = v->getName();
+        out.gc_70.push_back(v->getFlags());
+        out.gc_40.push_back(v->getSize().y);
+        out.gc_41.push_back(v->getSize().x);
+        out.gc_10.push_back(v->getCenter());
+        out.gc_11.push_back(v->getViewDirection());
+        out.gc_12.push_back(v->getTargetPoint());
+        out.gc_42.push_back(v->getLensLen());
+        out.gc_50.push_back(v->getTwistAngle());
+        return true;
+    }
+
+    return false;
+}
+
+bool RS_ScriptingApi::tblsearch(const QString &tableName, const QString &symbolName, bool setNext, RS_ScriptingApiData &outData)
+{
+    RS_Graphic* graphic = getGraphic();
+    if (!graphic) {
+        return false;
+    }
+
+    const QString tbl = tableName.toUpper();
+    RS_ScriptingApiData candidate;
+    for (int i = 0; fillSymbolRecord(graphic, tbl, i, candidate); ++i) {
+        const QString recName = (tbl == "LAYER") ? candidate.layer : candidate.block;
+        if (recName.compare(symbolName, Qt::CaseInsensitive) == 0) {
+            if (setNext) {
+                tblNextState()[tbl] = i + 1;
+            }
+            outData = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool RS_ScriptingApi::tblnext(const QString &tableName, bool rewind, RS_ScriptingApiData &outData)
+{
+    RS_Graphic* graphic = getGraphic();
+    if (!graphic) {
+        return false;
+    }
+
+    const QString tbl = tableName.toUpper();
+    int& idx = tblNextState()[tbl];
+    if (rewind) {
+        idx = 0;
+    }
+
+    if (!fillSymbolRecord(graphic, tbl, idx, outData)) {
+        idx = 0;
+        return false;
+    }
+    ++idx;
     return true;
 }
 

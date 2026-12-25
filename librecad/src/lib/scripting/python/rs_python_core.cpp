@@ -709,119 +709,97 @@ bool RS_PythonCore::snvalid(const char *symName, bool allowPipe) const
     return true;
 }
 
-static PyObject* buildPyLayerRecord(RS_Layer* layer)
+static PyObject* buildPySymbolRecord(const RS_ScriptingApiData& d)
 {
-    int flags = 0;
-    if (layer->isFrozen()) flags |= 1;
-    if (layer->isLocked()) flags |= 4;
+    PyObject* list = PyList_New(0);
+    auto addTuple = [&](PyObject* tup) {
+        if (tup) {
+            PyList_Append(list, tup);
+            Py_DECREF(tup);
+        }
+    };
+    auto addStr = [&](int gc, const QString& val) { addTuple(Py_BuildValue("(is)", gc, qUtf8Printable(val))); };
+    auto addInt = [&](int gc, int val)            { addTuple(Py_BuildValue("(ii)", gc, val)); };
+    auto addDbl = [&](int gc, double val)         { addTuple(Py_BuildValue("(id)", gc, val)); };
+    auto addPt  = [&](int gc, const RS_Vector& v, bool is2D = false) {
+        addTuple(is2D ? Py_BuildValue("(idd)", gc, v.x, v.y)
+                      : Py_BuildValue("(iddd)", gc, v.x, v.y, v.z));
+    };
 
-    int exact_rgb = -1;
-    RS_Pen pen = layer->getPen();
-    int col = LC_ColorNumbers::colorToNumber(pen.getColor(), &exact_rgb);
+    addStr(0, d.etype);
+    addStr(2, (d.etype == "LAYER") ? d.layer : d.block);
+    if (!d.gc_70.empty()) addInt(70, d.gc_70.front());
 
-    return Py_BuildValue("[(is)(is)(ii)(ii)(is)]",
-        0, "LAYER",
-        2, qUtf8Printable(layer->getName()),
-        70, flags,
-        62, col,
-        6, qUtf8Printable(LC_LineTypeNames::lineTypeToName(pen.getLineType())));
-}
-
-static PyObject* buildPyBlockRecord(RS_Block* blk)
-{
-    RS_Entity* first = blk->firstEntity(RS2::ResolveNone);
-    if (first) {
-        return Py_BuildValue("[(is)(is)(ii)(iddd)(is)]",
-            0, "BLOCK",
-            2, qUtf8Printable(blk->getName()),
-            70, 0,
-            10, blk->getBasePoint().x, blk->getBasePoint().y, blk->getBasePoint().z,
-            -2, RS_SCRIPTINGAPI->getEntityName(first->getId()).c_str());
+    if (d.etype == "LAYER") {
+        if (!d.gc_62.empty()) addInt(62, d.gc_62.front());
+        if (!d.linetype.isEmpty()) addStr(6, d.linetype);
     }
-    return Py_BuildValue("[(is)(is)(ii)(iddd)]",
-        0, "BLOCK",
-        2, qUtf8Printable(blk->getName()),
-        70, 0,
-        10, blk->getBasePoint().x, blk->getBasePoint().y, blk->getBasePoint().z);
-}
+    else if (d.etype == "BLOCK") {
+        if (!d.gc_10.empty()) addPt(10, d.gc_10.front());
+        if (!d.handle.isEmpty()) addStr(-2, d.handle);
+    }
+    else if (d.etype == "LTYPE") {
+        addStr(3, d.text);
+        if (!d.gc_72.empty()) addInt(72, d.gc_72.front());
+        if (!d.gc_73.empty()) addInt(73, d.gc_73.front());
+        if (!d.gc_41.empty()) addDbl(40, d.gc_41.front());
+        for (double dash : d.gc_40) addDbl(49, dash);
+    }
+    else if (d.etype == "STYLE") {
+        if (!d.gc_40.empty()) addDbl(40, d.gc_40.front());
+        if (!d.gc_41.empty()) addDbl(41, d.gc_41.front());
+        if (!d.gc_50.empty()) addDbl(50, d.gc_50.front());
+        if (!d.gc_71.empty()) addInt(71, d.gc_71.front());
+        if (!d.gc_42.empty()) addDbl(42, d.gc_42.front());
+        addStr(3, d.style);
+    }
+    else if (d.etype == "DIMSTYLE") {
+        if (!d.gc_40.empty()) addDbl(40, d.gc_40.front());
+        if (!d.gc_41.empty()) addDbl(41, d.gc_41.front());
+        if (!d.gc_42.empty()) addDbl(42, d.gc_42.front());
+        if (!d.gc_44.empty()) addDbl(44, d.gc_44.front());
+    }
+    else if (d.etype == "UCS") {
+        if (!d.gc_10.empty()) addPt(10, d.gc_10.front());
+        if (!d.gc_11.empty()) addPt(11, d.gc_11.front());
+        if (!d.gc_12.empty()) addPt(12, d.gc_12.front());
+        if (!d.gc_71.empty()) addInt(71, d.gc_71.front());
+    }
+    else if (d.etype == "VIEW") {
+        if (!d.gc_40.empty()) addDbl(40, d.gc_40.front());
+        if (!d.gc_41.empty()) addDbl(41, d.gc_41.front());
+        if (!d.gc_10.empty()) addPt(10, d.gc_10.front(), true);
+        if (!d.gc_11.empty()) addPt(11, d.gc_11.front());
+        if (!d.gc_12.empty()) addPt(12, d.gc_12.front());
+        if (!d.gc_42.empty()) addDbl(42, d.gc_42.front());
+        if (!d.gc_50.empty()) addDbl(50, d.gc_50.front());
+    }
 
-static std::map<QString, int>& pyTblState()
-{
-    static thread_local std::map<QString, int> state;
-    return state;
+    return list;
 }
 
 PyObject *RS_PythonCore::tblsearch(const char *tableName, const char *symbolName, bool setNext) const
 {
-    RS_Graphic* graphic = RS_SCRIPTINGAPI->getGraphic();
-    if (!graphic || !tableName || !symbolName) {
+    if (!tableName || !symbolName) {
         Py_RETURN_NONE;
     }
-
-    QString tbl = QString::fromUtf8(tableName).toUpper();
-    QString sym = QString::fromUtf8(symbolName);
-
-    if (tbl == "LAYER") {
-        RS_LayerList* ll = graphic->getLayerList();
-        if (!ll) Py_RETURN_NONE;
-        for (unsigned int i = 0; i < ll->count(); ++i) {
-            RS_Layer* l = ll->at(i);
-            if (l && l->getName().compare(sym, Qt::CaseInsensitive) == 0) {
-                if (setNext) {
-                    pyTblState()[tbl] = static_cast<int>(i) + 1;
-                }
-                return buildPyLayerRecord(l);
-            }
-        }
+    RS_ScriptingApiData d;
+    if (!RS_SCRIPTINGAPI->tblsearch(QString::fromUtf8(tableName), QString::fromUtf8(symbolName), setNext, d)) {
+        Py_RETURN_NONE;
     }
-    else if (tbl == "BLOCK") {
-        RS_BlockList* bl = graphic->getBlockList();
-        if (!bl) Py_RETURN_NONE;
-        for (unsigned int i = 0; i < bl->count(); ++i) {
-            RS_Block* b = bl->at(i);
-            if (b && b->getName().compare(sym, Qt::CaseInsensitive) == 0) {
-                if (setNext) {
-                    pyTblState()[tbl] = static_cast<int>(i) + 1;
-                }
-                return buildPyBlockRecord(b);
-            }
-        }
-    }
-
-    Py_RETURN_NONE;
+    return buildPySymbolRecord(d);
 }
 
 PyObject *RS_PythonCore::tblnext(const char *tableName, bool rewind) const
 {
-    RS_Graphic* graphic = RS_SCRIPTINGAPI->getGraphic();
-    if (!graphic || !tableName) {
+    if (!tableName) {
         Py_RETURN_NONE;
     }
-
-    QString tbl = QString::fromUtf8(tableName).toUpper();
-    int& idx = pyTblState()[tbl];
-    if (rewind) {
-        idx = 0;
+    RS_ScriptingApiData d;
+    if (!RS_SCRIPTINGAPI->tblnext(QString::fromUtf8(tableName), rewind, d)) {
+        Py_RETURN_NONE;
     }
-
-    if (tbl == "LAYER") {
-        RS_LayerList* ll = graphic->getLayerList();
-        if (!ll || idx < 0 || idx >= static_cast<int>(ll->count())) {
-            idx = 0;
-            Py_RETURN_NONE;
-        }
-        return buildPyLayerRecord(ll->at(idx++));
-    }
-    else if (tbl == "BLOCK") {
-        RS_BlockList* bl = graphic->getBlockList();
-        if (!bl || idx < 0 || idx >= static_cast<int>(bl->count())) {
-            idx = 0;
-            Py_RETURN_NONE;
-        }
-        return buildPyBlockRecord(bl->at(idx++));
-    }
-
-    Py_RETURN_NONE;
+    return buildPySymbolRecord(d);
 }
 
 static bool parsePyDxfPoint(PyObject* pTuple, std::vector<RS_Vector>& target)

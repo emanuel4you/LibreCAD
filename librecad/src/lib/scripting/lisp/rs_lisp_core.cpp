@@ -5602,60 +5602,76 @@ BUILTIN("snvalid")
     return lcl::trueValue();
 }
 
-static lclValuePtr makeDottedInt(int code, int val)
-{
-    lclValueVec* p = new lclValueVec(3);
-    (*p)[0] = lcl::integer(code);
-    (*p)[1] = lcl::symbol(".");
-    (*p)[2] = lcl::integer(val);
-    return lcl::list(p);
-}
-
-static lclValuePtr makeDottedStr(int code, const String& val)
-{
-    lclValueVec* p = new lclValueVec(3);
-    (*p)[0] = lcl::integer(code);
-    (*p)[1] = lcl::symbol(".");
-    (*p)[2] = lcl::string(val);
-    return lcl::list(p);
-}
-
-static lclValuePtr buildLayerRecord(RS_Layer* layer)
-{
-    int flags = 0;
-    if (layer->isFrozen()) flags |= 1;
-    if (layer->isLocked()) flags |= 4;
-
-    int exact_rgb = -1;
-    RS_Pen pen = layer->getPen();
-    int col = LC_ColorNumbers::colorToNumber(pen.getColor(), &exact_rgb);
-
-    lclValueVec* rec = new lclValueVec();
-    rec->push_back(makeDottedStr(0, "LAYER"));
-    rec->push_back(makeDottedStr(2, layer->getName().toStdString()));
-    rec->push_back(makeDottedInt(70, flags));
-    rec->push_back(makeDottedInt(62, col));
-    rec->push_back(makeDottedStr(6, LC_LineTypeNames::lineTypeToName(pen.getLineType()).toStdString()));
-    return lcl::list(rec);
-}
-
-static lclValuePtr buildBlockRecord(RS_Block* blk)
+static lclValuePtr buildLispSymbolRecord(const RS_ScriptingApiData& d)
 {
     lclValueVec* rec = new lclValueVec();
-    rec->push_back(makeDottedStr(0, "BLOCK"));
-    rec->push_back(makeDottedStr(2, blk->getName().toStdString()));
-    rec->push_back(makeDottedInt(70, 0));
 
-    lclValueVec* pt = new lclValueVec(4);
-    (*pt)[0] = lcl::integer(10);
-    (*pt)[1] = lcl::ldouble(blk->getBasePoint().x);
-    (*pt)[2] = lcl::ldouble(blk->getBasePoint().y);
-    (*pt)[3] = lcl::ldouble(blk->getBasePoint().z);
-    rec->push_back(lcl::list(pt));
+    auto addDotted = [&](int code, lclValuePtr val) {
+        lclValueVec* p = new lclValueVec(3);
+        (*p)[0] = lcl::integer(code);
+        (*p)[1] = lcl::symbol(".");
+        (*p)[2] = val;
+        rec->push_back(lcl::list(p));
+    };
+    auto addPoint = [&](int code, const RS_Vector& v, bool is2D = false) {
+        lclValueVec* pt = new lclValueVec(is2D ? 3 : 4);
+        (*pt)[0] = lcl::integer(code);
+        (*pt)[1] = lcl::ldouble(v.x);
+        (*pt)[2] = lcl::ldouble(v.y);
+        if (!is2D) (*pt)[3] = lcl::ldouble(v.z);
+        rec->push_back(lcl::list(pt));
+    };
 
-    if (RS_Entity* first = blk->firstEntity(RS2::ResolveNone)) {
-        rec->push_back(makeDottedStr(-2, RS_SCRIPTINGAPI->getEntityName(first->getId())));
+    addDotted(0, lcl::string(d.etype.toStdString()));
+    const QString& symName = (d.etype == "LAYER") ? d.layer : d.block;
+    addDotted(2, lcl::string(symName.toStdString()));
+    if (!d.gc_70.empty()) addDotted(70, lcl::integer(d.gc_70.front()));
+
+    if (d.etype == "LAYER") {
+        if (!d.gc_62.empty()) addDotted(62, lcl::integer(d.gc_62.front()));
+        if (!d.linetype.isEmpty()) addDotted(6, lcl::string(d.linetype.toStdString()));
     }
+    else if (d.etype == "BLOCK") {
+        if (!d.gc_10.empty()) addPoint(10, d.gc_10.front());
+        if (!d.handle.isEmpty()) addDotted(-2, lcl::string(d.handle.toStdString()));
+    }
+    else if (d.etype == "LTYPE") {
+        addDotted(3, lcl::string(d.text.toStdString()));
+        if (!d.gc_72.empty()) addDotted(72, lcl::integer(d.gc_72.front()));
+        if (!d.gc_73.empty()) addDotted(73, lcl::integer(d.gc_73.front()));
+        if (!d.gc_41.empty()) addDotted(40, lcl::ldouble(d.gc_41.front()));
+        for (double dash : d.gc_40) addDotted(49, lcl::ldouble(dash));
+    }
+    else if (d.etype == "STYLE") {
+        if (!d.gc_40.empty()) addDotted(40, lcl::ldouble(d.gc_40.front()));
+        if (!d.gc_41.empty()) addDotted(41, lcl::ldouble(d.gc_41.front()));
+        if (!d.gc_50.empty()) addDotted(50, lcl::ldouble(d.gc_50.front()));
+        if (!d.gc_71.empty()) addDotted(71, lcl::integer(d.gc_71.front()));
+        if (!d.gc_42.empty()) addDotted(42, lcl::ldouble(d.gc_42.front()));
+        addDotted(3, lcl::string(d.style.toStdString()));
+    }
+    else if (d.etype == "DIMSTYLE") {
+        if (!d.gc_40.empty()) addDotted(40, lcl::ldouble(d.gc_40.front()));
+        if (!d.gc_41.empty()) addDotted(41, lcl::ldouble(d.gc_41.front()));
+        if (!d.gc_42.empty()) addDotted(42, lcl::ldouble(d.gc_42.front()));
+        if (!d.gc_44.empty()) addDotted(44, lcl::ldouble(d.gc_44.front()));
+    }
+    else if (d.etype == "UCS") {
+        if (!d.gc_10.empty()) addPoint(10, d.gc_10.front());
+        if (!d.gc_11.empty()) addPoint(11, d.gc_11.front());
+        if (!d.gc_12.empty()) addPoint(12, d.gc_12.front());
+        if (!d.gc_71.empty()) addDotted(71, lcl::integer(d.gc_71.front()));
+    }
+    else if (d.etype == "VIEW") {
+        if (!d.gc_40.empty()) addDotted(40, lcl::ldouble(d.gc_40.front()));
+        if (!d.gc_41.empty()) addDotted(41, lcl::ldouble(d.gc_41.front()));
+        if (!d.gc_10.empty()) addPoint(10, d.gc_10.front(), true);
+        if (!d.gc_11.empty()) addPoint(11, d.gc_11.front());
+        if (!d.gc_12.empty()) addPoint(12, d.gc_12.front());
+        if (!d.gc_42.empty()) addDotted(42, lcl::ldouble(d.gc_42.front()));
+        if (!d.gc_50.empty()) addDotted(50, lcl::ldouble(d.gc_50.front()));
+    }
+
     return lcl::list(rec);
 }
 
@@ -5666,41 +5682,13 @@ BUILTIN("tblsearch")
     ARG(lclString, symbolName);
     bool setNext = (args == 3 && !NIL_PTR && !FALSE_PTR);
 
-    RS_Graphic* graphic = RS_SCRIPTINGAPI->getGraphic();
-    if (!graphic) {
+    RS_ScriptingApiData d;
+    if (!RS_SCRIPTINGAPI->tblsearch(QString::fromStdString(tableName->value()),
+                                    QString::fromStdString(symbolName->value()),
+                                    setNext, d)) {
         return lcl::nilValue();
     }
-
-    QString tbl = QString::fromStdString(tableName->value()).toUpper();
-    QString sym = QString::fromStdString(symbolName->value());
-
-    if (tbl == "LAYER") {
-        RS_LayerList* ll = graphic->getLayerList();
-        if (!ll) return lcl::nilValue();
-        for (unsigned int i = 0; i < ll->count(); ++i) {
-            RS_Layer* l = ll->at(i);
-            if (l && l->getName().compare(sym, Qt::CaseInsensitive) == 0) {
-                if (setNext) {
-                    shadowEnv->set("_tblnext_LAYER", lcl::integer(static_cast<int>(i) + 1));
-                }
-                return buildLayerRecord(l);
-            }
-        }
-    }
-    else if (tbl == "BLOCK") {
-        RS_BlockList* bl = graphic->getBlockList();
-        if (!bl) return lcl::nilValue();
-        for (unsigned int i = 0; i < bl->count(); ++i) {
-            RS_Block* b = bl->at(i);
-            if (b && b->getName().compare(sym, Qt::CaseInsensitive) == 0) {
-                if (setNext) {
-                    shadowEnv->set("_tblnext_BLOCK", lcl::integer(static_cast<int>(i) + 1));
-                }
-                return buildBlockRecord(b);
-            }
-        }
-    }
-    return lcl::nilValue();
+    return buildLispSymbolRecord(d);
 }
 
 BUILTIN("tblnext")
@@ -5709,56 +5697,12 @@ BUILTIN("tblnext")
     ARG(lclString, tableName);
     bool rewind = (args == 2 && !NIL_PTR && !FALSE_PTR);
 
-    RS_Graphic* graphic = RS_SCRIPTINGAPI->getGraphic();
-    if (!graphic) {
+    RS_ScriptingApiData d;
+    if (!RS_SCRIPTINGAPI->tblnext(QString::fromStdString(tableName->value()), rewind, d)) {
         return lcl::nilValue();
     }
-
-    QString tbl = QString::fromStdString(tableName->value()).toUpper();
-    String stateKey = "_tblnext_" + tbl.toStdString();
-
-    int idx = 0;
-    if (!rewind) {
-        if (lclEnvPtr found = shadowEnv->find(stateKey)) {
-            if (const lclInteger* cur = DYNAMIC_CAST(lclInteger, found->get(stateKey))) {
-                idx = cur->value();
-            }
-        }
-    }
-
-    if (tbl == "LAYER") {
-        RS_LayerList* ll = graphic->getLayerList();
-        if (!ll || idx < 0 || idx >= static_cast<int>(ll->count())) {
-            shadowEnv->set(stateKey, lcl::integer(0));
-            return lcl::nilValue();
-        }
-        shadowEnv->set(stateKey, lcl::integer(idx + 1));
-        return buildLayerRecord(ll->at(idx));
-    }
-    else if (tbl == "BLOCK") {
-        RS_BlockList* bl = graphic->getBlockList();
-        if (!bl || idx < 0 || idx >= static_cast<int>(bl->count())) {
-            shadowEnv->set(stateKey, lcl::integer(0));
-            return lcl::nilValue();
-        }
-        shadowEnv->set(stateKey, lcl::integer(idx + 1));
-        return buildBlockRecord(bl->at(idx));
-    }
-
-    return lcl::nilValue();
+    return buildLispSymbolRecord(d);
 }
-
-BUILTIN("client_data_tile")
-{
-    CHECK_ARGS_IS(2);
-    ARG(lclString, key);
-    ARG(lclString, data);
-    return RS_SCRIPTINGAPI->clientDataTile(key->value().c_str(), data->value().c_str())
-        ? lcl::string(data->value()) : lcl::nilValue();
-}
-
-
-
 
 static String printValues(lclValueIter begin, lclValueIter end,
                           const String& sep, bool readably)

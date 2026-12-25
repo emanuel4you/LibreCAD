@@ -231,6 +231,8 @@ public:
     bool doneDialog(int res, int &x, int &y);
     bool entdel(unsigned int id);
     bool entget(unsigned int id, RS_ScriptingApiData &outData) const;
+    bool tblsearch(const QString &tableName, const QString &symbolName, bool setNext, RS_ScriptingApiData &outData);
+    bool tblnext(const QString &tableName, bool rewind, RS_ScriptingApiData &outData);
     bool entsel(CommandEdit *cmdline, const QString &prompt, unsigned long &id, RS_Vector &point);
     bool entmake(const RS_ScriptingApiData &apiData);
     bool entmod(RS_Entity *entity, const RS_ScriptingApiData &apiData);
