@@ -343,11 +343,42 @@ PyObject *RS_PythonCore::entsel(const char* prompt) const
     Py_RETURN_NONE;
 }
 
-PyObject *RS_PythonCore::entget(const char *ename) const
+PyObject *RS_PythonCore::getPatternNames() const
 {
+    auto names = RS_SCRIPTINGAPI->getPatternNames();
+    PyObject* list = PyList_New(static_cast<Py_ssize_t>(names.size()));
+    for (size_t i = 0; i < names.size(); ++i) {
+        PyList_SetItem(list, static_cast<Py_ssize_t>(i), PyUnicode_FromString(names[i].c_str()));
+    }
+    return list;
+}
+
+bool RS_PythonCore::regapp(const char *appName) const
+{
+    return appName && RS_SCRIPTINGAPI->regapp(QString::fromUtf8(appName));
+}
+
+PyObject *RS_PythonCore::entget(const char *ename, PyObject *apps) const
+{
+    std::vector<QString> appFilter;
+    if (apps && apps != Py_None) {
+        if (PyUnicode_Check(apps)) {
+            appFilter.push_back(QString::fromUtf8(PyUnicode_AsUTF8(apps)));
+        } else if (PySequence_Check(apps)) {
+            Py_ssize_t n = PySequence_Size(apps);
+            for (Py_ssize_t i = 0; i < n; ++i) {
+                PyObject* item = PySequence_GetItem(apps, i);
+                if (item && PyUnicode_Check(item)) {
+                    appFilter.push_back(QString::fromUtf8(PyUnicode_AsUTF8(item)));
+                }
+                Py_XDECREF(item);
+            }
+        }
+    }
+
     RS_ScriptingApiData d;
     unsigned int id = RS_SCRIPTINGAPI->getEntityId(ename);
-    if (!RS_SCRIPTINGAPI->entget(id, d)) {
+    if (!RS_SCRIPTINGAPI->entget(id, d, appFilter)) {
         Py_RETURN_NONE;
     }
 
@@ -456,6 +487,58 @@ PyObject *RS_PythonCore::entget(const char *ename) const
 
     if (d.etype != "DIMENSION") {
         addPt(210, RS_Vector(0.0, 0.0, 1.0));
+    }
+
+    if (!d.xdata.empty()) {
+        PyObject* appsList = PyList_New(0);
+        PyObject* curTags = nullptr;
+        QString curAppName;
+
+        auto flushApp = [&]() {
+            if (curTags) {
+                PyObject* appTup = Py_BuildValue("(sO)", qUtf8Printable(curAppName), curTags);
+                PyList_Append(appsList, appTup);
+                Py_DECREF(appTup);
+                Py_DECREF(curTags);
+                curTags = nullptr;
+            }
+        };
+
+        for (const auto& var : d.xdata) {
+            if (!var) continue;
+            if (var->code() == 1001 && var->type() == DRW_Variant::STRING && var->content.s) {
+                flushApp();
+                curAppName = QString::fromStdString(*var->content.s);
+                curTags = PyList_New(0);
+                continue;
+            }
+            if (!curTags) continue;
+
+            PyObject* tagTup = nullptr;
+            if (var->type() == DRW_Variant::STRING && var->content.s) {
+                tagTup = Py_BuildValue("(is)", var->code(), var->content.s->c_str());
+            } else if (var->type() == DRW_Variant::INTEGER) {
+                tagTup = Py_BuildValue("(ii)", var->code(), var->content.i);
+            } else if (var->type() == DRW_Variant::INTEGER64) {
+                tagTup = Py_BuildValue("(iL)", var->code(), static_cast<long long>(var->content.i64));
+            } else if (var->type() == DRW_Variant::DOUBLE) {
+                tagTup = Py_BuildValue("(id)", var->code(), var->content.d);
+            } else if (var->type() == DRW_Variant::COORD && var->content.v) {
+                tagTup = Py_BuildValue("(iddd)", var->code(), var->content.v->x, var->content.v->y, var->content.v->z);
+            }
+            if (tagTup) {
+                PyList_Append(curTags, tagTup);
+                Py_DECREF(tagTup);
+            }
+        }
+        flushApp();
+
+        if (PyList_Size(appsList) > 0) {
+            PyObject* xRoot = Py_BuildValue("(iO)", -3, appsList);
+            PyList_Append(list, xRoot);
+            Py_DECREF(xRoot);
+        }
+        Py_DECREF(appsList);
     }
 
     return list;
@@ -882,6 +965,49 @@ bool getApiData(PyObject *pList, RS_ScriptingApiData &apiData)
 
         int gc = static_cast<int>(PyLong_AsLong(pGc));
         switch (gc) {
+            case -3: {
+                PyObject* appsSeq = PyTuple_GetItem(pTuple, 1);
+                if (appsSeq && PySequence_Check(appsSeq)) {
+                    Py_ssize_t appCount = PySequence_Size(appsSeq);
+                    for (Py_ssize_t ai = 0; ai < appCount; ++ai) {
+                        PyObject* appEntry = PySequence_GetItem(appsSeq, ai);
+                        if (appEntry && PySequence_Check(appEntry) && PySequence_Size(appEntry) >= 2) {
+                            PyObject* pAppName = PySequence_GetItem(appEntry, 0);
+                            PyObject* pTags = PySequence_GetItem(appEntry, 1);
+                            if (pAppName && PyUnicode_Check(pAppName) && pTags && PySequence_Check(pTags)) {
+                                apiData.xdata.push_back(std::make_shared<DRW_Variant>(1001, std::string(PyUnicode_AsUTF8(pAppName))));
+                                Py_ssize_t tCount = PySequence_Size(pTags);
+                                for (Py_ssize_t ti = 0; ti < tCount; ++ti) {
+                                    PyObject* tag = PySequence_GetItem(pTags, ti);
+                                    if (tag && PyTuple_Check(tag) && PyTuple_Size(tag) >= 2) {
+                                        int xCode = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(tag, 0)));
+                                        PyObject* xVal = PyTuple_GetItem(tag, 1);
+                                        if (PyUnicode_Check(xVal)) {
+                                            apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode, std::string(PyUnicode_AsUTF8(xVal)), xCode == 1003));
+                                        } else if (PyLong_Check(xVal)) {
+                                            apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode, static_cast<std::int32_t>(PyLong_AsLong(xVal))));
+                                        } else if (PyFloat_Check(xVal)) {
+                                            if (PyTuple_Size(tag) >= 4) {
+                                                double x = PyFloat_AsDouble(PyTuple_GetItem(tag, 1));
+                                                double y = PyFloat_AsDouble(PyTuple_GetItem(tag, 2));
+                                                double z = PyFloat_AsDouble(PyTuple_GetItem(tag, 3));
+                                                apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode, DRW_Coord(x, y, z)));
+                                            } else {
+                                                apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode, PyFloat_AsDouble(xVal)));
+                                            }
+                                        }
+                                    }
+                                    Py_XDECREF(tag);
+                                }
+                            }
+                            Py_XDECREF(pAppName);
+                            Py_XDECREF(pTags);
+                        }
+                        Py_XDECREF(appEntry);
+                    }
+                }
+                break;
+            }
             case -1: {
                 PyObject* pValue = PyTuple_GetItem(pTuple, 1);
                 if (!PyUnicode_Check(pValue)) {

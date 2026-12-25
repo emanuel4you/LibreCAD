@@ -1,3 +1,4 @@
+#include <set>
 /*******************************************************************************
 *
  This file is part of the LibreCAD project, a 2D CAD program
@@ -64,6 +65,9 @@
 #include "lc_ucslist.h"
 #include "lc_view.h"
 #include "lc_viewslist.h"
+#include <QFileInfo>
+#include "lc_plot_settings.h"
+#include "rs_patternlist.h"
 #include "lc_wipeout.h"
 #include "lc_parabola.h"
 #include "lc_hyperbola.h"
@@ -2497,6 +2501,12 @@ bool RS_ScriptingApi::entmake(const RS_ScriptingApiData &apiData)
         return false;
     }
 
+    if (!apiData.xdata.empty()) {
+        if (RS_Entity* created = getContainer()->lastEntity()) {
+            created->setDrwExtData(apiData.xdata);
+        }
+    }
+
     if (RS_GraphicView* v = getGraphicView()) {
         v->redraw();
     }
@@ -2588,6 +2598,9 @@ bool RS_ScriptingApi::entmod(RS_Entity *entity, const RS_ScriptingApiData &apiDa
             return false;
     }
 
+    if (!apiData.xdata.empty()) {
+        entity->setDrwExtData(apiData.xdata);
+    }
     entity->setPen(apiData.pen);
     entity->update();
     if (RS_GraphicView* v = getGraphicView()) {
@@ -3684,6 +3697,90 @@ bool RS_ScriptingApi::setvar(const char *var, double v1, double v2, const char *
         graphic->addVariable("$TEXTSTYLE", str_value, 7);
         return true;
     }
+    else if (sysvar.toUpper() == "LTSCALE")
+    {
+        if (v1 > 0.0) graphic->addVariable("$LTSCALE", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "CELTSCALE")
+    {
+        if (v1 > 0.0) graphic->addVariable("$CELTSCALE", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "TEXTSIZE")
+    {
+        if (v1 > 0.0) graphic->addVariable("$TEXTSIZE", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "LIMMIN")
+    {
+        graphic->addVariable("$LIMMIN", RS_Vector(v1, v2), 10);
+        return true;
+    }
+    else if (sysvar.toUpper() == "LIMMAX")
+    {
+        graphic->addVariable("$LIMMAX", RS_Vector(v1, v2), 10);
+        return true;
+    }
+    else if (sysvar.toUpper() == "INSBASE")
+    {
+        graphic->addVariable("$INSBASE", RS_Vector(v1, v2, 0.0), 10);
+        return true;
+    }
+    else if (sysvar.toUpper() == "FILLMODE")
+    {
+        graphic->addVariable("$FILLMODE", int_value ? 1 : 0, 70);
+        return true;
+    }
+    else if (sysvar.toUpper() == "SPLINESEGS")
+    {
+        graphic->addVariable("$SPLINESEGS", int_value, 70);
+        return true;
+    }
+    else if (sysvar.toUpper() == "PLINEWID")
+    {
+        graphic->addVariable("$PLINEWID", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "FILLETRAD")
+    {
+        graphic->addVariable("$FILLETRAD", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "CHAMFERA")
+    {
+        graphic->addVariable("$CHAMFERA", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "CHAMFERB")
+    {
+        graphic->addVariable("$CHAMFERB", v1, 40);
+        return true;
+    }
+    else if (sysvar.toUpper() == "PAPERSIZE")
+    {
+        LC_PlotSettings ps(graphic);
+        ps.setPaperSizeName(QString::fromUtf8(str_value));
+        return true;
+    }
+    else if (sysvar.toUpper() == "PAPERWIDTH")
+    {
+        LC_PlotSettings ps(graphic);
+        ps.setPaperWidthMm(v1);
+        return true;
+    }
+    else if (sysvar.toUpper() == "PAPERHEIGHT")
+    {
+        LC_PlotSettings ps(graphic);
+        ps.setPaperHeightMm(v1);
+        return true;
+    }
+    else if (sysvar.toUpper() == "PLOTROTATION")
+    {
+        LC_PlotSettings ps(graphic);
+        ps.setPlotRotation(int_value);
+        return true;
+    }
 
     else
     {}
@@ -3921,6 +4018,96 @@ RS_ScriptingApi::SysVarResult RS_ScriptingApi::getvar(const char *var, int &int_
         str_result = graphic->getVariableString("$TEXTSTYLE", "Standard").toStdString();
         return RS_ScriptingApi::String;
     }
+    else if (sysvar == "LTSCALE") {
+        v1_result = graphic->getVariableDouble("$LTSCALE", 1.0);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "CELTSCALE") {
+        v1_result = graphic->getVariableDouble("$CELTSCALE", 1.0);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "TEXTSIZE") {
+        v1_result = graphic->getVariableDouble("$TEXTSIZE", 2.5);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "LIMMIN") {
+        const RS_Vector lim = graphic->getVariableVector("$LIMMIN", RS_Vector(0.0, 0.0));
+        v1_result = lim.x;
+        v2_result = lim.y;
+        return RS_ScriptingApi::Vector2D;
+    }
+    else if (sysvar == "LIMMAX") {
+        const RS_Vector lim = graphic->getVariableVector("$LIMMAX", RS_Vector(420.0, 297.0));
+        v1_result = lim.x;
+        v2_result = lim.y;
+        return RS_ScriptingApi::Vector2D;
+    }
+    else if (sysvar == "INSBASE") {
+        const RS_Vector base = graphic->getVariableVector("$INSBASE", RS_Vector(0.0, 0.0, 0.0));
+        v1_result = base.x;
+        v2_result = base.y;
+        v3_result = base.z;
+        return RS_ScriptingApi::Vector3D;
+    }
+    else if (sysvar == "FILLMODE") {
+        int_result = graphic->getVariableInt("$FILLMODE", 1);
+        return RS_ScriptingApi::Int;
+    }
+    else if (sysvar == "SPLINESEGS") {
+        int_result = graphic->getVariableInt("$SPLINESEGS", 8);
+        return RS_ScriptingApi::Int;
+    }
+    else if (sysvar == "PLINEWID") {
+        v1_result = graphic->getVariableDouble("$PLINEWID", 0.0);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "FILLETRAD") {
+        v1_result = graphic->getVariableDouble("$FILLETRAD", 0.0);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "CHAMFERA") {
+        v1_result = graphic->getVariableDouble("$CHAMFERA", 0.0);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "CHAMFERB") {
+        v1_result = graphic->getVariableDouble("$CHAMFERB", 0.0);
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "PAPERSIZE") {
+        LC_PlotSettings ps(graphic);
+        str_result = ps.getPaperSizeName().toStdString();
+        return RS_ScriptingApi::String;
+    }
+    else if (sysvar == "PAPERWIDTH") {
+        LC_PlotSettings ps(graphic);
+        v1_result = ps.getPaperWidthMm();
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "PAPERHEIGHT") {
+        LC_PlotSettings ps(graphic);
+        v1_result = ps.getPaperHeightMm();
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "PLOTSCALE") {
+        LC_PlotSettings ps(graphic);
+        v1_result = ps.getStandardScaleFactor();
+        return RS_ScriptingApi::Double;
+    }
+    else if (sysvar == "PLOTROTATION") {
+        LC_PlotSettings ps(graphic);
+        int_result = ps.getPlotRotation();
+        return RS_ScriptingApi::Int;
+    }
+    else if (sysvar == "DWGNAME") {
+        QFileInfo fi(graphic->getFilename());
+        str_result = fi.fileName().isEmpty() ? "unnamed.dxf" : fi.fileName().toStdString();
+        return RS_ScriptingApi::String;
+    }
+    else if (sysvar == "DWGPREFIX") {
+        QFileInfo fi(graphic->getFilename());
+        str_result = fi.absolutePath().toStdString();
+        return RS_ScriptingApi::String;
+    }
 
     return RS_ScriptingApi::None;
 }
@@ -4075,7 +4262,7 @@ bool RS_ScriptingApi::clientDataTile(const char *key, const char *data)
 }
 
 
-bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out) const
+bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out, const std::vector<QString>& appFilter) const
 {
     RS_Graphic *graphic = getGraphic();
     if (!graphic || id == 0) {
@@ -4576,6 +4763,47 @@ bool RS_ScriptingApi::entget(unsigned int id, RS_ScriptingApiData &out) const
             return false;
     }
 
+    if (!appFilter.empty() && e->hasDrwExtData()) {
+        bool matchAll = false;
+        for (const auto& f : appFilter) {
+            if (f == QStringLiteral("*")) {
+                matchAll = true;
+                break;
+            }
+        }
+
+        QString currentApp;
+        bool includeCurrent = false;
+        for (const auto& var : e->getDrwExtData()) {
+            if (!var) continue;
+            if (var->code() == 1001 && var->type() == DRW_Variant::STRING && var->content.s) {
+                currentApp = QString::fromStdString(*var->content.s);
+                includeCurrent = matchAll;
+                if (!includeCurrent) {
+                    for (const auto& f : appFilter) {
+                        if (currentApp.compare(f, Qt::CaseInsensitive) == 0) {
+                            includeCurrent = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (includeCurrent) {
+                out.xdata.push_back(var);
+            }
+        }
+    }
+
+    return true;
+}
+
+bool RS_ScriptingApi::regapp(const QString &appName)
+{
+    if (appName.trimmed().isEmpty()) {
+        return false;
+    }
+    static std::set<QString> registeredApps{QStringLiteral("ACAD")};
+    registeredApps.insert(appName.toUpper());
     return true;
 }
 
@@ -4740,6 +4968,20 @@ bool RS_ScriptingApi::tblnext(const QString &tableName, bool rewind, RS_Scriptin
     }
     ++idx;
     return true;
+}
+
+
+std::vector<std::string> RS_ScriptingApi::getPatternNames() const
+{
+    std::vector<std::string> names;
+    if (!RS_PATTERNLIST) {
+        return names;
+    }
+    for (const auto& p : *RS_PATTERNLIST) {
+        names.push_back(p.first.toStdString());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 #endif // DEVELOPER

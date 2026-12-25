@@ -89,10 +89,11 @@ static const Regex intRegex("[+-]?[0-9]+|[+-]?0[xX][0-9A-Fa-f]");
 static const Regex floatRegex("[+-]?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 static const Regex floatPointRegex("[.]{1}\\d+$");
 
-static lclValuePtr entget(lclEname *en)
+static lclValuePtr entget(lclEname *en, const std::vector<QString>& appFilter = {});
+static lclValuePtr entget(lclEname *en, const std::vector<QString>& appFilter)
 {
     RS_ScriptingApiData d;
-    if (!en || !RS_SCRIPTINGAPI->entget(en->value(), d)) {
+    if (!en || !RS_SCRIPTINGAPI->entget(en->value(), d, appFilter)) {
         return lcl::nilValue();
     }
 
@@ -224,6 +225,66 @@ static lclValuePtr entget(lclEname *en)
 
     if (d.etype != "DIMENSION") {
         addPoint(210, RS_Vector(0.0, 0.0, 1.0));
+    }
+
+    if (!d.xdata.empty()) {
+        lclValueVec* xdataRoot = new lclValueVec();
+        xdataRoot->push_back(lcl::integer(-3));
+
+        lclValueVec* currentAppList = nullptr;
+        for (const auto& var : d.xdata) {
+            if (!var) continue;
+            if (var->code() == 1001 && var->type() == DRW_Variant::STRING && var->content.s) {
+                if (currentAppList) {
+                    xdataRoot->push_back(lcl::list(currentAppList));
+                }
+                currentAppList = new lclValueVec();
+                currentAppList->push_back(lcl::string(*var->content.s));
+                continue;
+            }
+            if (!currentAppList) continue;
+
+            if (var->type() == DRW_Variant::STRING && var->content.s) {
+                lclValueVec* pair = new lclValueVec(3);
+                (*pair)[0] = lcl::integer(var->code());
+                (*pair)[1] = lcl::symbol(".");
+                (*pair)[2] = lcl::string(*var->content.s);
+                currentAppList->push_back(lcl::list(pair));
+            } else if (var->type() == DRW_Variant::INTEGER) {
+                lclValueVec* pair = new lclValueVec(3);
+                (*pair)[0] = lcl::integer(var->code());
+                (*pair)[1] = lcl::symbol(".");
+                (*pair)[2] = lcl::integer(var->content.i);
+                currentAppList->push_back(lcl::list(pair));
+            } else if (var->type() == DRW_Variant::INTEGER64) {
+                lclValueVec* pair = new lclValueVec(3);
+                (*pair)[0] = lcl::integer(var->code());
+                (*pair)[1] = lcl::symbol(".");
+                (*pair)[2] = lcl::integer(static_cast<int>(var->content.i64));
+                currentAppList->push_back(lcl::list(pair));
+            } else if (var->type() == DRW_Variant::DOUBLE) {
+                lclValueVec* pair = new lclValueVec(3);
+                (*pair)[0] = lcl::integer(var->code());
+                (*pair)[1] = lcl::symbol(".");
+                (*pair)[2] = lcl::ldouble(var->content.d);
+                currentAppList->push_back(lcl::list(pair));
+            } else if (var->type() == DRW_Variant::COORD && var->content.v) {
+                lclValueVec* pt = new lclValueVec(4);
+                (*pt)[0] = lcl::integer(var->code());
+                (*pt)[1] = lcl::ldouble(var->content.v->x);
+                (*pt)[2] = lcl::ldouble(var->content.v->y);
+                (*pt)[3] = lcl::ldouble(var->content.v->z);
+                currentAppList->push_back(lcl::list(pt));
+            }
+        }
+        if (currentAppList) {
+            xdataRoot->push_back(lcl::list(currentAppList));
+        }
+        if (xdataRoot->size() > 1) {
+            entity->push_back(lcl::list(xdataRoot));
+        } else {
+            delete xdataRoot;
+        }
     }
 
     return entityList;
@@ -1406,10 +1467,40 @@ BUILTIN("entdel")
 
 BUILTIN("entget")
 {
-    CHECK_ARGS_IS(1);
+    int args = CHECK_ARGS_BETWEEN(1, 2);
     ARG(lclEname, en);
+    std::vector<QString> apps;
+    if (args == 2) {
+        if (const lclSequence* seq = DYNAMIC_CAST(lclSequence, *argsBegin)) {
+            for (int i = 0; i < seq->count(); ++i) {
+                if (const lclString* s = DYNAMIC_CAST(lclString, seq->item(i))) {
+                    apps.push_back(QString::fromStdString(s->value()));
+                }
+            }
+        } else if (const lclString* s = DYNAMIC_CAST(lclString, *argsBegin)) {
+            apps.push_back(QString::fromStdString(s->value()));
+        }
+    }
+    return entget(en, apps);
+}
 
-    return entget(en);
+BUILTIN("get-patterns")
+{
+    CHECK_ARGS_IS(0);
+    auto names = RS_SCRIPTINGAPI->getPatternNames();
+    lclValueVec* items = new lclValueVec(names.size());
+    for (size_t i = 0; i < names.size(); ++i) {
+        (*items)[i] = lcl::string(names[i]);
+    }
+    return lcl::list(items);
+}
+
+BUILTIN("regapp")
+{
+    CHECK_ARGS_IS(1);
+    ARG(lclString, appName);
+    return RS_SCRIPTINGAPI->regapp(QString::fromStdString(appName->value()))
+        ? lcl::string(appName->value()) : lcl::nilValue();
 }
 
 BUILTIN("entlast")
@@ -5791,6 +5882,45 @@ bool getApiData(lclValueVec* items, RS_ScriptingApiData &apiData)
         };
 
         switch (gc->value()) {
+            case -3: {
+                for (int appIdx = 1; appIdx < list->count(); ++appIdx) {
+                    const lclSequence* appSeq = DYNAMIC_CAST(lclSequence, list->item(appIdx));
+                    if (!appSeq || appSeq->count() < 1) continue;
+                    const lclString* appStr = DYNAMIC_CAST(lclString, appSeq->item(0));
+                    if (!appStr) continue;
+
+                    apiData.xdata.push_back(std::make_shared<DRW_Variant>(1001, appStr->value()));
+
+                    for (int tagIdx = 1; tagIdx < appSeq->count(); ++tagIdx) {
+                        const lclList* tagList = DYNAMIC_CAST(lclList, appSeq->item(tagIdx));
+                        if (!tagList || tagList->count() < 2) continue;
+                        const lclInteger* xCode = DYNAMIC_CAST(lclInteger, tagList->item(0));
+                        if (!xCode) continue;
+
+                        int xValIdx = tagList->isDotted() ? 2 : 1;
+                        if (tagList->count() <= xValIdx) continue;
+                        lclValuePtr xVal = tagList->item(xValIdx);
+
+                        if (const lclString* xs = DYNAMIC_CAST(lclString, xVal)) {
+                            apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode->value(), xs->value(), xCode->value() == 1003));
+                        } else if (const lclInteger* xi = DYNAMIC_CAST(lclInteger, xVal)) {
+                            apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode->value(), static_cast<std::int32_t>(xi->value())));
+                        } else if (const lclDouble* xd = DYNAMIC_CAST(lclDouble, xVal)) {
+                            apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode->value(), xd->value()));
+                        } else if (!tagList->isDotted() && tagList->count() >= 3) {
+                            auto getD = [](lclValuePtr v) -> double {
+                                if (v->type() == LCLTYPE::INT) return double(VALUE_CAST(lclInteger, v)->value());
+                                return VALUE_CAST(lclDouble, v)->value();
+                            };
+                            double x = getD(tagList->item(1));
+                            double y = getD(tagList->item(2));
+                            double z = tagList->count() > 3 ? getD(tagList->item(3)) : 0.0;
+                            apiData.xdata.push_back(std::make_shared<DRW_Variant>(xCode->value(), DRW_Coord(x, y, z)));
+                        }
+                    }
+                }
+                break;
+            }
             case -1: {
                 if (const lclEname* en = DYNAMIC_CAST(lclEname, val)) {
                     apiData.id.push_back(en->value());

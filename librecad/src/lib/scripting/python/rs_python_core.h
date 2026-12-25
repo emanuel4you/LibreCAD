@@ -47,7 +47,9 @@ public:
     PyObject *grtext(int flag, const char *msg) const;
     PyObject *entlast() const;
     PyObject *entdel(const char *ename) const;
-    PyObject *entget(const char *ename) const;
+    PyObject *entget(const char *ename, PyObject *apps = Py_None) const;
+    bool regapp(const char *appName) const;
+    PyObject *getPatternNames() const;
     PyObject *entmake(PyObject *args) const;
     PyObject *entmod(PyObject *args) const;
     PyObject *entnext(const char *ename) const;

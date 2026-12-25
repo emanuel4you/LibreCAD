@@ -1,3 +1,4 @@
+#include "drw_base.h"
 /*******************************************************************************
 *
  This file is part of the LibreCAD project, a 2D CAD program
@@ -142,6 +143,7 @@ public:
     std::vector<int> gc_280;
     std::vector<int> gc_420;
     std::vector<QString> gc_100;
+    std::vector<std::shared_ptr<DRW_Variant>> xdata;
 
     RS_Pen pen;
 };
@@ -230,7 +232,9 @@ public:
     bool dimyTile(const char *key, int &y);
     bool doneDialog(int res, int &x, int &y);
     bool entdel(unsigned int id);
-    bool entget(unsigned int id, RS_ScriptingApiData &outData) const;
+    bool entget(unsigned int id, RS_ScriptingApiData &outData, const std::vector<QString>& appFilter = {}) const;
+    bool regapp(const QString &appName);
+    std::vector<std::string> getPatternNames() const;
     bool tblsearch(const QString &tableName, const QString &symbolName, bool setNext, RS_ScriptingApiData &outData);
     bool tblnext(const QString &tableName, bool rewind, RS_ScriptingApiData &outData);
     bool entsel(CommandEdit *cmdline, const QString &prompt, unsigned long &id, RS_Vector &point);
