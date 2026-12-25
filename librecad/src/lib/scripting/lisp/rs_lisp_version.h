@@ -28,16 +28,18 @@
 #define LISP_STR_HELPER(x) #x
 #define LISP_STR(x) LISP_STR_HELPER(x)
 
-#ifndef _WIN64
-#define HOST "linux"
+#if defined(_WIN32) || defined(_WIN64)
+#define HOST "win32"
+#elif defined(__APPLE__)
+#define HOST "darwin"
 #else
-#define HOST "windows"
+#define HOST "linux"
 #endif
 
 #if defined(__clang__)
 #define USED_COMPILER "[Clang " __clang_version__ "]"
 #elif defined(__GNUC__)
-#define USED_COMPILER "[C++ " __VERSION__ "]"
+#define USED_COMPILER "[GCC " __VERSION__ "]"
 #elif defined(_MSC_VER)
     #if _MSC_VER < 1910
         #define USED_COMPILER "[MSVC++ 2015]"
