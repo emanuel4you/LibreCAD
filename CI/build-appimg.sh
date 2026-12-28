@@ -120,7 +120,7 @@ if [ "${DEVELOPER:-}" = "1" ] || [ "${DEVELOPER:-}" = "ON" ] || strings unix/lib
     PY_STDLIB=$(python3 -c "import sysconfig; print(sysconfig.get_path('stdlib'))")
     PY_VER=$(basename "$PY_STDLIB")
     mkdir -p "appdir/usr/lib/$PY_VER"
-    rsync -a --exclude="__pycache__" --exclude="test" --exclude="tests" --exclude="idlelib" --exclude="tkinter" "$PY_STDLIB/" "appdir/usr/lib/$PY_VER/"
+    rsync -a --exclude="__pycache__" --exclude="test" --exclude="tests" --exclude="idlelib" --exclude="tkinter" --exclude="config-*" "$PY_STDLIB/" "appdir/usr/lib/$PY_VER/"
     [ -f unix/librecad.py ] && cp unix/librecad.py "appdir/usr/lib/$PY_VER/"
 fi
 cp unix/resources/plugins/*/*.so appdir/usr/lib/librecad/
