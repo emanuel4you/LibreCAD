@@ -270,6 +270,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: ${{ github.ref == 'refs/heads/developer' && 'recursive' || 'false' }}
 
       - name: uninstall p7zip
         run: |
@@ -318,8 +319,7 @@ jobs:
         run: |
           DMG_NAME="LibreCAD-$(git describe --always)-universal.dmg"
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
-            python3 -m pip install --user swig
-            export PATH="$(python3 -m site --user-base)/bin:$PATH"
+            brew install swig
             export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"
           fi
           export QMAKE_OPTS="$QMAKE_OPTS BOOST_DIR=$RUNNER_TEMP/boost"
@@ -912,7 +912,7 @@ jobs:
           retention-days: 30
 
   UpdateAssets:
-    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/developer'
+    if: always() && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/developer') && (needs.BuildLinux.result == 'success' || needs.BuildWindows64.result == 'success')
     needs: [BuildLinux, BuildLinuxAarch64, BuildMacOS, BuildWindows64, BuildWindowsARM64, BuildSnap]
     runs-on: ubuntu-latest
     permissions:

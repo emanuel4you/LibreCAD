@@ -109,14 +109,17 @@ parts:
       #- qt6-qmltooling-plugins
       - libcups2-dev
       - libv4lconvert0
+      - swig
+      - libpython3-all-dev
     override-build: |
       # craftctl default
       #export QT_SELECT=qt6
       #pwd
-      cmake ../../..
+      cmake -DDEVELOPER=ON ../../../
       make -r -j$(nproc)
 
-    #stage-packages:
+    stage-packages:
+      - libpython3.12
       #- libfreetype6
       #- libqt5gui5 #libqt6gui6
       #- libqt5printsupport5 #libqt6printsupport6

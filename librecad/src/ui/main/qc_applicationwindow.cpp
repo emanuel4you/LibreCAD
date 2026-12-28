@@ -3280,4 +3280,8 @@ void QC_ApplicationWindow::slotLibrePython() {
     QTimer::singleShot(1000, p, SLOT(show()));
     QTimer::singleShot(2000, splash, SLOT(close()));
 }
+
+QG_ActionHandler* QC_ApplicationWindow::getActionHandler() const {
+    return m_actionHandler.get();
+}
 #endif // DEVELOPER

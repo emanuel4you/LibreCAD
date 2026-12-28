@@ -118,6 +118,9 @@ class QC_ApplicationWindow : public LC_MDIApplicationWindow {
     };
 
     ~QC_ApplicationWindow() override;
+#ifdef DEVELOPER
+    QG_ActionHandler* getActionHandler() const;
+#endif // DEVELOPER
 
     void initSettings();
     void storeSettings() const;
