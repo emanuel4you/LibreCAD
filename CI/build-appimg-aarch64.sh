@@ -94,6 +94,13 @@ strip unix/resources/plugins/*/*.so
 # copy executables and binary resources
 cp unix/librecad unix/LibreCADOffsetWorker appdir/usr/bin/
 [ -f unix/librecad.py ] && cp unix/librecad.py appdir/usr/bin/
+if [ "${DEVELOPER:-}" = "1" ] || [ "${DEVELOPER:-}" = "ON" ] || strings unix/librecad | grep -q "Lisp Command Line"; then
+    PY_STDLIB=$(python3 -c "import sysconfig; print(sysconfig.get_path('stdlib'))")
+    PY_VER=$(basename "$PY_STDLIB")
+    mkdir -p "appdir/usr/lib/$PY_VER"
+    rsync -a --exclude="__pycache__" --exclude="test" --exclude="tests" --exclude="idlelib" --exclude="tkinter" "$PY_STDLIB/" "appdir/usr/lib/$PY_VER/"
+    [ -f unix/librecad.py ] && cp unix/librecad.py "appdir/usr/lib/$PY_VER/"
+fi
 cp unix/resources/plugins/*/*.so appdir/usr/lib/librecad/
 cp -r unix/*.qm appdir/usr/share/librecad/qm/
 
@@ -109,8 +116,8 @@ if [ -d librecad/support/patterns ]; then
     cp -r librecad/support/patterns appdir/usr/share/librecad/
 fi
 if [ -d librecad/support/examples/developer ] && { [ "${DEVELOPER:-}" = "1" ] || [ "${DEVELOPER:-}" = "ON" ] || strings unix/librecad | grep -q "Lisp Command Line"; }; then
-    mkdir -p appdir/usr/share/librecad/examples
-    cp -r librecad/support/examples/developer appdir/usr/share/librecad/examples/
+    mkdir -p appdir/usr/share/librecad/examples/developer
+    rsync -a --exclude=".git*" librecad/support/examples/developer/ appdir/usr/share/librecad/examples/developer/
 fi
 
 cp CI/librecad.svg appdir/usr/share/icons/hicolor/scalable/apps/
