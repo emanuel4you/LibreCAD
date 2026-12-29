@@ -138,8 +138,9 @@ if [ -d librecad/support/patterns ]; then
     cp -r librecad/support/patterns appdir/usr/share/librecad/
 fi
 if [ -d librecad/support/examples/developer ] && { [ "${DEVELOPER:-}" = "1" ] || [ "${DEVELOPER:-}" = "ON" ] || strings unix/librecad | grep -q "Lisp Command Line"; }; then
-    mkdir -p appdir/usr/share/librecad/examples/developer
+    mkdir -p appdir/usr/share/librecad/examples/developer appdir/usr/share/librecad/library/developer-examples
     rsync -a --exclude=".git*" librecad/support/examples/developer/ appdir/usr/share/librecad/examples/developer/
+    rsync -a --exclude=".git*" librecad/support/examples/developer/ appdir/usr/share/librecad/library/developer-examples/
 fi
 
 cp CI/librecad.svg appdir/usr/share/icons/hicolor/scalable/apps/
