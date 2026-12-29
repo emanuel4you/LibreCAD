@@ -57,6 +57,20 @@ done
 cp -R "appdir$qt_plugins/platforms" appdir/usr/bin/
 cp -L /usr/lib/"$arch"-linux-gnu/libxcb-cursor.so.* appdir/usr/lib/
 
+if [ "${DEVELOPER:-}" = "1" ] || [ "${DEVELOPER:-}" = "ON" ] || strings unix/librecad | grep -q "Lisp Command Line"; then
+    [ -f unix/librecad.py ] && cp unix/librecad.py appdir/usr/bin/
+    PY_STDLIB=$(python3 -c "import sysconfig; print(sysconfig.get_path('stdlib'))")
+    PY_VER=$(basename "$PY_STDLIB")
+    mkdir -p "appdir/usr/lib/$PY_VER"
+    rsync -a --exclude="__pycache__" --exclude="test" --exclude="tests" --exclude="idlelib" --exclude="tkinter" --exclude="config-*" "$PY_STDLIB/" "appdir/usr/lib/$PY_VER/"
+    [ -f unix/librecad.py ] && cp unix/librecad.py "appdir/usr/lib/$PY_VER/"
+    if [ -d librecad/support/examples/developer ]; then
+        mkdir -p appdir/usr/share/librecad/examples/developer appdir/usr/share/librecad/library/developer-examples
+        rsync -a --exclude=".git*" librecad/support/examples/developer/ appdir/usr/share/librecad/examples/developer/
+        rsync -a --exclude=".git*" librecad/support/examples/developer/ appdir/usr/share/librecad/library/developer-examples/
+    fi
+fi
+
 cp CI/librecad.svg appdir/usr/share/icons/hicolor/scalable/apps/
 convert -resize 256x256 CI/librecad.svg appdir/usr/share/icons/hicolor/256x256/apps/librecad.png
 
