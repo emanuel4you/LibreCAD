@@ -71,8 +71,37 @@ struct LC_OffsetSourceGeometry {
         }, value);
     }
 
+    /** Explicitly closed production sources. Do not let the spline constructor
+     * repair an open control net merely tagged WrappedClosed. */
+    bool supportsArea() const noexcept {
+        if (const auto* path = std::get_if<LC_OffsetPolylineData>(&value)) return path->closed;
+        if (const auto* ellipse = std::get_if<RS_EllipseData>(&value))
+            return !ellipse->isArc && ellipse->angle1 == 0 && ellipse->angle2 == 0;
+        if (const auto* spline = std::get_if<RS_SplineData>(&value)) {
+            const auto degree = spline->degree;
+            const auto count = spline->controlPoints.size();
+            if (!spline->isClosed() || !degree || degree > RS_Spline::MaxSupportedDegree ||
+                count <= 2 * degree || (!spline->weights.empty() && spline->weights.size() != count)) return false;
+            for (std::size_t i = 0; i < degree; ++i) {
+                const auto j = count - degree + i;
+                if (spline->controlPoints[i] != spline->controlPoints[j] ||
+                    (!spline->weights.empty() && spline->weights[i] != spline->weights[j])) return false;
+            }
+            return true;
+        }
+        if (const auto* points = std::get_if<LC_SplinePointsData>(&value)) return points->closed;
+        return std::holds_alternative<RS_CircleData>(value);
+    }
+
+    bool supportsTrimmedOffset() const noexcept {
+        const auto k = kind();
+        return k == Kind::Spline || k == Kind::SplinePoints || k == Kind::Parabola || k == Kind::BoundedHyperbola;
+    }
+
     static std::optional<LC_OffsetSourceGeometry> capture(const RS_Entity& entity);
     static std::optional<LC_OffsetSourceGeometry> captureForGeneration(const RS_Entity& entity);
+    /** Generation source with reversed children oriented from the stored start. */
+    static std::optional<LC_OffsetSourceGeometry> captureOrdered(const RS_Polyline& source);
     std::unique_ptr<RS_Entity> makeEntity(RS_EntityContainer* parent = nullptr) const;
     std::unique_ptr<RS_Entity> makeGenerationEntity(RS_EntityContainer* parent = nullptr) const;
     bool isWellFormed() const noexcept;
@@ -93,14 +122,16 @@ struct LC_OffsetSourceDefinition {
     double signedDistance = 0.0;
     double relativeTolerance = 0.0;
     bool cacheReversed = false;
+    // Modify Offset removes loops. Preserve this choice when editing or reopening the cache.
+    bool trimmed = false;
 
     bool isWellFormed() const noexcept {
-        return source.isWellFormed() && std::isfinite(signedDistance) &&
+        return (!trimmed || source.supportsTrimmedOffset()) && source.isWellFormed() && std::isfinite(signedDistance) &&
                std::isfinite(relativeTolerance) && relativeTolerance >= 0.0;
     }
 
     bool isWellFormedForGeneration() const noexcept {
-        return source.isWellFormedForGeneration() && std::isfinite(signedDistance) &&
+        return (!trimmed || source.supportsTrimmedOffset()) && source.isWellFormedForGeneration() && std::isfinite(signedDistance) &&
                std::isfinite(relativeTolerance) && relativeTolerance >= 0.0;
     }
 };
@@ -526,7 +557,7 @@ inline bool LC_OffsetSourceGeometry::isWellFormedImpl(
                 if (!insertUniqueVertex(uniqueVertices, lastEnd) ||
                     !sameEndpoint(lastEnd, data.endpoint, lastScale)) return false;
             }
-            return hasNoNonAdjacentSegmentIntersections(data) || (allowSelfIntersectingPolyline && data.closed);
+            return (allowSelfIntersectingPolyline && data.closed) || hasNoNonAdjacentSegmentIntersections(data);
         }
     }, value);
 }

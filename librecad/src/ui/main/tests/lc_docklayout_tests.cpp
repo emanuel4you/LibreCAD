@@ -13,9 +13,14 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QThread>
+#include <limits>
 #include <memory>
 
 #include "lc_actiontestsupport.h"
+#include "lc_caddockwidget.h"
+#include "lc_properties_sheet.h"
+#include "lc_property_container.h"
+#include "lc_property_view_registrator.h"
 #include "lc_graphicviewport.h"
 #include "lc_offsetcurve.h"
 #include "lc_offsetimportsession.h"
@@ -25,6 +30,7 @@
 #include "lc_testsettingsisolation.h"
 #include "lc_workspacesmanager.h"
 #include "lc_menufactory.h"
+#include "lc_optionswidgetsholder.h"
 #include "qc_applicationwindow.h"
 #include "qc_mdiwindow.h"
 #include "qg_activelayername.h"
@@ -541,6 +547,72 @@ struct SignalReceivers : QObject {
         return (sender->*&SignalReceivers::receivers)(signature.constData());
     }
 };
+
+TEST_CASE("CAD docks use five columns for invalid settings on creation and updates", "[gui][dock-layout][3445]") {
+    REQUIRE(lc::test::application());
+    QAction action;
+    LC_CADDockWidget dock(nullptr);
+    const QList<QAction*> actions(6, &action);
+    dock.addActions(actions, -2, 24, true);
+    auto columns = [&] {
+        auto* layout = qobject_cast<QGridLayout*>(dock.widget()->layout());
+        return layout ? layout->columnCount() : 0;
+    };
+    CHECK(columns() == 5);
+    dock.doUpdateWidgetSettings(3, 24, true);
+    CHECK(columns() == 3);
+    dock.doUpdateWidgetSettings(-1, 24, true);
+    CHECK(columns() == 5);
+    LC_CADDockWidget empty(nullptr);
+    empty.addActions({}, 0, 24, true);
+    CHECK(empty.widget()->layout()->count() == 1);
+
+    LC_CADDockWidget allTools(nullptr, true);
+    const int oversized = std::numeric_limits<int>::max();
+    allTools.addActions(actions, oversized, oversized, true);
+    auto* area = qobject_cast<QScrollArea*>(allTools.widget());
+    REQUIRE(area);
+    auto* button = area->widget()->findChild<QToolButton*>();
+    REQUIRE(button);
+    CHECK(button->iconSize() == QSize(24, 24));
+    allTools.doUpdateWidgetSettings(60, 150, true);
+    CHECK(area->widget()->minimumWidth() == 60 * (150 + 8) + 4);
+    allTools.doUpdateWidgetSettings(oversized, oversized, true);
+    CHECK(area->widget()->minimumWidth() == 5 * (24 + 8) + 4);
+}
+
+TEST_CASE("Property row spacing keeps scrolling and hit testing in sync", "[gui][dock-layout][3445]") {
+    REQUIRE(lc::test::application());
+    LC_PropertyViewRegistrator(*LC_PropertyViewFactory::staticInstance()).registerViews();
+    LC_PropertyContainer root;
+    for (int i = 0; i < 16; ++i) {
+        auto* row = new LC_PropertyContainer;
+        row->setName(QString::number(i));
+        REQUIRE(root.addChildProperty(row));
+    }
+    LC_PropertiesSheet sheet(nullptr, &root);
+    sheet.resize(320, 100);
+    sheet.show();
+    QApplication::processEvents();
+    const int fontHeight = sheet.fontMetrics().height();
+    sheet.setItemHeightSpacing(9);
+    REQUIRE(sheet.getItemHeight() == fontHeight + 9);
+    CHECK(sheet.verticalScrollBar()->singleStep() == sheet.getItemHeight());
+    CHECK(sheet.getPropertyAt({5, sheet.getItemHeight() + 1}) == root.childProperties().at(1));
+
+    sheet.setItemHeightSpacing(std::numeric_limits<quint32>::max());
+    CHECK(sheet.getItemHeight() == fontHeight);
+    sheet.setItemHeightSpacing(std::numeric_limits<int>::max() - fontHeight);
+    REQUIRE(sheet.getItemHeight() == fontHeight);
+    CHECK(sheet.verticalScrollBar()->singleStep() == fontHeight);
+    REQUIRE(sheet.setActiveProperty(0, true));
+    QKeyEvent pageDown(QEvent::KeyPress, Qt::Key_PageDown, Qt::NoModifier);
+    QApplication::sendEvent(&sheet, &pageDown);
+    CHECK(sheet.activeProperty() != root.childProperties().first());
+    REQUIRE(sheet.setActiveProperty(15, true));
+    CHECK(sheet.verticalScrollBar()->value() > 0);
+    CHECK(sheet.getPropertyAt({5, sheet.viewport()->height() - 1}) == root.childProperties().last());
+}
 
 TEST_CASE("A replaced main window leaves no listeners on the settings", "[gui][settings-listeners]") {
     testWindow();
@@ -1538,6 +1610,99 @@ TEST_CASE("Hiding Tool Options returns its keyboard input to the command line", 
     }
 }
 
+TEST_CASE("Moving the Command Line to the bottom leaves room for the drawing", "[.gui][dock-window][3458]") {
+    requireScreen({1280, 720});
+    FirstStart start;
+    auto& window = start.window;
+    start.show({1274, 686});
+    auto* command = start.dock("command_dockwidget");
+    REQUIRE(start.shown(command));
+    window.addDockWidget(Qt::BottomDockWidgetArea, command);
+    window.resizeDocks({command}, {275}, Qt::Vertical);
+    window.layout()->activate();
+    REQUIRE(window.getMdiArea()->height() < 320);
+    // Simulate Qt reserving the drop gap while the dock owns the mouse.
+    const int previewHeight = window.getMdiArea()->height();
+    command->grabMouse();
+    settle(); // Let the queued fit run before the drop.
+    CHECK(window.getMdiArea()->height() == previewHeight);
+    command->releaseMouse();
+    settle();
+
+    CHECK(start.shown(command));
+    CHECK(window.dockWidgetArea(command) == Qt::BottomDockWidgetArea);
+    CHECK(window.getMdiArea()->height() >= 320);
+    CHECK(LC_DockLayoutTestAccess::collapsedGroups(window).isEmpty());
+}
+
+TEST_CASE("Dock fitting shrinks a tab group only along the crowded axis", "[.gui][dock-window][3458]") {
+    const auto area = GENERATE(Qt::TopDockWidgetArea, Qt::BottomDockWidgetArea,
+                               Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea);
+    DockFixture fixture;
+    fixture.isolate();
+    auto& window = fixture.window;
+    window.resize(790, 550);
+    auto* first = fixture.addDock("first");
+    auto* active = fixture.addDock("active");
+    window.addDockWidget(area, first);
+    window.tabifyDockWidget(first, active);
+    settle();
+    active->raise();
+    settle();
+    REQUIRE(window.rect().intersects(active->geometry()));
+
+    CAPTURE(int(area));
+    const bool side = area == Qt::LeftDockWidgetArea || area == Qt::RightDockWidgetArea;
+    window.resizeDocks({active}, {side ? 400 : 300}, side ? Qt::Horizontal : Qt::Vertical);
+    window.layout()->activate();
+    auto* canvas = window.getMdiArea();
+    const int missing = side ? 480 - canvas->width() : 320 - canvas->height();
+    REQUIRE(missing > 0);
+    const int initial = side ? active->width() : active->height();
+    settle();
+
+    CHECK(window.tabifiedDockWidgets(active).contains(first));
+    CHECK(active->isVisible());
+    CHECK(window.rect().intersects(active->geometry()));
+    CHECK(canvas->width() >= 480);
+    CHECK(canvas->height() >= 320);
+    CHECK(qAbs((side ? active->width() : active->height()) - (initial - missing)) <= 2);
+}
+
+TEST_CASE("A dropped dock takes priority until the window is resized", "[.gui][dock-window][3458]") {
+    requireScreen({1280, 960});
+    FirstStart start;
+    auto& window = start.window;
+    start.show({1274, 686});
+    auto* command = start.dock("command_dockwidget");
+    window.statusBar()->show();
+    settle();
+    window.statusBar()->clearMessage();
+    // Even at its minimum height the dock will leave less than 320 pixels for the drawing.
+    command->setMinimumHeight(window.getMdiArea()->height() - 280);
+    window.addDockWidget(Qt::BottomDockWidgetArea, command);
+    settle();
+    REQUIRE(start.shown(command));
+    CHECK(window.statusBar()->currentMessage().isEmpty());
+
+    window.resize(1274, 650);
+    settle();
+    CHECK(command->isHidden());
+    CHECK(window.requestedDockVisibility().value(command->objectName()));
+    CHECK_FALSE(window.statusBar()->currentMessage().isEmpty());
+    window.statusBar()->clearMessage();
+    LC_DockLayoutTestAccess::fit(window);
+    CHECK(window.statusBar()->currentMessage().isEmpty());
+
+    window.resize(1274, 900);
+    settle();
+    CHECK(start.shown(command));
+    command->close();
+    window.resize(1274, 950);
+    settle();
+    CHECK(command->isHidden());
+}
+
 TEST_CASE("Command remains visible after moving into a disabled dock area", "[.gui][dock-window]") {
     DockFixture fixture;
     auto& window = fixture.window;
@@ -2384,4 +2549,43 @@ TEST_CASE("Dimension popup restores temporary highlighting", "[gui][clipboard][p
     dimension->setExtensionPoint2(RS_Vector(11, 0));
     dimension->update();
     CHECK(dimension->getMeasuredValueText() == "11");
+}
+
+TEST_CASE("Tool Options toolbar keeps its height when options are added and removed", "[gui][toolbar]") {
+    REQUIRE(lc::test::application() != nullptr);
+    std::unique_ptr<QStyle> style(QStyleFactory::create("Fusion"));
+    REQUIRE(style != nullptr);
+    QMainWindow window;
+    window.resize(800, 500);
+    window.setCentralWidget(new QWidget(&window));
+    auto* toolbar = new QToolBar(&window);
+    toolbar->setStyle(style.get());
+    toolbar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    window.addToolBar(Qt::BottomToolBarArea, toolbar);
+    auto* holder = new LC_OptionsWidgetsHolder(toolbar);
+    holder->getSnapOptionsHolder()->hide();
+    holder->clearActionIcon();
+    toolbar->addWidget(holder);
+    window.show();
+    settle();
+
+    for (const int iconSize : {16, 24, 32}) {
+        toolbar->setIconSize(QSize(iconSize, iconSize));
+        settle();
+        const int idleHeight = toolbar->height();
+
+        auto button = std::make_unique<QToolButton>();
+        button->setStyle(style.get());
+        button->setIcon(toolbar->style()->standardIcon(QStyle::SP_FileIcon));
+        button->setIconSize(toolbar->iconSize());
+        holder->addOptionsWidget(button.get());
+        button->show();
+        settle();
+        CHECK(toolbar->height() == idleHeight);
+
+        holder->removeOptionsWidget(button.get());
+        button.reset();
+        settle();
+        CHECK(toolbar->height() == idleHeight);
+    }
 }

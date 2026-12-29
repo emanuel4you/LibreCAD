@@ -6049,15 +6049,12 @@ bool DRW_Ellipse::parseCode(int code, const std::unique_ptr<dxfReader>& reader){
 }
 
 void DRW_Ellipse::applyExtrusion(){
-    if (haveExtrusion) {
-        calculateAxis(extPoint);
-        extrudePoint(extPoint, &basePoint);
-        extrudePoint(extPoint, &secPoint);
-        double intialparam = staparam;
-        if (extPoint.z < 0.){
-            staparam = M_PIx2 - endparam;
-            endparam = M_PIx2 - intialparam;
-        }
+    // The center and the major axis are in WCS, unlike the center of a circle
+    // or an arc. Seen from +Z, only the parameter runs the other way.
+    if (haveExtrusion && extPoint.z < 0.) {
+        const double initialparam = staparam;
+        staparam = M_PIx2 - endparam;
+        endparam = M_PIx2 - initialparam;
     }
 }
 
@@ -13797,6 +13794,7 @@ bool DRW_Hatch::parseCode(int code, const std::unique_ptr<dxfReader>& reader){
             break;
         }
         if (arc) arc->isccw = reader->getInt32();
+        else if (ellipse) ellipse->isccw = reader->getInt32();
         // polyline path: 73 is the is-closed flag -> set bit 0 only, leaving the
         // rest of pline->flags untouched (order-independent vs code 72).
         else if (pline) pline->flags = (pline->flags & ~1) | (reader->getInt32() ? 1 : 0);
@@ -15166,7 +15164,16 @@ bool DRW_Hatch::encodeDwgBoundaryData(DRW::Version version, dwgBufferW *buf,
         if (!(lp->type & 2)) {
             buf->putBitLong(static_cast<std::int32_t>(lp->objlist.size()));
             for (const auto& seg : lp->objlist) {
-                if (const auto* ln = dynamic_cast<const DRW_Line*>(seg.get())) {
+                // DRW_Ellipse derives from DRW_Line. Test the derived type first.
+                if (const auto* el = dynamic_cast<const DRW_Ellipse*>(seg.get())) {
+                    buf->putRawChar8(3);  // ellipse arc
+                    buf->put2RawDouble(el->basePoint);
+                    buf->put2RawDouble(el->secPoint);
+                    buf->putBitDouble(el->ratio);
+                    buf->putBitDouble(el->staparam);
+                    buf->putBitDouble(el->endparam);
+                    buf->putBit(static_cast<std::uint8_t>(el->isccw));
+                } else if (const auto* ln = dynamic_cast<const DRW_Line*>(seg.get())) {
                     buf->putRawChar8(1);  // line
                     buf->put2RawDouble(ln->basePoint);
                     buf->put2RawDouble(ln->secPoint);
@@ -15177,14 +15184,6 @@ bool DRW_Hatch::encodeDwgBoundaryData(DRW::Version version, dwgBufferW *buf,
                     buf->putBitDouble(arc->staangle);
                     buf->putBitDouble(arc->endangle);
                     buf->putBit(static_cast<std::uint8_t>(arc->isccw));
-                } else if (const auto* el = dynamic_cast<const DRW_Ellipse*>(seg.get())) {
-                    buf->putRawChar8(3);  // ellipse arc
-                    buf->put2RawDouble(el->basePoint);
-                    buf->put2RawDouble(el->secPoint);
-                    buf->putBitDouble(el->ratio);
-                    buf->putBitDouble(el->staparam);
-                    buf->putBitDouble(el->endparam);
-                    buf->putBit(static_cast<std::uint8_t>(el->isccw));
                 } else if (const auto* sp = dynamic_cast<const DRW_Spline*>(seg.get())) {
                     buf->putRawChar8(4);  // spline
                     buf->putBitLong(sp->degree);

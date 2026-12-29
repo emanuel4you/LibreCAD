@@ -38,6 +38,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <QPointer>
 
 struct RS_OffsetData;
+enum class LC_OffsetMode;
+enum class LC_OffsetJoin;
+enum class LC_CurveFillRule;
 struct LC_OffsetBatchOutcome;
 struct LC_OffsetSourceOutcome;
 struct LC_OffsetPlainOutcome;
@@ -67,7 +70,13 @@ public:
     bool isFixedDistance() const {return m_distanceIsFixed;}
     void setDistanceFixed(bool value);
     bool isEditableOffsetCurve() const;
-    void setEditableOffsetCurve(bool enabled) const;
+    void setEditableOffsetCurve(bool enabled);
+    LC_OffsetMode offsetMode() const;
+    void setOffsetMode(LC_OffsetMode mode);
+    LC_CurveFillRule fillRule() const { return m_areaFillRule; }
+    void setFillRule(LC_CurveFillRule rule);
+    LC_OffsetJoin offsetJoin() const { return m_polylineJoin; }
+    void setOffsetJoin(LC_OffsetJoin join);
 protected:
     /**
      * Action States.
@@ -120,11 +129,16 @@ protected:
     bool isInVisualSnapStatus(int status) override;
 private:
     friend class LC_OffsetCreationActionTestAccess;
+    // Keep inactive preferences out of the effective request and its stale-work checks.
+    bool m_editablePreference = false;
+    LC_CurveFillRule m_areaFillRule{};
+    LC_OffsetJoin m_polylineJoin{};
     struct Work;
     void initWorker();
     bool isCommitting() const;
     bool currentContext() const;
     bool selectionNeedsWorker() const;
+    void updateSecondPoint(const RS_Vector& point);
     bool refreshPreviewSources();
     void clearPreviewSources();
     void previewOffset();
