@@ -512,6 +512,9 @@ jobs:
               if exist "%%i\DLLs" xcopy /E /Y /I "%%i\DLLs" windows\DLLs
             )
             if exist generated\librecad.py copy /Y generated\librecad.py windows\
+            if exist librecad\support\examples\developer xcopy /E /Y /I /EXCLUDE:.github\workflows\win-exclude.txt librecad\support\examples\developer windows\resources\examples\developer
+            if exist librecad\support\examples\developer xcopy /E /Y /I /EXCLUDE:.github\workflows\win-exclude.txt librecad\support\examples\developer windows\resources\library\developer-examples
+            if exist docs\SCRIPTING_API.md copy /Y docs\SCRIPTING_API.md windows\
           )
           if not exist windows\Qt6Pdf.dll (echo Qt6Pdf.dll was not deployed & exit /b 1)
           if not exist windows\imageformats\qpdf.dll (echo imageformats\qpdf.dll was not deployed & exit /b 1)
@@ -721,6 +724,9 @@ jobs:
               if exist "%%i\DLLs" xcopy /E /Y /I "%%i\DLLs" windows\DLLs
             )
             if exist generated\librecad.py copy /Y generated\librecad.py windows\
+            if exist librecad\support\examples\developer xcopy /E /Y /I /EXCLUDE:.github\workflows\win-exclude.txt librecad\support\examples\developer windows\resources\examples\developer
+            if exist librecad\support\examples\developer xcopy /E /Y /I /EXCLUDE:.github\workflows\win-exclude.txt librecad\support\examples\developer windows\resources\library\developer-examples
+            if exist docs\SCRIPTING_API.md copy /Y docs\SCRIPTING_API.md windows\
           )
           set LC_ARCH=ARM64
           call "${{ github.workspace }}\scripts\build-nsis.bat"
