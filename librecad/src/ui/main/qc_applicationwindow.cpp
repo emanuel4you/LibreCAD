@@ -29,6 +29,7 @@
 
 #ifdef DEVELOPER
 #include "rs_python.h"
+#include "rs_script.h"
 #include "rs_lisp.h"
 #endif
 #include "qc_applicationwindow.h"
@@ -3242,6 +3243,29 @@ void QC_ApplicationWindow::slotLoadLisp() {
 
     if (!path.isEmpty()) {
         RS_LISP->runFile(path);
+    }
+}
+
+/**
+ * Menu Developer -> load AutoCAD script (.scr).
+ */
+void QC_ApplicationWindow::slotLoadScript() {
+    RS_DEBUG->print(__func__);
+
+    QString selfilter = tr("AutoCAD Script (*.scr)");
+    QString path = QFileDialog::getOpenFileName(
+        this,
+        tr("Run Script"),
+        QApplication::applicationDirPath(),
+        tr("AutoCAD Script (*.scr);;All Files (*.*)"),
+        &selfilter
+    );
+
+    if (!path.isEmpty()) {
+        RS_Script script;
+        if (script.load(path)) {
+            script.run();
+        }
     }
 }
 

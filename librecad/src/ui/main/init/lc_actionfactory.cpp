@@ -725,6 +725,7 @@ void LC_ActionFactory::createFileActionsUncheckable(QMap<QString, QAction *> &ma
 void LC_ActionFactory::createDeveloperActionsUncheckable(QMap<QString, QAction *> &map, QActionGroup *group) {
     createMainWindowActions(map, group, {
         {"LoadLisp",        &QC_ApplicationWindow::slotLoadLisp,          tr("Load &Lisp"),          ":/icons/open_script.lci",  "load-lisp"},
+        {"LoadScript",      &QC_ApplicationWindow::slotLoadScript,        tr("Load &Script (.scr)"), ":/icons/open_script.lci",  "load-script"},
         {"LibreLisp",       &QC_ApplicationWindow::slotLibreLisp,         tr("LibreL&isp IDE"),      ":/images/librecad.png",      "libre-lisp"},
         {"LoadPython",      &QC_ApplicationWindow::slotLoadPython,        tr("Load &Python"),        ":/icons/open_script.lci",  "load-python"},
         {"LibrePython",     &QC_ApplicationWindow::slotLibrePython,       tr("LibreP&ython IDE"),    ":/images/librecad.png",      "libre-python"}

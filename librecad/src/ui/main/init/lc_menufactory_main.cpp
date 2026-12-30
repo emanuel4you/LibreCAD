@@ -423,6 +423,8 @@ void LC_MenuFactoryMain::createDeveloperMenu(QMenuBar* menuBar, QList<QMenu*>& t
         "",
         "LoadPython",
         "LibrePython",
+        "",
+        "LoadScript",
     });
     topMenuMenus << m_menusHolder->m_menuDeveloper;
 }

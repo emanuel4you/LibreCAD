@@ -244,6 +244,7 @@ public slots:
     void showAboutWindow() const;
 #ifdef DEVELOPER
     void slotLoadLisp();
+    void slotLoadScript();
     void slotLoadPython();
     void slotLibreLisp();
     void slotLibrePython();
