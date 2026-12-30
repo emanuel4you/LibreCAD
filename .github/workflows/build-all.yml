@@ -350,7 +350,10 @@ jobs:
         run: |
           DMG_NAME="LibreCAD-$(git describe --always)-universal.dmg"
           if [ "${{ github.ref }}" = "refs/heads/developer" ]; then
-            brew install swig
+            brew install swig pkg-config
+            curl -fsSL https://python.org -o "$RUNNER_TEMP/python-macos.pkg"
+            sudo installer -pkg "$RUNNER_TEMP/python-macos.pkg" -target /
+            export PKG_CONFIG_PATH="/Library/Frameworks/Python.framework/Versions/3.12/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
             export QMAKE_OPTS="$QMAKE_OPTS DEFINES+=DEVELOPER"
           fi
           export QMAKE_OPTS="$QMAKE_OPTS BOOST_DIR=$RUNNER_TEMP/boost"

@@ -2296,9 +2296,9 @@ contains(DEFINES, DEVELOPER) {
     include(./python.pri)
 
     msvc {
-        PRE_TARGETDEPS += $$GEN_LIB_DIR/slide.lib
+        PRE_TARGETDEPS += ../../generated/lib/slide.lib
     } else {
-        PRE_TARGETDEPS += $$GEN_LIB_DIR/libslide.a
+        PRE_TARGETDEPS += ../../generated/lib/libslide.a
     }
 
     LIBS += -L../../generated/lib -lslide
