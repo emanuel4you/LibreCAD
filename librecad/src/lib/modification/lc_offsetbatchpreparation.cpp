@@ -18,9 +18,11 @@
 #include <new>
 #include <stdexcept>
 #include "lc_curveoffset.h"
+#include "lc_ellipseoffsetgeometry.h"
 #include "lc_hyperbola.h"
 #include "lc_offsetcurve.h"
 #include "rs_spline.h"
+#include "rs_arc.h"
 #include "rs_ellipse.h"
 #include "rs_graphic.h"
 #include "rs_layer.h"
@@ -135,8 +137,8 @@ double drawnCurveTolerance(const RS_Entity& source, const RS_Vector& p) {
  * so that its segments stay joined; a lone segment is offset on its own.
  */
 struct LC_SegmentRun {
-    std::vector<RS_Entity*> members;
-    /** The chain offset for a run of two or more segments; null for one. */
+    bool invalidSource = false;
+    /** The chain for a valid run of two or more segments. */
     std::unique_ptr<RS_Entity> chain;
 };
 
@@ -221,6 +223,33 @@ std::unique_ptr<RS_Entity> chainThrough(const RS_Polyline& polyline, const std::
     return chain;
 }
 
+// Check before copying a segment, queuing a raw ellipse or falling back to
+// a primitive offset. Those paths can lose the source's projection markers.
+bool invalidPrimitive(const RS_Entity* source, bool polylineMember) {
+    using LC_OffsetSourceDetail::finite;
+    if (!polylineMember && !chainable(source)) {
+        if (source->rtti() != RS2::EntityCircle && source->rtti() != RS2::EntityEllipse) return false;
+        const auto geometry = LC_OffsetSourceGeometry::capture(*source);
+        return !geometry || !LC_OffsetWorkerRequest::Values::isSourceGeometryEncodable(*geometry);
+    }
+    if (LC_OffsetSourceDetail::hasUnsupportedProjectionProvenance(*source)) return true;
+    if (const auto* arc = dynamic_cast<const RS_Arc*>(source)) {
+        const auto& d = arc->getData();
+        // Full-turn DXF arcs can use the standalone primitive fallback. The
+        // typed worker and polyline segments require distinct endpoints.
+        const bool fullTurn = !polylineMember && d.angularLength == 360. &&
+            std::abs(std::abs(d.angle2 - d.angle1) - 2 * M_PI) <= RS_TOLERANCE_ANGLE &&
+            std::isfinite(d.radius) && d.radius > RS_TOLERANCE;
+        return (!d.isValid() && !fullTurn) || !finite(d.center) || !std::isfinite(d.startAngleDegrees) ||
+               !std::isfinite(d.otherAngleDegrees) || !std::isfinite(d.angularLength);
+    }
+    if (const auto* ellipse = dynamic_cast<const RS_Ellipse*>(source))
+        return !finite(ellipse->getCenter()) || !finite(ellipse->getMajorP());
+    // Keep the dedicated zero-length diagnostic for coincident endpoints.
+    return source->rtti() == RS2::EntityLine &&
+           (!finite(source->getStartpoint()) || !finite(source->getEndpoint()));
+}
+
 /**
  * The runs of the selected segments among @p sources, by the segments they
  * hold. A polyline that is itself among the sources takes its segments with
@@ -281,17 +310,22 @@ std::vector<std::unique_ptr<LC_SegmentRun>> segmentRuns(const QList<RS_Entity*>&
             }
             found.back().push_back(segments[i]);
         }
-        for (std::vector<RS_Entity*>& members : found) {
+        // A partial chain loses the parent's XData.
+        const bool projected = LC_OffsetSourceDetail::hasUnsupportedProjectionProvenance(*polyline);
+        const auto invalidMember = [](const RS_Entity* member) { return invalidPrimitive(member, true); };
+        for (const auto& members : found) {
             auto run = std::make_unique<LC_SegmentRun>();
-            if (members.size() == n && n > 1) {
+            if (projected || std::any_of(members.begin(), members.end(), invalidMember)) {
+                run->invalidSource = true;
+            }
+            else if (members.size() == n && n > 1) {
                 run->chain.reset(plainCopy(*polyline)); // every segment: the polyline, closed if it is
                 run->chain->setParent(polyline->getParent());
             }
             else if (members.size() > 1) {
                 run->chain = chainThrough(*polyline, members);
             }
-            run->members = std::move(members);
-            for (const RS_Entity* member : run->members) {
+            for (const RS_Entity* member : members) {
                 runOf[member] = run.get();
             }
             runs.push_back(std::move(run));
@@ -669,7 +703,8 @@ LC_OffsetSourceStatus RS_Modification::prepareOffsetSource(const RS_OffsetData& 
 LC_OffsetSourceStatus RS_Modification::prepareOffsetSourceImpl(const RS_OffsetData& data, RS_Entity& source,
     const bool forPreviewOnly, const LC_OffsetBatchLimits& limits, const std::size_t requestDeepLeft,
     std::vector<std::unique_ptr<RS_Entity>>& roots, LC_OffsetSourceOutcome& result,
-    LC_OffsetPreviewCache* cache, const LC_OffsetSourceContext* const sourceContext, const int numberOfCopies) {
+    LC_OffsetPreviewCache* cache, const LC_OffsetSourceContext* const sourceContext, const int numberOfCopies,
+    const bool cacheOnly) {
     const bool area = data.mode != LC_OffsetMode::Curve;
     std::unique_ptr<RS_Entity> owned;
     const auto* path = dynamic_cast<const RS_Polyline*>(&source);
@@ -881,6 +916,7 @@ LC_OffsetSourceStatus RS_Modification::prepareOffsetSourceImpl(const RS_OffsetDa
                 if (reused && nativeRequested && copy.status != LC_CurveOffsetStatus::Ok) reused = false;
                 if (reused) { ++result.reusedCacheCopies; result.reusedCopies.push_back({num, left}); }
                 else {
+                    if (cacheOnly) return LC_OffsetSourceStatus::OffsetFailed;
                     copy = LC_CurveOffsetMaterializationResult{};
                     if (!samplesLeft || !pairsLeft) copy.status = LC_CurveOffsetStatus::LimitExceeded;
                     else {
@@ -1300,6 +1336,10 @@ LC_OffsetBatchOutcome RS_Modification::offsetWithOutcomeImpl(const RS_OffsetData
         else if (e->isDeleted() || !e->isVisible() || e->isLocked()) {
             result.status = LC_OffsetSourceStatus::NotVisibleOrLocked;
         }
+        else if (segmentRun && segmentRun->invalidSource) {
+            result.status = LC_OffsetSourceStatus::OffsetFailed;
+            result.engineStatus = LC_CurveOffsetStatus::InvalidSource;
+        }
         else if (!targetUsable) {
             result.status = LC_OffsetSourceStatus::TargetLayerUnavailable;
         }
@@ -1322,6 +1362,9 @@ LC_OffsetBatchOutcome RS_Modification::offsetWithOutcomeImpl(const RS_OffsetData
                     throw std::logic_error("Offset source allowance changed");
                 result = stored->second.outcome;
                 ownedRoots = &stored->second.roots;
+            } else if (!segmentRun && data.mode == LC_OffsetMode::Curve && invalidPrimitive(e, false)) {
+                result.status = LC_OffsetSourceStatus::OffsetFailed;
+                result.engineStatus = LC_CurveOffsetStatus::InvalidSource;
             } else if (staged && (data.mode != LC_OffsetMode::Curve || dynamic_cast<const RS_Polyline*>(target))) {
                 staged->pendingOrdinary = ordinaryTarget(data, *target, staged->pendingTypedSource, result);
                 if (staged->pendingOrdinary) {
@@ -1332,9 +1375,25 @@ LC_OffsetBatchOutcome RS_Modification::offsetWithOutcomeImpl(const RS_OffsetData
                 }
             } else if (staged && (dynamic_cast<const RS_Ellipse *>(target) ||
                                    dynamic_cast<const LC_OffsetCurve *>(target))) {
-                staged->pending = e;
-                staged->remaining = requestDeepLeft;
-                return outcome; // Owned numeric prefixes remain staged, never published or recomputed.
+                // Replay only a complete, already joined ellipse preview. Any
+                // miss still sends the whole source to the worker, as does a click.
+                if (const auto* ellipse = dynamic_cast<const RS_Ellipse*>(target);
+                    forPreviewOnly && cache && !cache->empty() && sources.size() == 1 && ellipse &&
+                    !ellipse->isEllipticArc() && LC_EllipseOffsetGeometry::isFinite2D(data.coord) &&
+                    (!data.sideFallback.valid || LC_EllipseOffsetGeometry::isFinite2D(data.sideFallback))) {
+                    result.status = prepareOffsetSourceImpl(data, *target, true, limits, requestDeepLeft,
+                        roots, result, cache, nullptr, numberOfCopies, true);
+                }
+                if (!result.complete()) {
+                    staged->pending = e;
+                    staged->remaining = requestDeepLeft;
+                    return outcome; // Owned numeric prefixes remain staged, never published or recomputed.
+                }
+                for (auto& root : roots) {
+                    root->setPen(target->getPen(false));
+                    root->setLayer(target->getLayer(false));
+                    root->calculateBorders();
+                }
             } else if (staged) {
                 auto typedSource = LC_OffsetSourceGeometry::captureForGeneration(*target);
                 const bool deferSimpleLine = dynamic_cast<const RS_Line *>(target) && entitiesList.size() > 1;
